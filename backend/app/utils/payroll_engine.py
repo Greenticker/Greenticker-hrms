@@ -61,8 +61,12 @@ def payroll_settings() -> dict:
         modules_store.payrollSettings["settings"] = {"_id": "settings", "statutory": copy.deepcopy(DEFAULT_STATUTORY),
                                                      "declarationWindow": {"open": True, "until": None},
                                                      "proofWindow": {"open": False, "until": None},
-                                                     "variancePct": 20}
-    return modules_store.payrollSettings["settings"]
+                                                     "variancePct": 20,
+                                                     # Payslip layout: CLASSIC (Master/Actual) or DETAILED (Salary Rate/Arrears)
+                                                     "payslipTemplate": "CLASSIC"}
+    s = modules_store.payrollSettings["settings"]
+    s.setdefault("payslipTemplate", "CLASSIC")
+    return s
 
 
 def structure_for(emp: dict) -> Optional[dict]:
@@ -317,6 +321,8 @@ def compute_payslip(emp: dict, month: str, month_name: str, annual_override: Opt
         "_id": f"pay_{emp['_id']}_{month.replace('-', '_', 1)}",
         "employeeId": emp["_id"], "employeeName": f"{emp.get('firstName')} {emp.get('lastName')}", "employeeCode": emp.get("employeeCode"),
         "designation": emp.get("designation"), "department": emp.get("department"), "location": emp.get("location"),
+        "joiningDate": emp.get("joiningDate") or "", "dob": emp.get("dob") or "", "gender": emp.get("gender") or "",
+        "pfAccountNumber": statutory.get("pfAccountNumber") or "",
         "state": state_of(emp), "panNumber": statutory.get("panNumber") or statutory.get("panMasked") or "",
         "pfUan": statutory.get("uanNumber") or statutory.get("uanMasked") or "", "esicNumber": statutory.get("esiNumber") or "",
         "bankName": bank.get("bankName") or "", "bankAccountNumber": bank.get("accountNumber") or bank.get("accountNumberMasked") or "",

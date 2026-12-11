@@ -15,10 +15,20 @@ export interface PayslipFull {
   employeeCode: string;
   designation?: string;
   department?: string;
+  location?: string;
+  joiningDate?: string;
+  dob?: string;
+  gender?: string;
   panNumber?: string;
   pfUan?: string;
+  pfAccountNumber?: string;
+  esicNumber?: string;
   bankName?: string;
   bankAccountNumber?: string;
+  bankIfsc?: string;
+  periodFrom?: string;
+  periodTo?: string;
+  onHold?: boolean;
   month: string;
   monthName: string;
   structure?: string;
@@ -148,7 +158,7 @@ export async function downloadFile(path: string, fallbackName: string): Promise<
 export const payrollService = {
   myPayslips: () => request<{ payslips: PayslipFull[] }>('/payroll/payslips'),
   payslipsFor: (month: string) => request<{ payslips: PayslipFull[] }>(`/payroll/payslips?month=${month}`),
-  payslip: (id: string) => request<{ payslip: PayslipFull; pdfPassword?: string; pdfPasswordHint: string }>(`/payroll/payslips/${id}`),
+  payslip: (id: string) => request<{ payslip: PayslipFull; pdfPassword?: string; pdfPasswordHint: string; payslipTemplate?: 'CLASSIC' | 'DETAILED' }>(`/payroll/payslips/${id}`),
 
   runs: () => request<{ runs: PayrollRun[] }>('/payroll/runs'),
   preview: (month: string) =>
@@ -175,7 +185,7 @@ export const payrollService = {
 
   settings: () => request<{ settings: any; defaults: any }>('/payroll/settings'),
   saveSettings: (data: any) => send('/payroll/settings', 'PUT', data),
-  structures: () => request<{ structures: SalaryStructureDef[] }>('/payroll/structures'),
+  structures: () => request<{ structures: SalaryStructureDef[]; catalog?: { earnings: { code: string; name: string }[]; deductions: { code: string; name: string; statutory?: boolean }[] } }>('/payroll/structures'),
   saveStructure: (data: Partial<SalaryStructureDef>, id?: string) =>
     send<{ structure: SalaryStructureDef }>(id ? `/payroll/structures/${id}` : '/payroll/structures', id ? 'PUT' : 'POST', data),
   assignStructure: (id: string, data: { employeeIds?: string[]; grades?: string[] }) => send(`/payroll/structures/${id}/assign`, 'PUT', data),

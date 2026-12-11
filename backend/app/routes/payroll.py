@@ -20,7 +20,6 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
-from app.auth.employee_access import creator_user_id
 from app.auth.module_access import can_read
 from app.auth.security import require_auth, require_role
 from app.errors import ApiError
@@ -40,15 +39,48 @@ from app.utils.workflow import (
 
 router = APIRouter()
 
-MAKER = ("HR",)
-CHECKER = ("FINANCE",)
-READ_ALL = MAKER + CHECKER + ("AUDITORS",)
+# HR and Finance have the same payroll access: either role can prepare (maker) and approve/lock (checker).
+MAKER = ("HR", "FINANCE")
+CHECKER = ("HR", "FINANCE")
+READ_ALL = ("HR", "FINANCE", "AUDITORS")
 MANUAL_INPUT_KINDS = (
     "LEAVE_ENCASHMENT", "PAYABLE_UNITS",
     "ARREARS", "VARIABLE_PAY", "ADHOC_PAYMENT",
-    "REIMBURSEMENT", "LOAN_EMI", "OTHER_DEDUCTION", "RECOVERY",
+    "REIMBURSEMENT", "LOAN_EMI", "OTHER_DEDUCTION", "RECOVERY", "NOTICE_BUYOUT",
     "SALARY_HOLD", "PT_OVERRIDE", "ESI_OVERRIDE", "TDS_OVERRIDE", "LWF_OVERRIDE",
 )
+
+# Standard earning / deduction component catalog (from the HR components sheet), offered as
+# pick-lists in the salary-structure editor and the deductions reference.
+PAYROLL_COMPONENT_CATALOG = {
+    "earnings": [
+        {"code": "BASIC", "name": "Basic"},
+        {"code": "HRA", "name": "HRA (House Rent Allowance)"},
+        {"code": "LTA", "name": "LTA (Leave Travel Allowance)"},
+        {"code": "CONVEYANCE", "name": "Conveyance Allowance"},
+        {"code": "MEDICAL", "name": "Medical Allowance"},
+        {"code": "EDUCATION", "name": "Children Education Allowance"},
+        {"code": "SPECIAL", "name": "Special Allowance"},
+        {"code": "TELEPHONE", "name": "Telephone Allowance"},
+        {"code": "BOOKS", "name": "Books, Journals & Periodicals"},
+        {"code": "CAR_PERQUISITE", "name": "Car Perquisites"},
+        {"code": "MEAL", "name": "Meal Card"},
+        {"code": "COMMISSION", "name": "Commission"},
+        {"code": "BONUS", "name": "Bonus"},
+        {"code": "INCENTIVES", "name": "Incentives"},
+    ],
+    "deductions": [
+        {"code": "PT", "name": "Professional Tax", "statutory": True},
+        {"code": "PF", "name": "Provident Fund", "statutory": True},
+        {"code": "ESIC", "name": "ESIC", "statutory": True},
+        {"code": "LWF", "name": "Labour Welfare Fund", "statutory": True},
+        {"code": "TDS", "name": "Income Tax (TDS)", "statutory": True},
+        {"code": "LOP", "name": "Loss of Pay", "statutory": False},
+        {"code": "NOTICE_BUYOUT", "name": "Notice Period Buyout", "statutory": False},
+        {"code": "LOAN_EMI", "name": "Loan deduction", "statutory": False},
+        {"code": "RECOVERY", "name": "Salary recovery", "statutory": False},
+    ],
+}
 
 # Payroll-input categories for the six-card inputs interface. Each card lists its kinds;
 # only kinds also in MANUAL_INPUT_KINDS can be added by hand (others come from attendance,
@@ -60,7 +92,7 @@ PAYROLL_INPUT_CATEGORIES = [
     {"id": "bonus_ot", "label": "Bonus, Salary Revisions & Overtime",
      "kinds": ["VARIABLE_PAY", "OVERTIME"]},
     {"id": "reimbursement_adhoc", "label": "Reimbursement, Adhoc Payment, Deduction",
-     "kinds": ["REIMBURSEMENT", "ADHOC_PAYMENT", "OTHER_DEDUCTION", "LOAN_EMI", "RECOVERY", "INSURANCE_PREMIUM"]},
+     "kinds": ["REIMBURSEMENT", "ADHOC_PAYMENT", "OTHER_DEDUCTION", "LOAN_EMI", "RECOVERY", "NOTICE_BUYOUT", "INSURANCE_PREMIUM"]},
     {"id": "hold_arrears", "label": "Salaries on Hold & Arrears",
      "kinds": ["SALARY_HOLD", "ARREARS"]},
     {"id": "override", "label": "Override (PT, ESI, TDS, LWF)",
@@ -128,7 +160,7 @@ async def payslip(slip_id: str, user: dict = Depends(require_auth)):
     dob = (emp.get("dob") or "")[:10]
     hint = "First 4 letters of your PAN (capitals) followed by your date of birth as DDMM" if pan else "Your employee code followed by your date of birth as DDMM"
     password = (pan[:4] if pan else (emp.get("employeeCode") or "").replace("-", "")) + (dob[8:10] + dob[5:7] if len(dob) == 10 else "")
-    out = {"payslip": slip, "pdfPasswordHint": hint}
+    out = {"payslip": slip, "pdfPasswordHint": hint, "payslipTemplate": payroll_settings().get("payslipTemplate", "CLASSIC")}
     if slip.get("employeeId") == my_employee_id(user):
         out["pdfPassword"] = password
     return out
@@ -174,6 +206,11 @@ async def save_settings(request: Request, user: dict = Depends(require_role(*MAK
         st["minimumMonthlyWage"] = float(new_st["minimumMonthlyWage"] or 0)
     if "variancePct" in b:
         s["variancePct"] = float(b["variancePct"] or 20)
+    if "payslipTemplate" in b:
+        tmpl = js_str(b["payslipTemplate"]).upper()
+        if tmpl not in ("CLASSIC", "DETAILED"):
+            raise ApiError(400, "Payslip template must be CLASSIC or DETAILED.")
+        s["payslipTemplate"] = tmpl
     new = {"pf": st["pf"], "esic": st["esic"], "defaultState": st.get("defaultState"), "minimumMonthlyWage": st.get("minimumMonthlyWage")}
     audit(user, "PAYROLL_STATUTORY_UPDATED", "PAYROLL", "PayrollSettings", "settings",
           {"changes": [{"field": k, "oldValue": old[k], "newValue": new[k]} for k in old if old[k] != new[k]]})
@@ -182,7 +219,7 @@ async def save_settings(request: Request, user: dict = Depends(require_role(*MAK
 
 @router.get("/payroll/structures")
 async def list_structures(user: dict = Depends(require_role(*READ_ALL))):
-    return {"structures": list(modules_store.salaryStructures.values())}
+    return {"structures": list(modules_store.salaryStructures.values()), "catalog": PAYROLL_COMPONENT_CATALOG}
 
 
 @router.post("/payroll/structures")
@@ -531,16 +568,9 @@ async def list_runs(user: dict = Depends(require_auth)):
         raise ApiError(403, "Access denied.")
     out = []
     for run in sorted(modules_store.payrollRuns.values(), key=lambda r: r["_id"], reverse=True):
-        conflicts = []
-        if user.get("role") in CHECKER:
-            for p in modules_store.payslips.values():
-                emp = db_store.employees.get(p.get("employeeId") or "")
-                if p.get("month") == run["_id"] and emp and creator_user_id(emp) == user["_id"]:
-                    conflicts.append(p.get("employeeName"))
         lock = modules_store.payrollLocks.get(run["_id"]) or {}
-        out.append({**run, "locked": bool(lock.get("locked")), "unlockRequest": lock.get("unlockRequest"), "conflicts": conflicts,
-                    "canApprove": user.get("role") in CHECKER and run.get("status") == "PENDING_APPROVAL"
-                    and run.get("preparedByUserId") != user["_id"] and not conflicts})
+        out.append({**run, "locked": bool(lock.get("locked")), "unlockRequest": lock.get("unlockRequest"), "conflicts": [],
+                    "canApprove": user.get("role") in CHECKER and run.get("status") == "PENDING_APPROVAL"})
     return {"runs": out}
 
 
@@ -553,16 +583,7 @@ async def approve_payroll(request: Request, user: dict = Depends(require_role(*C
     pending = [p for p in modules_store.payslips.values() if p.get("month") == month and p.get("status") == "PENDING_APPROVAL"]
     if run.get("status") != "PENDING_APPROVAL" or not pending:
         raise ApiError(400, "There is no payroll waiting for approval for this month.")
-    if run.get("preparedByUserId") == user["_id"] or any(p.get("processedByUserId") == user["_id"] for p in pending):
-        raise ApiError(403, "Maker-checker: you prepared this payroll run, so another payroll approver must approve it.")
-    conflicts = []
-    for p in pending:
-        emp = db_store.employees.get(p["employeeId"]) or {}
-        if creator_user_id(emp) == user["_id"]:
-            conflicts.append(f"{p.get('employeeName')} ({p.get('employeeCode')}): you created this employee record")
-    if conflicts:
-        raise ApiError(403, "Maker-checker: you cannot approve payroll that includes these records. Another approver must approve it.",
-                       conflicts=conflicts)
+    # HR and Finance share full payroll access, so the person who processed payroll may also lock it.
     for p in pending:
         p.update({"status": "APPROVED", "approvedBy": actor_name(user), "approvedByUserId": user["_id"], "approvedAt": now_iso()})
         for iid in p.get("inputIds") or []:

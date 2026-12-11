@@ -7,6 +7,7 @@ import { request } from '../services/api';
 import {
   payrollService,
   PayslipFull,
+  PayLine,
   PayrollRun,
   PayrollException,
   SalaryRevision,
@@ -25,8 +26,9 @@ const inputCls = 'w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl te
 const btn = (tone: string) => `px-3 py-1.5 rounded-lg font-semibold text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${tone}`;
 const card = 'bg-white border border-slate-200 rounded-2xl p-5 space-y-4';
 
-const MAKER = ['HR'];
-const CHECKER = ['FINANCE'];
+// HR and Finance share full payroll access: both can prepare (maker) and approve/lock (checker).
+const MAKER = ['HR', 'FINANCE'];
+const CHECKER = ['HR', 'FINANCE'];
 const READ_ALL = ['HR', 'FINANCE', 'AUDITORS'];
 const TAX_VERIFIERS = ['HR', 'FINANCE'];
 
@@ -93,46 +95,137 @@ const deductionsOf = (p: PayslipFull) =>
         { code: 'OTHER', name: 'Other deductions', amount: p.otherDeductions || 0 },
       ].filter((l) => l.amount);
 
-/** Builds the payslip PDF. With a password, the file opens only with that password. */
-function payslipPdf(p: PayslipFull, password?: string) {
-  const doc = password
-    ? new jsPDF({ encryption: { userPassword: password, ownerPassword: `${password}#owner`, userPermissions: ['print'] } })
-    : new jsPDF();
-  doc.setFontSize(14);
-  doc.text('Payslip', 14, 16);
-  doc.setFontSize(10);
-  doc.text(`${p.monthName} (${p.month})`, 14, 23);
+/** Rupees in words, Indian numbering: 61885 -> "Rupees Sixty One Thousand Eight Hundred Eighty Five Only". */
+function amountInWords(num: number): string {
+  const n = Math.round(Math.abs(num));
+  if (n === 0) return 'Rupees Zero Only';
+  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve',
+    'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  const two = (x: number): string => (x < 20 ? ones[x] : `${tens[Math.floor(x / 10)]}${x % 10 ? ' ' + ones[x % 10] : ''}`);
+  const three = (x: number): string => (x >= 100 ? `${ones[Math.floor(x / 100)]} Hundred${x % 100 ? ' ' + two(x % 100) : ''}` : two(x));
+  const parts: string[] = [];
+  const crore = Math.floor(n / 10000000);
+  const lakh = Math.floor((n % 10000000) / 100000);
+  const thousand = Math.floor((n % 100000) / 1000);
+  const rest = n % 1000;
+  if (crore) parts.push(`${three(crore)} Crore`);
+  if (lakh) parts.push(`${two(lakh)} Lakh`);
+  if (thousand) parts.push(`${two(thousand)} Thousand`);
+  if (rest) parts.push(three(rest));
+  return `Rupees ${parts.join(' ').trim()} Only`;
+}
+
+/** CLASSIC payslip layout (Master + Actual columns) — "Payslip sample - 1". */
+function payslipPdfClassic(doc: jsPDF, p: PayslipFull) {
+  doc.setFontSize(13);
+  doc.text(`Payslip for the month of ${p.monthName}`, 105, 16, { align: 'center' });
   autoTable(doc, {
-    startY: 28,
-    theme: 'plain',
-    styles: { fontSize: 9 },
+    startY: 22,
+    theme: 'grid',
+    styles: { fontSize: 8, cellPadding: 1.5 },
     body: [
-      ['Employee', `${p.employeeName} (${p.employeeCode})`, 'Designation', p.designation || '-'],
-      ['Department', p.department || '-', 'PAN', p.panNumber || '-'],
-      ['UAN', p.pfUan || '-', 'Bank account', p.bankAccountNumber || '-'],
-      ['Days in month', String(p.daysInMonth ?? '-'), 'Paid days', `${p.workedDays} (LOP ${p.lopDays})`],
+      [`Name: ${p.employeeName}`, `Employee No: ${p.employeeCode}`],
+      [`Joining Date: ${p.joiningDate || ''}`, `Bank Name: ${p.bankName || ''}`],
+      [`Designation: ${p.designation || ''}`, `Bank Account No: ${p.bankAccountNumber || ''}`],
+      [`Department: ${p.department || ''}`, `PAN Number: ${p.panNumber || ''}`],
+      [`Location: ${p.location || ''}`, `PF No: ${p.pfAccountNumber || ''}`],
+      [`Effective Work Days: ${p.workedDays}`, `PF UAN: ${p.pfUan || ''}`],
+      [`LOP: ${p.lopDays}`, ''],
     ],
   });
   const e = earningsOf(p);
   const d = deductionsOf(p);
+  const masterTotal = e.reduce((s, l) => s + ((l as PayLine).full ?? l.amount), 0);
   const rows = Array.from({ length: Math.max(e.length, d.length) }, (_, i) => [
-    e[i]?.name || '',
-    e[i] ? fmt(e[i].amount) : '',
-    d[i]?.name || '',
-    d[i] ? fmt(d[i].amount) : '',
+    e[i]?.name || '', e[i] ? fmt((e[i] as PayLine).full ?? e[i].amount) : '', e[i] ? fmt(e[i].amount) : '',
+    d[i]?.name || '', d[i] ? fmt(d[i].amount) : '',
   ]);
   autoTable(doc, {
-    startY: (doc as any).lastAutoTable.finalY + 6,
-    head: [['Earnings', 'Amount (INR)', 'Deductions', 'Amount (INR)']],
-    body: [...rows, ['Gross earnings', fmt(p.grossSalary), 'Total deductions', fmt(p.totalDeductions)]],
-    styles: { fontSize: 9 },
-    headStyles: { fillColor: [30, 41, 59] },
+    startY: (doc as any).lastAutoTable.finalY + 2,
+    head: [['Earnings', 'Master', 'Actual', 'Deductions', 'Actual']],
+    body: [...rows, ['Total Earnings: INR', fmt(masterTotal), fmt(p.grossSalary), 'Total Deductions: INR', fmt(p.totalDeductions)]],
+    styles: { fontSize: 8, cellPadding: 1.5 },
+    columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 4: { halign: 'right' } },
+    headStyles: { fillColor: [241, 245, 249], textColor: 20, halign: 'center' },
   });
-  const y = (doc as any).lastAutoTable.finalY + 10;
-  doc.setFontSize(12);
-  doc.text(`Net pay: INR ${fmt(p.netSalary)}`, 14, y);
+  const y = (doc as any).lastAutoTable.finalY + 8;
+  doc.setFontSize(10);
+  doc.setFont('helvetica', 'bold');
+  doc.text(`Net Pay for the month (Total Earnings - Total Deductions): ${fmt(p.netSalary)}`, 14, y);
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(9);
+  doc.text(`(${amountInWords(p.netSalary)})`, 14, y + 6);
+  doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
-  doc.text('This is a system-generated payslip and does not need a signature.', 14, y + 8);
+  doc.text('This is a system generated payslip and does not require signature.', 105, y + 16, { align: 'center' });
+}
+
+/** DETAILED payslip layout (Salary Rate / Arrears / Amount) — "Payslip sample - 3". */
+function payslipPdfDetailed(doc: jsPDF, p: PayslipFull) {
+  const mmYY = (() => {
+    const [y, m] = p.month.split('-');
+    const mon = new Date(Number(y), Number(m) - 1, 1).toLocaleString('en-US', { month: 'short' });
+    return `${mon}-${y.slice(2)}`;
+  })();
+  doc.setFontSize(12);
+  doc.text(`Salary Slip For The Month Of ${mmYY} (From ${p.periodFrom || ''} To ${p.periodTo || ''})`, 105, 15, { align: 'center' });
+  autoTable(doc, {
+    startY: 20,
+    theme: 'grid',
+    styles: { fontSize: 7.5, cellPadding: 1.2 },
+    body: [
+      [`Employee Name : ${p.employeeName}`, `Code : ${p.employeeCode}`],
+      ["Father's Name :", `DOJ : ${p.joiningDate || ''}`],
+      [`DOB : ${p.dob || ''}`, 'DOC :'],
+      [`PAN : ${p.panNumber || ''}`, `PF A/c No : ${p.pfAccountNumber || ''}`],
+      [`Gender : ${p.gender || ''}`, `UAN : ${p.pfUan || ''}`],
+      [`Dept : ${p.department || ''}`, `ESI IP No. : ${p.esicNumber || ''}`],
+      [`DESG : ${p.designation || ''}`, `Bank Name : ${p.bankName || ''}`],
+      ['', `Bank A/C No. : ${p.bankAccountNumber || ''}`],
+    ],
+  });
+  autoTable(doc, {
+    startY: (doc as any).lastAutoTable.finalY + 1,
+    theme: 'grid',
+    styles: { fontSize: 7.5, cellPadding: 1.2 },
+    body: [[`Month Days : ${p.daysInMonth ?? ''}`, `Pay Days : ${p.workedDays}`, `LOP Days : ${p.lopDays}`, 'Overtime Hours : 0.00']],
+  });
+  const e = earningsOf(p);
+  const d = deductionsOf(p);
+  const rows = Array.from({ length: Math.max(e.length, d.length) }, (_, i) => {
+    const el = e[i] as PayLine | undefined;
+    const isArr = el?.code === 'ARREARS';
+    return [
+      el?.name || '', el ? fmt(el.full ?? el.amount) : '', isArr ? fmt(el!.amount) : '', el ? fmt(el.amount) : '',
+      d[i]?.name || '', d[i] ? fmt(d[i].amount) : '',
+    ];
+  });
+  autoTable(doc, {
+    startY: (doc as any).lastAutoTable.finalY + 1,
+    head: [['Earnings', 'Salary Rate', 'Arrears', 'Amount', 'Deductions', 'Amount']],
+    body: [...rows, ['Total Earnings', '', '', fmt(p.grossSalary), 'Total Deductions', fmt(p.totalDeductions)]],
+    styles: { fontSize: 7.5, cellPadding: 1.2 },
+    columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 5: { halign: 'right' } },
+    headStyles: { fillColor: [241, 245, 249], textColor: 20, halign: 'center' },
+  });
+  const y = (doc as any).lastAutoTable.finalY + 7;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.text(`Net Pay : ${fmt(p.netSalary)}`, 14, y);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.text(`In words : ${amountInWords(p.netSalary)}`, 14, y + 6);
+  doc.text('*This is a system generated payslip and does not require signature', 14, y + 13);
+}
+
+/** Builds the payslip PDF in the org's chosen template. With a password, the file opens only with it. */
+function payslipPdf(p: PayslipFull, password?: string, template: 'CLASSIC' | 'DETAILED' = 'CLASSIC') {
+  const doc = password
+    ? new jsPDF({ encryption: { userPassword: password, ownerPassword: `${password}#owner`, userPermissions: ['print'] } })
+    : new jsPDF();
+  if (template === 'DETAILED') payslipPdfDetailed(doc, p);
+  else payslipPdfClassic(doc, p);
   doc.save(`payslip_${p.employeeCode}_${p.month}.pdf`);
 }
 
@@ -259,7 +352,7 @@ const MyPayslips: React.FC = () => {
   const download = async (id: string) => {
     try {
       const r = await payrollService.payslip(id);
-      payslipPdf(r.payslip, r.pdfPassword);
+      payslipPdf(r.payslip, r.pdfPassword, r.payslipTemplate);
       setMsg(okMsg(`Payslip downloaded. It is password-protected: ${r.pdfPasswordHint}.`));
     } catch (e) {
       setMsg(errMsg(e));
@@ -755,6 +848,23 @@ const InputsPanel: React.FC<{ employees: Employee[]; isMaker: boolean; isChecker
 
   const inputsFor = (kinds: string[]) => (data?.inputs || []).filter((r) => kinds.includes(r.kind));
 
+  const fmtStamp = (iso: string) => {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    const day = String(d.getDate()).padStart(2, '0');
+    const mon = d.toLocaleString('en-US', { month: 'short' });
+    let h = d.getHours();
+    const min = String(d.getMinutes()).padStart(2, '0');
+    const ap = h >= 12 ? 'pm' : 'am';
+    h = h % 12 || 12;
+    return `${day} ${mon} ${d.getFullYear()} ${String(h).padStart(2, '0')}:${min} ${ap}`;
+  };
+  const lastChange = (rows: any[]) =>
+    rows.reduce((m: string, r: any) => {
+      const t = r.updatedAt || r.createdAt || '';
+      return t && (!m || t > m) ? t : m;
+    }, '');
+
   return (
     <div className="space-y-4">
       <div className="flex gap-3 items-end">
@@ -777,7 +887,9 @@ const InputsPanel: React.FC<{ employees: Employee[]; isMaker: boolean; isChecker
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <h3 className="font-bold text-sm text-slate-900">{cat.label}</h3>
-                  <p className="text-[11px] text-slate-500">{rows.length} input{rows.length === 1 ? '' : 's'} this month</p>
+                  {lastChange(rows)
+                    ? <p className="text-[11px] text-slate-500">Last changes on {fmtStamp(lastChange(rows))} BY</p>
+                    : <p className="text-[11px] text-slate-400">No changes this month</p>}
                 </div>
                 {canAdd && <button className={btn('bg-primary text-white')} onClick={() => startAdd(cat)}><Plus className="w-3 h-3 inline" /> Add</button>}
               </div>
@@ -828,18 +940,35 @@ const InputsPanel: React.FC<{ employees: Employee[]; isMaker: boolean; isChecker
         })}
       </div>
 
-      {/* Process bar */}
+      {/* Process bar — monthly process / review / lock */}
       <div className={`${card} flex flex-wrap items-center justify-end gap-2.5`}>
         {data?.locked
           ? <span className="text-xs text-amber-700 font-semibold mr-auto"><Lock className="w-3 h-3 inline" /> Payroll is locked for {month}.</span>
-          : <span className="text-xs text-slate-500 mr-auto">Add all inputs, then process and review before locking.</span>}
-        {isMaker && !data?.locked && (
-          <button className={btn('bg-white border border-slate-300 text-slate-800')} disabled={busy} onClick={process}>Process Payroll</button>
-        )}
-        <button className={btn('bg-white border border-slate-300 text-slate-800')} disabled={busy} onClick={() => payrollService.preview(month).then((r) => setMsg(okMsg(`${r.rows.length} employees in this run; ${r.exceptions.length} exception(s).`))).catch((e) => setMsg(errMsg(e)))}>Review all employees</button>
-        {isChecker && !data?.locked && (
-          <button className={btn('bg-primary text-white')} disabled={busy} onClick={lock}><Lock className="w-3 h-3 inline" /> Lock Payroll</button>
-        )}
+          : <span className="text-xs text-slate-500 mr-auto">Add all inputs, process and review, then lock the month.</span>}
+        <button
+          className={btn('bg-white border border-slate-300 text-slate-800')}
+          disabled={busy || !isMaker || !!data?.locked}
+          title={!isMaker ? 'Only HR (payroll maker) can process payroll.' : data?.locked ? 'This month is locked.' : 'Prepare the payroll run for this month'}
+          onClick={process}
+        >
+          Process Payroll
+        </button>
+        <button
+          className={btn('bg-white border border-slate-300 text-slate-800')}
+          disabled={busy}
+          title="Preview every employee's payslip for this month"
+          onClick={() => payrollService.preview(month).then((r) => setMsg(okMsg(`${r.rows.length} employees in this run; ${r.exceptions.length} exception(s).`))).catch((e) => setMsg(errMsg(e)))}
+        >
+          Review all employees
+        </button>
+        <button
+          className={btn('bg-primary text-white')}
+          disabled={busy || !isChecker || !!data?.locked}
+          title={data?.locked ? 'This month is already locked.' : !isChecker ? 'Only Finance (payroll checker) can lock payroll.' : 'Approve and lock payroll for this month'}
+          onClick={lock}
+        >
+          <Lock className="w-3 h-3 inline" /> Lock Payroll
+        </button>
       </div>
     </div>
   );
@@ -995,6 +1124,7 @@ const emptyStructure = (): Partial<SalaryStructureDef> => ({
 
 const StructuresPanel: React.FC<{ isMaker: boolean; employees: Employee[] }> = ({ isMaker, employees }) => {
   const [structures, setStructures] = useState<SalaryStructureDef[]>([]);
+  const [catalog, setCatalog] = useState<{ earnings: { code: string; name: string }[]; deductions: { code: string; name: string; statutory?: boolean }[] }>({ earnings: [], deductions: [] });
   const [settings, setSettings] = useState<any>(null);
   const [edit, setEdit] = useState<Partial<SalaryStructureDef> | null>(null);
   const [assign, setAssign] = useState<SalaryStructureDef | null>(null);
@@ -1003,7 +1133,7 @@ const StructuresPanel: React.FC<{ isMaker: boolean; employees: Employee[] }> = (
   const [previewSlip, setPreviewSlip] = useState<PayslipFull | null>(null);
   const [msg, setMsg] = useState<MsgState>(null);
   const load = () => {
-    payrollService.structures().then((r) => setStructures(r.structures)).catch((e) => setMsg(errMsg(e)));
+    payrollService.structures().then((r) => { setStructures(r.structures); if (r.catalog) setCatalog(r.catalog); }).catch((e) => setMsg(errMsg(e)));
     payrollService.settings().then((r) => setSettings(r.settings)).catch(() => undefined);
   };
   useEffect(load, []);
@@ -1031,7 +1161,7 @@ const StructuresPanel: React.FC<{ isMaker: boolean; employees: Employee[] }> = (
   };
   const saveSettings = async () => {
     try {
-      await payrollService.saveSettings({ statutory: settings.statutory, variancePct: settings.variancePct });
+      await payrollService.saveSettings({ statutory: settings.statutory, variancePct: settings.variancePct, payslipTemplate: settings.payslipTemplate });
       setMsg(okMsg('Statutory settings saved.'));
       load();
     } catch (e) {
@@ -1107,11 +1237,36 @@ const StructuresPanel: React.FC<{ isMaker: boolean; employees: Employee[] }> = (
               </label>
               <label className="block">Minimum monthly wage<input className={inputCls} type="number" value={st.minimumMonthlyWage || 0} onChange={(e) => setSettings({ ...settings, statutory: { ...st, minimumMonthlyWage: e.target.value } })} /></label>
               <label className="block">Variance alert %<input className={inputCls} type="number" value={settings.variancePct} onChange={(e) => setSettings({ ...settings, variancePct: e.target.value })} /></label>
+              <label className="block">Payslip template
+                <select className={inputCls} value={settings.payslipTemplate || 'CLASSIC'} onChange={(e) => setSettings({ ...settings, payslipTemplate: e.target.value })}>
+                  <option value="CLASSIC">Classic (Master &amp; Actual columns)</option>
+                  <option value="DETAILED">Detailed (Salary Rate / Arrears / Overtime)</option>
+                </select>
+              </label>
               <p className="text-slate-500">PT slabs configured for: {Object.keys(st.pt || {}).join(', ')}</p>
             </fieldset>
           </div>
           {isMaker && <div className="flex justify-end"><button className={btn('bg-primary text-white')} onClick={saveSettings}>Save settings</button></div>}
           {isMaker && <TaxWindows settings={settings} onSaved={load} setMsg={setMsg} />}
+        </div>
+      )}
+
+      {catalog.deductions.length > 0 && (
+        <div className={card}>
+          <h3 className="font-bold text-sm">Deduction components</h3>
+          <p className="text-[11px] text-slate-500 mb-2">Statutory deductions are configured in Statutory settings above; the rest are entered per month in Pay inputs.</p>
+          <table className="w-full text-xs">
+            <thead><tr className="text-left text-slate-500 border-b"><th className="py-1.5">Deduction</th><th>Type</th><th>Where entered</th></tr></thead>
+            <tbody>
+              {catalog.deductions.map((d) => (
+                <tr key={d.code} className="border-b border-slate-100">
+                  <td className="py-1.5">{d.name}</td>
+                  <td>{d.statutory ? 'Statutory' : 'Manual'}</td>
+                  <td className="text-slate-500">{d.statutory ? 'Statutory settings' : d.code === 'LOP' ? 'Attendance / Pay inputs' : 'Pay inputs'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
 
@@ -1121,11 +1276,26 @@ const StructuresPanel: React.FC<{ isMaker: boolean; employees: Employee[] }> = (
             <label>Name<input className={inputCls} value={edit.name || ''} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
             <label>Grades (comma separated)<input className={inputCls} value={(edit.grades || []).join(', ')} onChange={(e) => setEdit({ ...edit, grades: e.target.value.split(',') })} /></label>
           </div>
+          <p className="text-[11px] text-slate-500 mt-1">Pick a component to auto-fill its code and name, or choose "Custom" to type your own.</p>
           <table className="w-full text-xs">
-            <thead><tr className="text-left text-slate-500"><th>Code</th><th>Name</th><th>Basis</th><th>Value</th><th /></tr></thead>
+            <thead><tr className="text-left text-slate-500"><th>Component</th><th>Code</th><th>Name</th><th>Basis</th><th>Value</th><th /></tr></thead>
             <tbody>
               {edit.components!.map((c, i) => (
                 <tr key={i}>
+                  <td>
+                    <select
+                      className={inputCls}
+                      value={catalog.earnings.some((x) => x.code === c.code) ? c.code : 'CUSTOM'}
+                      onChange={(e) => {
+                        const picked = catalog.earnings.find((x) => x.code === e.target.value);
+                        if (picked) setComp(i, { code: picked.code, name: picked.name });
+                        else setComp(i, { code: '', name: '' });
+                      }}
+                    >
+                      <option value="CUSTOM">Custom…</option>
+                      {catalog.earnings.map((x) => <option key={x.code} value={x.code}>{x.name}</option>)}
+                    </select>
+                  </td>
                   <td><input className={inputCls} value={c.code} onChange={(e) => setComp(i, { code: e.target.value })} /></td>
                   <td><input className={inputCls} value={c.name} onChange={(e) => setComp(i, { name: e.target.value })} /></td>
                   <td>

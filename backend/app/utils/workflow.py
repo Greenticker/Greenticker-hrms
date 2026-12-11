@@ -25,7 +25,8 @@ PAYROLL_INPUT_KINDS = {
     "ADHOC_PAYMENT": ("Adhoc payment", True),
     "REIMBURSEMENT": ("Reimbursement", True),
     "LOAN_EMI": ("Loan / advance EMI", False),
-    "RECOVERY": ("Recovery", False),
+    "RECOVERY": ("Salary recovery", False),
+    "NOTICE_BUYOUT": ("Notice period buyout", False),
     "INSURANCE_PREMIUM": ("Insurance premium (employee share)", False),
     "OTHER_DEDUCTION": ("Other deduction", False),
     # Salary hold flags the payslip; payout is withheld (figures are still computed).
