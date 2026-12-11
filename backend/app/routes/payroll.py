@@ -166,6 +166,49 @@ async def payslip(slip_id: str, user: dict = Depends(require_auth)):
     return out
 
 
+def _it_month_label(m: str) -> str:
+    y, mm = int(m[:4]), int(m[5:7])
+    names = ["", "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+    return f"{names[mm]} {str(y)[-2:]}"
+
+
+@router.get("/payroll/income-tax-preview/{employee_id}")
+async def income_tax_preview(employee_id: str, user: dict = Depends(require_role(*READ_ALL))):
+    """Annual (Apr->Mar) month-wise salary breakup for an employee, tagging each month as
+    actual (processed payroll) or projected, for the income-tax preview."""
+    from app.utils.payroll_engine import _fy_months
+    emp = db_store.employees.get(employee_id)
+    if not emp:
+        raise ApiError(404, "Employee not found.")
+    cur = today_str()[:7]
+    months = _fy_months(cur)
+    fy = fy_of(cur)
+    month_meta, comp_rows = [], {}
+    for m in months:
+        slip = modules_store.payslips.get(f"pay_{employee_id}_{m.replace('-', '_', 1)}")
+        actual = bool(slip and slip.get("status") in ("APPROVED", "PAID"))
+        month_meta.append({"month": m, "label": _it_month_label(m), "source": "CURRENT" if actual else "PROJECTED"})
+        if actual:
+            earnings = [{"code": e.get("code"), "name": e.get("name"), "amount": e.get("amount") or 0} for e in slip.get("earnings") or []]
+        else:
+            computed = compute_payslip(emp, m, _month_name(m))
+            earnings = [{"code": e.get("code"), "name": e.get("name"), "amount": e.get("amount") or 0} for e in (computed or {}).get("earnings") or []]
+        for e in earnings:
+            row = comp_rows.setdefault(e["code"], {"code": e["code"], "name": e["name"], "values": {}, "total": 0.0})
+            row["values"][m] = round(e["amount"])
+            row["total"] = round(row["total"] + e["amount"])
+
+    from app.routes.tax_declarations import declaration_for
+    decl = declaration_for(employee_id, fy)
+    prev_gross = float((decl.get("items") or {}).get("prevEmployer", {}).get("grossSalary") or decl.get("prevEmployerGross") or 0)
+    return {
+        "employee": {"_id": emp["_id"], "name": f"{emp.get('firstName')} {emp.get('lastName')}", "employeeCode": emp.get("employeeCode"),
+                     "pan": ((emp.get("statutory") or {}).get("panNumber") or (emp.get("statutory") or {}).get("panMasked") or "")},
+        "fy": fy, "months": month_meta, "components": list(comp_rows.values()),
+        "previousEmployerGross": round(prev_gross), "regime": decl.get("regime") or "NEW",
+    }
+
+
 # ------------------------------------------------------------------ settings & structures
 
 @router.get("/payroll/settings")
@@ -413,10 +456,13 @@ async def add_input(request: Request, user: dict = Depends(require_role(*MAKER))
     if kind not in MANUAL_INPUT_KINDS:
         raise ApiError(400, f"Manual inputs can be {', '.join(MANUAL_INPUT_KINDS)}.")
     try:
-        amount = float(b.get("amount"))
+        amount = float(b.get("amount") or 0)
     except (TypeError, ValueError):
         raise ApiError(400, "Amount must be a number.")
-    if amount <= 0:
+    # Salary hold is a flag, and a statutory override may legitimately be 0 (to waive it);
+    # every other kind needs a positive amount.
+    from app.utils.workflow import PAYROLL_SPECIAL_KINDS
+    if amount < 0 or (amount == 0 and kind not in PAYROLL_SPECIAL_KINDS):
         raise ApiError(400, "Amount must be above zero.")
     label = js_str(b.get("label") or "").strip() or PAYROLL_INPUT_KINDS[kind][0]
     row = add_payroll_input(emp_id, month, kind, amount=amount, source="MANUAL", source_id=f"manual_{now_ms()}_{rand_base36(4)}", label=label, by=user)

@@ -38,8 +38,14 @@ REPORTS = {
     "joiners-leavers": {"title": "Joiners and leavers", "roles": ALL_SCOPE + ("ADMIN_1", "TEAM")},
     "leave": {"title": "Leave summary", "roles": ALL_SCOPE + ("ADMIN_1", "TEAM")},
     "attendance": {"title": "Attendance summary", "roles": ALL_SCOPE + ("ADMIN_1", "FINANCE", "TEAM")},
-    "payroll-register": {"title": "Payroll register", "roles": ("HR", "FINANCE", "AUDITORS")},
+    "payroll-register": {"title": "Salary register", "roles": ("HR", "FINANCE", "AUDITORS")},
     "payroll-cost": {"title": "Payroll cost by department", "roles": ("HR", "FINANCE", "ACCOUNTS", "AUDITORS")},
+    "ctc": {"title": "CTC report", "roles": ("HR", "FINANCE", "AUDITORS")},
+    "pf-monthly": {"title": "PF monthly report", "roles": ("HR", "FINANCE", "ACCOUNTS", "AUDITORS")},
+    "professional-tax": {"title": "Profession tax report", "roles": ("HR", "FINANCE", "ACCOUNTS", "AUDITORS")},
+    "leave-transaction": {"title": "Leave transaction report", "roles": ALL_SCOPE + ("ADMIN_1", "TEAM")},
+    "income-tax-monthly": {"title": "Income tax - monthly statement", "roles": ("HR", "FINANCE", "AUDITORS")},
+    "income-tax-declaration": {"title": "Income tax declaration report", "roles": ("HR", "FINANCE", "AUDITORS")},
     "employee-master": {"title": "Employee master (PII)", "roles": ALL_SCOPE + ("ADMIN_1", "ADMIN_2", "FINANCE")},
     "my-statement": {"title": "My statement", "roles": ("*",)},
 }
@@ -169,6 +175,72 @@ def build(user: dict, key: str, filters: dict) -> dict:
                 d["employerCost"] += sum(c["amount"] for c in p.get("employerContributions") or [])
             cols = ["department", "headcount", "gross", "employerCost", "net"]
             rows = [{**r, "gross": round(r["gross"], 2), "net": round(r["net"], 2), "employerCost": round(r["employerCost"], 2)} for r in agg.values()]
+    elif key == "ctc":
+        from app.utils.salary_structure import compute_salary_structure
+        cols = ["employeeCode", "name", "department", "annualCtc", "monthlyCtc", "basicAnnual", "hraAnnual", "grossAnnual"]
+        for e in people:
+            if (e.get("status") or "ACTIVE") in INACTIVE:
+                continue
+            ctc = float(e.get("annualSalary") or 0)
+            s = compute_salary_structure(ctc) if ctc > 0 else None
+            rows.append({
+                "employeeCode": e.get("employeeCode"), "name": f"{e.get('firstName')} {e.get('lastName')}",
+                "department": e.get("department"), "annualCtc": round(ctc),
+                "monthlyCtc": round(ctc / 12) if ctc else 0,
+                "basicAnnual": round(next((w["yearly"] for w in (s["wages"] if s else []) if w["key"] == "basic"), 0)),
+                "hraAnnual": round(next((a["yearly"] for a in (s["allowances"] if s else []) if a["key"] == "hra"), 0)),
+                "grossAnnual": round(s["totalGross"]["yearly"]) if s else 0,
+            })
+        rows.sort(key=lambda r: r["employeeCode"] or "")
+    elif key in ("pf-monthly", "professional-tax", "income-tax-monthly"):
+        month = filters.get("month") or today_str()[:7]
+        ids = {e["_id"] for e in people}
+        slips = [p for p in modules_store.payslips.values() if p.get("month") == month and p.get("status") in ("APPROVED", "PAID") and p["employeeId"] in ids]
+        slips.sort(key=lambda p: p.get("employeeCode") or "")
+        if key == "pf-monthly":
+            cols = ["employeeCode", "employeeName", "uan", "pfWage", "employeePf", "employerPf", "eps"]
+            for p in slips:
+                pf = next((d for d in p.get("deductions") or [] if d.get("code") == "PF"), {})
+                pf_er = next((c for c in p.get("employerContributions") or [] if c.get("code") == "PF_ER"), {})
+                rows.append({"employeeCode": p.get("employeeCode"), "employeeName": p.get("employeeName"), "uan": p.get("pfUan") or "",
+                             "pfWage": pf.get("wage") or 0, "employeePf": pf.get("amount") or 0,
+                             "employerPf": pf_er.get("amount") or 0, "eps": pf_er.get("eps") or 0})
+        elif key == "professional-tax":
+            cols = ["employeeCode", "employeeName", "state", "professionalTax"]
+            rows = [{"employeeCode": p.get("employeeCode"), "employeeName": p.get("employeeName"), "state": p.get("state"),
+                     "professionalTax": p.get("professionalTax") or 0} for p in slips]
+        else:  # income-tax-monthly
+            cols = ["employeeCode", "employeeName", "regime", "grossSalary", "tds"]
+            for p in slips:
+                rows.append({"employeeCode": p.get("employeeCode"), "employeeName": p.get("employeeName"),
+                             "regime": (p.get("taxComputation") or {}).get("regime") or "", "grossSalary": p.get("grossSalary") or 0,
+                             "tds": p.get("tds") or 0})
+    elif key == "leave-transaction":
+        from app.routes.leave import _type
+        ids = {e["_id"] for e in people}
+        cols = ["employeeCode", "name", "leaveType", "startDate", "endDate", "days", "status"]
+        for r in modules_store.leaveRequests.values():
+            if r.get("employeeId") not in ids or not (frm <= (r.get("startDate") or "")[:10] <= to):
+                continue
+            rows.append({"employeeCode": r.get("employeeCode"), "name": r.get("employeeName"),
+                         "leaveType": _type(r.get("leaveType"))["name"], "startDate": (r.get("startDate") or "")[:10],
+                         "endDate": (r.get("endDate") or "")[:10], "days": r.get("paidDays", r.get("daysCount") or r.get("days") or 0),
+                         "status": r.get("status")})
+        rows.sort(key=lambda r: (r["employeeCode"] or "", r["startDate"]))
+    elif key == "income-tax-declaration":
+        from app.routes.tax_declarations import declaration_for, deduction_total
+        from app.utils.payroll_engine import fy_of
+        fy = filters.get("fy") or fy_of(today_str()[:7])
+        cols = ["employeeCode", "name", "fy", "regime", "npsOptIn", "declaredDeductions"]
+        for e in people:
+            if (e.get("status") or "ACTIVE") in INACTIVE:
+                continue
+            decl = declaration_for(e["_id"], fy)
+            regime = decl.get("regime") or "NEW"
+            rows.append({"employeeCode": e.get("employeeCode"), "name": f"{e.get('firstName')} {e.get('lastName')}",
+                         "fy": fy, "regime": regime, "npsOptIn": bool(decl.get("npsOptIn")),
+                         "declaredDeductions": round(deduction_total(decl, regime))})
+        rows.sort(key=lambda r: r["employeeCode"] or "")
     elif key == "employee-master":
         cols = ["employeeCode", "name", "department", "designation", "location", "status", "joiningDate", "workEmail", "phone",
                 "annualSalary", "bankAccount", "pan"]

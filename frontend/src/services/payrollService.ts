@@ -186,6 +186,12 @@ export const payrollService = {
   settings: () => request<{ settings: any; defaults: any }>('/payroll/settings'),
   saveSettings: (data: any) => send('/payroll/settings', 'PUT', data),
   structures: () => request<{ structures: SalaryStructureDef[]; catalog?: { earnings: { code: string; name: string }[]; deductions: { code: string; name: string; statutory?: boolean }[] } }>('/payroll/structures'),
+  incomeTaxPreview: (employeeId: string) => request<{
+    employee: { _id: string; name: string; employeeCode: string; pan: string };
+    fy: string; regime: string; previousEmployerGross: number;
+    months: { month: string; label: string; source: 'CURRENT' | 'PROJECTED' }[];
+    components: { code: string; name: string; values: Record<string, number>; total: number }[];
+  }>(`/payroll/income-tax-preview/${employeeId}`),
   saveStructure: (data: Partial<SalaryStructureDef>, id?: string) =>
     send<{ structure: SalaryStructureDef }>(id ? `/payroll/structures/${id}` : '/payroll/structures', id ? 'PUT' : 'POST', data),
   assignStructure: (id: string, data: { employeeIds?: string[]; grades?: string[] }) => send(`/payroll/structures/${id}/assign`, 'PUT', data),

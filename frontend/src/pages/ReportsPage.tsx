@@ -8,8 +8,8 @@ import {
   Badge, btn, card, downloadApiFile, errMsg, fmtDate, inputCls, Modal, Msg, MsgState, okMsg, PageHeader, PRIMARY, SECONDARY, Table,
 } from '../components/common/ui';
 
-const NEEDS_PERIOD = ['attrition', 'joiners-leavers', 'leave'];
-const NEEDS_MONTH = ['attendance', 'payroll-register', 'payroll-cost'];
+const NEEDS_PERIOD = ['attrition', 'joiners-leavers', 'leave', 'leave-transaction'];
+const NEEDS_MONTH = ['attendance', 'payroll-register', 'payroll-cost', 'pf-monthly', 'professional-tax', 'income-tax-monthly'];
 
 export const ReportsPage: React.FC = () => {
   const { user } = useAuth();

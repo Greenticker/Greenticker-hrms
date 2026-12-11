@@ -268,7 +268,7 @@ const PayslipView: React.FC<{ p: PayslipFull }> = ({ p }) => {
   );
 };
 
-type Tab = 'mine' | 'tax' | 'run' | 'inputs' | 'revisions' | 'structures' | 'declarations' | 'form16';
+type Tab = 'mine' | 'tax' | 'run' | 'inputs' | 'revisions' | 'structures' | 'declarations' | 'form16' | 'it_preview';
 
 export const PayrollPage: React.FC = () => {
   const { user } = useAuth();
@@ -285,7 +285,7 @@ export const PayrollPage: React.FC = () => {
     if (hasEmployee) t.push({ id: 'mine', label: 'My payslips' }, { id: 'tax', label: 'My tax declaration' }, { id: 'form16', label: 'Form 16' });
     if (canSeeRuns) t.push({ id: 'run', label: 'Payroll runs' });
     if (readAll) t.push({ id: 'inputs', label: 'Pay inputs' }, { id: 'revisions', label: 'Salary revisions' }, { id: 'structures', label: 'Structures & statutory' });
-    if (readAll) t.push({ id: 'declarations', label: 'Tax proofs' });
+    if (readAll) t.push({ id: 'declarations', label: 'Tax proofs' }, { id: 'it_preview', label: 'Income tax preview' });
     if (readAll && !hasEmployee) t.push({ id: 'form16', label: 'Form 16' });
     return t;
   }, [hasEmployee, canSeeRuns, readAll]);
@@ -336,6 +336,7 @@ export const PayrollPage: React.FC = () => {
       {tab === 'revisions' && <RevisionsPanel employees={employees} isMaker={isMaker} isChecker={isChecker} />}
       {tab === 'structures' && <StructuresPanel isMaker={isMaker} employees={employees} />}
       {tab === 'declarations' && <DeclarationsPanel canVerify={TAX_VERIFIERS.includes(role)} />}
+      {tab === 'it_preview' && <ItPreviewPanel employees={employees} />}
     </div>
   );
 };
@@ -970,6 +971,67 @@ const InputsPanel: React.FC<{ employees: Employee[]; isMaker: boolean; isChecker
           <Lock className="w-3 h-3 inline" /> Lock Payroll
         </button>
       </div>
+    </div>
+  );
+};
+
+// ------------------------------------------------------------------ income tax preview (annual, month-wise)
+
+const ItPreviewPanel: React.FC<{ employees: Employee[] }> = ({ employees }) => {
+  const [empId, setEmpId] = useState('');
+  const [data, setData] = useState<any>(null);
+  const [msg, setMsg] = useState<MsgState>(null);
+  const load = (id: string) => {
+    if (!id) { setData(null); return; }
+    payrollService.incomeTaxPreview(id).then(setData).catch((e) => setMsg(errMsg(e)));
+  };
+  return (
+    <div className="space-y-4">
+      <div className={card}>
+        <div className="flex gap-3 items-end flex-wrap">
+          <div>
+            <label className="text-xs font-semibold block">Employee</label>
+            <select className={inputCls} value={empId} onChange={(e) => { setEmpId(e.target.value); load(e.target.value); }}>
+              <option value="">Select employee…</option>
+              {employees.map((e) => <option key={e._id} value={e._id}>{e.firstName} {e.lastName} ({e.employeeCode})</option>)}
+            </select>
+          </div>
+          {data && <span className="text-xs text-slate-500">FY {data.fy} · {data.regime} regime{data.employee?.pan ? ` · PAN ${data.employee.pan}` : ''}</span>}
+        </div>
+        <Msg msg={msg} />
+      </div>
+      {data && (
+        <div className={`${card} overflow-x-auto`}>
+          <div className="flex gap-4 text-[11px] mb-2">
+            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" />Current Employer (actual)</span>
+            <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-amber-400 inline-block" />Projected Salary</span>
+          </div>
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left border-b">
+                <th className="py-2 pr-3">SALARY BREAKUP</th>
+                <th className="text-right px-2">Total</th>
+                {data.months.map((m: any) => (
+                  <th key={m.month} className="text-right px-2 whitespace-nowrap">
+                    <span className={`inline-block w-1.5 h-1.5 rounded-full mr-1 ${m.source === 'CURRENT' ? 'bg-emerald-500' : 'bg-amber-400'}`} />{m.label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {data.components.map((c: any) => (
+                <tr key={c.code} className="border-b border-slate-100">
+                  <td className="py-1.5 pr-3 font-medium">{c.name}</td>
+                  <td className="text-right px-2 font-mono font-semibold">{fmt(c.total)}</td>
+                  {data.months.map((m: any) => <td key={m.month} className="text-right px-2 font-mono">{c.values[m.month] ? fmt(c.values[m.month]) : ''}</td>)}
+                </tr>
+              ))}
+              {!data.components.length && <tr><td className="py-3 text-slate-500" colSpan={2 + data.months.length}>No salary breakup available.</td></tr>}
+            </tbody>
+          </table>
+          {data.previousEmployerGross > 0 && <p className="text-xs text-slate-500 mt-2">Previous employer gross (this FY): ₹{fmt(data.previousEmployerGross)}</p>}
+        </div>
+      )}
     </div>
   );
 };
