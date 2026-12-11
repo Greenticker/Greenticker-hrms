@@ -8,7 +8,7 @@ import { getAuthToken, API_BASE } from '../services/api';
 
 const AUTHORS = ['HR', 'ADMIN', 'SUPER_ADMIN', 'ADMIN_1'];
 
-export const PoliciesPage: React.FC = () => {
+export const PoliciesPage: React.FC<{ gateMode?: boolean; onAcknowledged?: () => void }> = ({ onAcknowledged }) => {
   const { user } = useAuth();
   const role = user?.role || '';
   const canAuthor = AUTHORS.includes(role);
@@ -23,8 +23,8 @@ export const PoliciesPage: React.FC = () => {
   const load = () => api.get<any>(`/policies?status=${status}`).then(setData).catch((e) => setMsg(errMsg(e)));
   useEffect(() => { load(); }, [status]);
 
-  const act = async (fn: () => Promise<any>, ok: string) => {
-    try { await fn(); setMsg(okMsg(ok)); setOpen(null); setEdit(null); load(); } catch (e) { setMsg(errMsg(e)); }
+  const act = async (fn: () => Promise<any>, ok: string, after?: () => void) => {
+    try { await fn(); setMsg(okMsg(ok)); setOpen(null); setEdit(null); load(); after?.(); } catch (e) { setMsg(errMsg(e)); }
   };
 
   const viewPdf = async (p: any) => {
@@ -86,7 +86,7 @@ export const PoliciesPage: React.FC = () => {
           )}
           <div className="flex flex-wrap gap-2 justify-end border-t pt-3">
             {open.status === 'PUBLISHED' && !open.acknowledged && user?.employee && (
-              <button className={btn(GOOD)} onClick={() => window.confirm('I have read and understood this policy. This acknowledgement cannot be withdrawn.') && act(() => api.post(`/policies/${open._id}/acknowledge`, {}), 'Acknowledged.')}>I acknowledge</button>
+              <button className={btn(GOOD)} onClick={() => window.confirm('I have read and understood this policy. This acknowledgement cannot be withdrawn.') && act(() => api.post(`/policies/${open._id}/acknowledge`, {}), 'Acknowledged.', onAcknowledged)}>I acknowledge</button>
             )}
             {canAuthor && open.canEdit && <button className={btn(SECONDARY)} onClick={() => setEdit({ ...open, applicableGradesText: (open.applicableGrades || []).join(', ') })}>Edit draft</button>}
             {canAuthor && ['DRAFT', 'REJECTED'].includes(open.status) && <button className={btn(PRIMARY)} onClick={() => act(() => api.post(`/policies/${open._id}/submit`), 'Sent for approval.')}>Send for approval</button>}

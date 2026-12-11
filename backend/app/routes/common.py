@@ -106,6 +106,13 @@ def user_payload(user: dict, include_employee: bool = True, **overrides: Any) ->
         "orgSetupStep": user.get("orgSetupStep") if user.get("orgSetupStep") is not None else 4,
         "permissions": permissions_for(user.get("role")),
     }
+    # Policy acknowledgement gate: a new hire must acknowledge all mandatory policies before
+    # they can use the rest of the portal. Only the EMPLOYEE role is gated.
+    try:
+        from app.routes.policies import pending_ack_count
+        payload["pendingPolicyAcks"] = pending_ack_count(user)
+    except Exception:  # noqa: BLE001
+        payload["pendingPolicyAcks"] = 0
     if include_employee:
         employee = db_store.employees.get(user.get("employeeId")) if user.get("employeeId") else None
         if employee is not None:
@@ -167,7 +174,7 @@ async def issue_invite(request: Request, user: dict, emp: dict, actor: dict, res
         "firstName": user.get("firstName"),
         "setupLink": setup_link,
         "expiresAt": tok["expiresAt"],
-        "loginEmail": user.get("email"),
+        "loginEmail": emp.get("employeeCode") or user.get("email"),
         "hrName": f"{actor.get('firstName')} {actor.get('lastName')}".strip(),
     })
 

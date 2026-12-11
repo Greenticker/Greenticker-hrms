@@ -57,7 +57,11 @@ export interface Shift {
   isNightShift: boolean;
   departments: string[];
   isActive: boolean;
-  status?: 'ACTIVE' | 'ENDED';
+  status?: 'ACTIVE' | 'ENDED' | 'PAUSED';
+  pauseEffectiveDate?: string;
+  pausedBy?: string;
+  pauseReason?: string;
+  resumeEffectiveDate?: string;
   endedAt?: string;
   endedBy?: string;
   endReason?: string;

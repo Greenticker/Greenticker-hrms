@@ -239,7 +239,7 @@ export const PayrollPage: React.FC = () => {
       {tab === 'tax' && <MyDeclaration />}
       {tab === 'form16' && <Form16Panel employees={readAll ? employees : []} />}
       {tab === 'run' && <RunsPanel isMaker={isMaker} isChecker={isChecker} isAccounts={isAccounts} />}
-      {tab === 'inputs' && <InputsPanel employees={employees} isMaker={isMaker} />}
+      {tab === 'inputs' && <InputsPanel employees={employees} isMaker={isMaker} isChecker={isChecker} />}
       {tab === 'revisions' && <RevisionsPanel employees={employees} isMaker={isMaker} isChecker={isChecker} />}
       {tab === 'structures' && <StructuresPanel isMaker={isMaker} employees={employees} />}
       {tab === 'declarations' && <DeclarationsPanel canVerify={TAX_VERIFIERS.includes(role)} />}
@@ -708,70 +708,139 @@ const SlipTable: React.FC<{ rows: PayslipFull[]; onOpen: (p: PayslipFull) => voi
 
 // ------------------------------------------------------------------ inputs (LOP, OT, arrears, bonus, deductions)
 
-const InputsPanel: React.FC<{ employees: Employee[]; isMaker: boolean }> = ({ employees, isMaker }) => {
+type InputsData = {
+  inputs: any[];
+  locked: boolean;
+  manualKinds: string[];
+  kinds: Record<string, { label: string; earning: boolean }>;
+  categories: { id: string; label: string; kinds: string[] }[];
+};
+
+const InputsPanel: React.FC<{ employees: Employee[]; isMaker: boolean; isChecker: boolean }> = ({ employees, isMaker, isChecker }) => {
   const [month, setMonth] = useState(thisMonth());
-  const [data, setData] = useState<{ inputs: any[]; locked: boolean; manualKinds: string[]; kinds: Record<string, { label: string; earning: boolean }> } | null>(null);
-  const [form, setForm] = useState({ employeeId: '', kind: '', amount: '', label: '' });
+  const [data, setData] = useState<InputsData | null>(null);
   const [msg, setMsg] = useState<MsgState>(null);
+  const [openCard, setOpenCard] = useState<string | null>(null);
+  const [form, setForm] = useState({ employeeId: '', kind: '', amount: '', label: '' });
+  const [busy, setBusy] = useState(false);
+
   const load = () => payrollService.inputs(month).then(setData).catch((e) => setMsg(errMsg(e)));
-  useEffect(() => {
-    load();
-  }, [month]);
+  useEffect(() => { load(); }, [month]);
+
+  const startAdd = (cat: { id: string; kinds: string[] }) => {
+    const manual = cat.kinds.filter((k) => data?.manualKinds.includes(k));
+    setForm({ employeeId: '', kind: manual[0] || '', amount: '', label: '' });
+    setOpenCard(cat.id);
+  };
   const add = async () => {
+    if (!form.employeeId || !form.kind) { setMsg(errMsg({ message: 'Choose an employee and a type.' })); return; }
     try {
       await payrollService.addInput({ employeeId: form.employeeId, month, kind: form.kind, amount: Number(form.amount), label: form.label });
-      setForm({ ...form, amount: '', label: '' });
+      setOpenCard(null);
       setMsg(okMsg('Input added.'));
       load();
-    } catch (e) {
-      setMsg(errMsg(e));
-    }
+    } catch (e) { setMsg(errMsg(e)); }
   };
+  const process = async () => {
+    setBusy(true);
+    try { const r = await payrollService.prepare(month); setMsg(okMsg(r.message || 'Payroll processed.')); load(); }
+    catch (e) { setMsg(errMsg(e)); } finally { setBusy(false); }
+  };
+  const lock = async () => {
+    if (!window.confirm(`Approve and lock payroll for ${month}? This cannot be edited until unlocked.`)) return;
+    setBusy(true);
+    try { const r = await payrollService.approve(month); setMsg(okMsg(r.message || 'Payroll locked.')); load(); }
+    catch (e) { setMsg(errMsg(e)); } finally { setBusy(false); }
+  };
+
+  const inputsFor = (kinds: string[]) => (data?.inputs || []).filter((r) => kinds.includes(r.kind));
+
   return (
-    <div className={card}>
+    <div className="space-y-4">
       <div className="flex gap-3 items-end">
         <div>
-          <label className="text-xs font-semibold block">Month</label>
+          <label className="text-xs font-semibold block">Payroll month</label>
           <input type="month" className={inputCls} value={month} onChange={(e) => setMonth(e.target.value)} />
         </div>
-        {data?.locked && <span className="text-xs text-slate-600"><Lock className="w-3 h-3 inline" /> Month locked</span>}
+        {data?.locked && <span className="text-xs text-amber-700 font-semibold"><Lock className="w-3 h-3 inline" /> Payroll locked for this month</span>}
       </div>
       <Msg msg={msg} />
-      {isMaker && data && !data.locked && (
-        <div className="grid md:grid-cols-5 gap-2 items-end">
-          <select className={inputCls} value={form.employeeId} aria-label="Employee" onChange={(e) => setForm({ ...form, employeeId: e.target.value })}>
-            <option value="">Employee…</option>
-            {employees.map((e) => <option key={e._id} value={e._id}>{e.firstName} {e.lastName} ({e.employeeCode})</option>)}
-          </select>
-          <select className={inputCls} value={form.kind} aria-label="Kind" onChange={(e) => setForm({ ...form, kind: e.target.value })}>
-            <option value="">Type…</option>
-            {data.manualKinds.map((k) => <option key={k} value={k}>{data.kinds[k]?.label || k}</option>)}
-          </select>
-          <input className={inputCls} type="number" placeholder="Amount" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
-          <input className={inputCls} placeholder="Label (optional)" value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} />
-          <button className={btn('bg-primary text-white')} onClick={add}><Plus className="w-3 h-3 inline" /> Add</button>
-        </div>
-      )}
-      <table className="w-full text-xs">
-        <thead><tr className="text-left text-slate-500 border-b"><th className="py-2">Employee</th><th>Type</th><th>Label</th><th className="text-right">Amount / days</th><th>Source</th><th /></tr></thead>
-        <tbody>
-          {data?.inputs.map((r) => (
-            <tr key={r._id} className="border-b border-slate-100">
-              <td className="py-2">{r.employeeName}</td>
-              <td>{data.kinds[r.kind]?.label || r.kind}</td>
-              <td>{r.label}</td>
-              <td className="text-right font-mono">{r.days ? `${r.days} day(s)` : fmt(r.amount)}</td>
-              <td>{r.source}</td>
-              <td className="text-right">
-                {isMaker && r.source === 'MANUAL' && !data.locked && (
-                  <button className={btn('bg-rose-50 text-rose-700')} onClick={() => payrollService.removeInput(r._id).then(load).catch((e) => setMsg(errMsg(e)))}>Remove</button>
-                )}
-              </td>
-            </tr>
-          ))}
-          {!data?.inputs.length && <tr><td colSpan={6} className="py-3 text-slate-500">No inputs for this month.</td></tr>}
-        </tbody>
-      </table>
+
+      {/* Six input categories */}
+      <div className="grid md:grid-cols-2 gap-3">
+        {(data?.categories || []).map((cat) => {
+          const rows = inputsFor(cat.kinds);
+          const manual = cat.kinds.filter((k) => data?.manualKinds.includes(k));
+          const canAdd = isMaker && !data?.locked && manual.length > 0;
+          return (
+            <div key={cat.id} className={card}>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-bold text-sm text-slate-900">{cat.label}</h3>
+                  <p className="text-[11px] text-slate-500">{rows.length} input{rows.length === 1 ? '' : 's'} this month</p>
+                </div>
+                {canAdd && <button className={btn('bg-primary text-white')} onClick={() => startAdd(cat)}><Plus className="w-3 h-3 inline" /> Add</button>}
+              </div>
+
+              {cat.id === 'joinees_exits' && (
+                <p className="text-[11px] text-slate-500 mt-1">Mid-month joiners and leavers are prorated automatically from their joining / last working day.</p>
+              )}
+
+              {rows.length > 0 && (
+                <table className="w-full text-xs mt-2">
+                  <thead><tr className="text-left text-slate-500 border-b"><th className="py-1.5">Employee</th><th>Type</th><th className="text-right">Amount / days</th><th /></tr></thead>
+                  <tbody>
+                    {rows.map((r) => (
+                      <tr key={r._id} className="border-b border-slate-100">
+                        <td className="py-1.5">{r.employeeName}</td>
+                        <td>{data?.kinds[r.kind]?.label || r.kind}{r.label ? ` · ${r.label}` : ''}</td>
+                        <td className="text-right font-mono">{r.days ? `${r.days} day(s)` : fmt(r.amount)}</td>
+                        <td className="text-right">
+                          {isMaker && r.source === 'MANUAL' && !data?.locked && (
+                            <button className="text-rose-600 hover:text-rose-800" title="Remove" onClick={() => payrollService.removeInput(r._id).then(load).catch((e) => setMsg(errMsg(e)))}>✕</button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              {openCard === cat.id && (
+                <div className="mt-3 p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
+                  <select className={inputCls} value={form.employeeId} aria-label="Employee" onChange={(e) => setForm({ ...form, employeeId: e.target.value })}>
+                    <option value="">Employee…</option>
+                    {employees.map((e) => <option key={e._id} value={e._id}>{e.firstName} {e.lastName} ({e.employeeCode})</option>)}
+                  </select>
+                  <select className={inputCls} value={form.kind} aria-label="Type" onChange={(e) => setForm({ ...form, kind: e.target.value })}>
+                    {manual.map((k) => <option key={k} value={k}>{data?.kinds[k]?.label || k}</option>)}
+                  </select>
+                  <input className={inputCls} type="number" placeholder="Amount" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} />
+                  <input className={inputCls} placeholder="Label / note (optional)" value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} />
+                  <div className="flex gap-2 justify-end">
+                    <button className={btn('bg-slate-100 text-slate-700')} onClick={() => setOpenCard(null)}>Cancel</button>
+                    <button className={btn('bg-primary text-white')} onClick={add}>Save input</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Process bar */}
+      <div className={`${card} flex flex-wrap items-center justify-end gap-2.5`}>
+        {data?.locked
+          ? <span className="text-xs text-amber-700 font-semibold mr-auto"><Lock className="w-3 h-3 inline" /> Payroll is locked for {month}.</span>
+          : <span className="text-xs text-slate-500 mr-auto">Add all inputs, then process and review before locking.</span>}
+        {isMaker && !data?.locked && (
+          <button className={btn('bg-white border border-slate-300 text-slate-800')} disabled={busy} onClick={process}>Process Payroll</button>
+        )}
+        <button className={btn('bg-white border border-slate-300 text-slate-800')} disabled={busy} onClick={() => payrollService.preview(month).then((r) => setMsg(okMsg(`${r.rows.length} employees in this run; ${r.exceptions.length} exception(s).`))).catch((e) => setMsg(errMsg(e)))}>Review all employees</button>
+        {isChecker && !data?.locked && (
+          <button className={btn('bg-primary text-white')} disabled={busy} onClick={lock}><Lock className="w-3 h-3 inline" /> Lock Payroll</button>
+        )}
+      </div>
     </div>
   );
 };

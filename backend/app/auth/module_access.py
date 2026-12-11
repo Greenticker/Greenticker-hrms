@@ -18,7 +18,7 @@ FULL_ACCESS = ("ADMIN",)
 # module id -> (read & write roles, read-only roles)
 MATRIX = {
     "core_hr": (("SUPER_ADMIN", "ADMIN_1", "HR"), ("ADMIN_2", "FINANCE", "AUDITORS")),
-    "asset": (("SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "HR"), ("FINANCE", "ACCOUNTS", "AUDITORS")),
+    "asset": (("SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "HR", "IT"), ("FINANCE", "ACCOUNTS", "AUDITORS")),
     "employee_adv_loan": (("SUPER_ADMIN", "ADMIN_1", "FINANCE", "ACCOUNTS"), ("ADMIN_2", "HR", "AUDITORS")),
     "report_analytics": (("SUPER_ADMIN", "ADMIN_1", "ADMIN_2"), ("FINANCE", "HR", "ACCOUNTS", "AUDITORS")),
     "audit_log": (("SUPER_ADMIN",), ("ADMIN_1", "ADMIN_2", "HR", "AUDITORS")),

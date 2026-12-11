@@ -23,7 +23,7 @@ export const InsurancePage: React.FC = () => {
     if (hasEmployee) t.push({ id: 'mine', label: 'My benefits' }, { id: 'claims', label: 'Claims' });
     if (READ_ALL.includes(role) || PREMIUM_READ.includes(role)) t.push({ id: 'policies', label: 'Policies' });
     if (READ_ALL.includes(role)) t.push({ id: 'enrollments', label: 'Enrolments & dependents' });
-    if (HR.includes(role) || role === 'AUDITORS') t.push({ id: 'files', label: 'Insurer files & exits' });
+    if (HR.includes(role) || role === 'AUDITORS') t.push({ id: 'files', label: 'Exited members' });
     if (PREMIUM_READ.includes(role)) t.push({ id: 'premiums', label: 'Premium payments' });
     return t.length ? t : [{ id: 'mine' as Tab, label: 'My benefits' }];
   }, [hasEmployee, role]);
@@ -60,7 +60,6 @@ function ecardPdf(c: any) {
 const MyBenefits: React.FC<SetMsg & { readOnly: boolean }> = ({ setMsg, readOnly }) => {
   const [data, setData] = useState<any>(null);
   const [dep, setDep] = useState<any>(null);
-  const [proof, setProof] = useState<File | null>(null);
   const load = () => api.get<any>('/benefits/me').then(setData).catch((e) => setMsg(errMsg(e)));
   useEffect(() => { load(); }, []);
   if (!data) return null;
@@ -68,11 +67,9 @@ const MyBenefits: React.FC<SetMsg & { readOnly: boolean }> = ({ setMsg, readOnly
     try {
       const fd = new FormData();
       Object.entries(dep).forEach(([k, v]) => v && fd.append(k, String(v)));
-      if (proof) fd.append('proof', proof);
       await api.upload('/benefits/me/dependents', fd);
       setDep(null);
-      setProof(null);
-      setMsg(okMsg('Dependent added; HR will verify it before cover starts.'));
+      setMsg(okMsg('Dependent added and covered.'));
       load();
     } catch (e) { setMsg(errMsg(e)); }
   };
@@ -83,7 +80,7 @@ const MyBenefits: React.FC<SetMsg & { readOnly: boolean }> = ({ setMsg, readOnly
   return (
     <div className="space-y-4">
       <p className="text-xs text-slate-600">Enrolment window: <b>{data.windowOpen ? 'open' : 'closed'}</b>
-        {data.settings?.enrollmentWindow?.until ? ` (until ${data.settings.enrollmentWindow.until})` : ''}. Outside the window you can add dependents only for a life event (birth, marriage, adoption) within {data.settings?.lifeEventDays} days, with proof.</p>
+        {data.settings?.enrollmentWindow?.until ? ` (until ${data.settings.enrollmentWindow.until})` : ''}. Outside the window you can add dependents only for a life event (birth, marriage, adoption) within {data.settings?.lifeEventDays} days.</p>
       {data.enrollments.map((e: any) => (
         <div key={e._id} className={card}>
           <div className="flex flex-wrap justify-between gap-2">
@@ -127,11 +124,10 @@ const MyBenefits: React.FC<SetMsg & { readOnly: boolean }> = ({ setMsg, readOnly
               <>
                 <label>Life event<select className={inputCls} value={dep.lifeEvent} onChange={(e) => setDep({ ...dep, lifeEvent: e.target.value })}><option value="">—</option><option value="BIRTH">Birth</option><option value="MARRIAGE">Marriage</option><option value="ADOPTION">Adoption</option></select></label>
                 <label>Event date<input type="date" className={inputCls} value={dep.eventDate} onChange={(e) => setDep({ ...dep, eventDate: e.target.value })} /></label>
-                <label className="col-span-2">Proof (certificate)<input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setProof(e.target.files?.[0] || null)} /></label>
               </>
             )}
           </div>
-          <div className="flex justify-end"><button className={btn(PRIMARY)} onClick={addDep}>Submit for HR verification</button></div>
+          <div className="flex justify-end"><button className={btn(PRIMARY)} onClick={addDep}>Add dependent</button></div>
         </Modal>
       )}
     </div>
@@ -220,7 +216,6 @@ const Policies: React.FC<SetMsg & { canManage: boolean }> = ({ setMsg, canManage
       {edit && (
         <Modal title={edit._id ? `Edit ${edit.name}` : 'New insurance policy'} onClose={() => setEdit(null)}>
           <div className="grid grid-cols-2 gap-3 text-xs">
-            <label>Type<select className={inputCls} value={edit.type} onChange={(e) => setEdit({ ...edit, type: e.target.value })}>{['GMC', 'GPA', 'GTL', 'TOPUP'].map((t) => <option key={t}>{t}</option>)}</select></label>
             {[['name', 'Name'], ['insurer', 'Insurer'], ['policyNumber', 'Policy number'], ['sumInsured', 'Sum insured'], ['premiumAnnual', 'Annual premium per life'],
               ['validFrom', 'Valid from'], ['validTo', 'Valid to'], ['eligibleGrades', 'Eligible grades (comma separated, blank = all)'], ['maxDependents', 'Max dependents']].map(([k, l]) => (
               <label key={k}>{l}<input className={inputCls} type={k.startsWith('valid') ? 'date' : ['sumInsured', 'premiumAnnual', 'maxDependents'].includes(k) ? 'number' : 'text'} value={edit[k] ?? ''} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} /></label>
@@ -273,21 +268,25 @@ const Enrollments: React.FC<SetMsg & { isHr: boolean }> = ({ setMsg, isHr }) => 
 };
 
 const Files: React.FC<SetMsg & { isHr: boolean }> = ({ setMsg, isHr }) => {
-  const [kind, setKind] = useState('deletion');
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
   const [rows, setRows] = useState<any[]>([]);
-  const load = () => api.get<any>(`/benefits/insurer-file?kind=${kind}&month=${month}`).then((r) => setRows(r.rows)).catch((e) => setMsg(errMsg(e)));
-  useEffect(() => { load(); }, [kind, month]);
-  const cols = ['policyNumber', 'employeeCode', 'relation', 'name', 'dob', 'effectiveDate', 'action'];
+  const load = () => api.get<any>('/benefits/exited-members').then((r) => setRows(r.members)).catch((e) => setMsg(errMsg(e)));
+  useEffect(() => { load(); }, []);
+  const cols = ['employeeCode', 'employeeName', 'separationType', 'lastWorkingDay', 'exitApprovedOn', 'coverageEnd', 'policy', 'status'];
   return (
     <div className={card}>
-      <div className="flex flex-wrap gap-2 items-end text-xs">
-        <label>File<select className={inputCls} value={kind} onChange={(e) => setKind(e.target.value)}><option value="addition">Additions</option><option value="deletion">Deletions</option></select></label>
-        <label>Month<input type="month" className={inputCls} value={month} onChange={(e) => setMonth(e.target.value)} /></label>
-        <button className={btn(SECONDARY)} onClick={() => saveCsv(`insurer_${kind}_${month}.csv`, cols, rows)}>Download CSV</button>
+      <div className="flex items-center justify-between">
+        <h3 className="font-bold text-sm">Exited members</h3>
+        <button className={btn(SECONDARY)} onClick={() => saveCsv('exited_members.csv', cols, rows)}>Download CSV</button>
       </div>
-      {isHr && <p className="text-xs text-slate-500">Coverage ends automatically on the last working day when an exit is initiated; those lives appear in that month's deletion file.</p>}
-      <Table rows={rows} rowKey={(_, i) => String(i)} cols={cols.map((c) => ({ key: c, label: c.replace(/([A-Z])/g, ' $1') }))} />
+      {isHr && <p className="text-xs text-slate-500">Members appear here after HR approves their exit in Exit Management. Their insurance coverage ends from the last working day.</p>}
+      <Table rows={rows} rowKey={(_, i) => String(i)} empty="No exited members yet." cols={[
+        { key: 'employeeCode', label: 'Code' }, { key: 'employeeName', label: 'Employee' },
+        { key: 'separationType', label: 'Separation', render: (r: any) => (r.separationType || '').replace(/_/g, ' ') },
+        { key: 'lastWorkingDay', label: 'Last working day' }, { key: 'exitApprovedOn', label: 'Exit approved', render: (r: any) => (r.exitApprovedOn || '').slice(0, 10) },
+        { key: 'coverageEnd', label: 'Coverage end', render: (r: any) => r.coverageEnd || '—' },
+        { key: 'policy', label: 'Policy', render: (r: any) => r.policy || '—' },
+        { key: 'status', label: 'Status', render: (r: any) => <Badge s={r.status || 'EXITED'} /> },
+      ]} />
     </div>
   );
 };

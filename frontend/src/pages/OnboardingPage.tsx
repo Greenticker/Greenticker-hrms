@@ -42,7 +42,7 @@ interface OnboardingPageProps {
 
 type Errors = Record<string, string>;
 
-const TOTAL_STEPS = 8;
+const TOTAL_STEPS = 7;
 
 const STEPS = [
   { num: 1, title: 'Core Profile' },
@@ -52,7 +52,6 @@ const STEPS = [
   { num: 5, title: 'PF / ESI' },
   { num: 6, title: 'Income Tax' },
   { num: 7, title: 'Insurance' },
-  { num: 8, title: 'Documents' },
 ];
 
 const STEP_KEYS_MAP: Record<number, string> = {
@@ -63,7 +62,6 @@ const STEP_KEYS_MAP: Record<number, string> = {
   5: 'pfEsi',
   6: 'incomeTax',
   7: 'insuranceNominee',
-  8: 'documents',
 };
 
 const EMPLOYMENT_TYPE_LABELS: Record<string, string> = {
@@ -94,6 +92,11 @@ const DOC_CONFIG: DocConfig[] = [
   { key: 'experienceLetter', label: 'Relieving / Experience Letter (Previous Employer)', category: 'EMPLOYMENT', optionalForFresher: true },
   { key: 'education', label: 'Highest Educational Degree / Marksheet', category: 'EDUCATION' },
 ];
+
+const DOC_BY_KEY: Record<DocKey, DocConfig> = DOC_CONFIG.reduce(
+  (acc, cfg) => ({ ...acc, [cfg.key]: cfg }),
+  {} as Record<DocKey, DocConfig>
+);
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
@@ -479,6 +482,74 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
   const removeDocFile = (key: DocKey, index: number) =>
     setDocs((prev) => ({ ...prev, [key]: prev[key].filter((_, i) => i !== index) }));
 
+  // Inline document upload card, rendered next to the data field it belongs to.
+  const renderDoc = (key: DocKey) => {
+    const cfg = DOC_BY_KEY[key];
+    const files = docs[key];
+    const notApplicable = cfg.optionalForFresher && isFresher;
+    const errMsg = errors[`doc.${key}`];
+    return (
+      <div
+        data-error={errMsg ? 'true' : undefined}
+        className={`p-4 rounded-xl border bg-slate-50 ${errMsg ? 'border-rose-300' : 'border-slate-200'} ${
+          notApplicable ? 'opacity-50' : ''
+        }`}
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold text-slate-900">
+              {cfg.label}
+              {notApplicable && <span className="ml-2 text-[10px] font-medium text-slate-400">Not applicable</span>}
+            </p>
+            {cfg.hint && <p className="text-[11px] text-slate-400 mt-0.5">{cfg.hint}</p>}
+          </div>
+          {!notApplicable && (
+            <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:border-slate-500 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
+              <Upload className="w-3.5 h-3.5" />
+              {files.length > 0 && !cfg.multiple ? 'Replace' : cfg.multiple ? 'Add files' : 'Upload'}
+              <input
+                type="file"
+                className="hidden"
+                accept=".pdf,.jpg,.jpeg,.png"
+                multiple={cfg.multiple}
+                onChange={(e) => {
+                  handleFilesSelected(cfg, e.target.files);
+                  e.target.value = '';
+                }}
+              />
+            </label>
+          )}
+        </div>
+
+        {files.length > 0 && !notApplicable && (
+          <ul className="mt-3 space-y-1.5">
+            {files.map((f, idx) => (
+              <li
+                key={`${f.fileName}-${idx}`}
+                className="flex items-center justify-between bg-white border border-slate-200 rounded-lg px-3 py-1.5"
+              >
+                <span className="flex items-center gap-2 text-xs text-slate-800 min-w-0">
+                  <FileCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  <span className="truncate">{f.fileName}</span>
+                  <span className="text-[11px] text-slate-400 font-mono shrink-0">{formatBytes(f.fileSize)}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => removeDocFile(key, idx)}
+                  className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                  aria-label={`Remove ${f.fileName}`}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {errMsg && <p className="mt-2 text-[11px] text-rose-600 font-medium">{errMsg}</p>}
+      </div>
+    );
+  };
+
   // ---- Validation -----------------------------------------------------------
 
   const validateStep = (step: number): Errors => {
@@ -495,6 +566,12 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
       need(`${prefix}.postalCode`, a.postalCode, 'Postal code is required');
     };
 
+    const needDoc = (key: DocKey) => {
+      const cfg = DOC_BY_KEY[key];
+      if (cfg.optionalForFresher && isFresher) return;
+      if (docs[key].length < (cfg.minFiles ?? 1)) e[`doc.${key}`] = 'This document is required';
+    };
+
     switch (step) {
       case 1: {
         need('firstName', core.firstName, 'First name is required');
@@ -502,6 +579,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
         if (!core.dob) e.dob = 'Date of birth is required';
         else if (core.dob > todayStr()) e.dob = 'Date of birth cannot be in the future';
         need('gender', core.gender, 'Please select a gender');
+        need('highestDegreeName', core.highestDegreeName, 'Highest graduation degree name is required');
 
         if (!core.phone.trim()) e.phone = 'Phone number is required';
         else if (!isValidPhone(core.phone)) e.phone = 'Enter a valid phone number (10–15 digits)';
@@ -515,6 +593,8 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
 
         validateAddress('current', core.currentAddress);
         if (!core.sameAsCurrent) validateAddress('permanent', core.permanentAddress);
+        needDoc('education');
+        needDoc('experienceLetter');
         break;
       }
       case 2: {
@@ -536,6 +616,9 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
         const ifsc = banking.ifsc.trim().toUpperCase();
         if (!ifsc) e['banking.ifsc'] = 'IFSC code is required';
         else if (!IFSC_RE.test(ifsc)) e['banking.ifsc'] = 'Invalid IFSC (format: ABCD0123456)';
+        need('banking.bankName', banking.bankName, 'Bank name is required');
+        need('banking.branchName', banking.branchName, 'Branch name is required');
+        needDoc('cancelledCheque');
         break;
       }
       case 5: {
@@ -543,16 +626,15 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
         if (pfEsi.hasUan === 'YES') {
           if (!/^\d{12}$/.test(pfEsi.uan.trim())) e['pf.uan'] = 'UAN must be exactly 12 digits';
         }
-        if (pfEsi.hasUan === 'NO') {
-          need('pf.fatherOrSpouseName', pfEsi.fatherOrSpouseName, "Father's / Spouse's name is required");
-        }
         break;
       }
       case 6: {
         if (!/^\d{12}$/.test(incomeTax.aadhaarNumber.trim())) e['tax.aadhaarNumber'] = 'Aadhaar number must be exactly 12 digits';
+        needDoc('aadhaarCard');
         const pan = incomeTax.panNumber.trim().toUpperCase();
         if (!pan) e['tax.panNumber'] = 'PAN card number is required';
         else if (!PAN_RE.test(pan)) e['tax.panNumber'] = 'Invalid PAN format. 4th character must be "P" (e.g. ABCP1234F)';
+        needDoc('panCard');
         if (showMidYear) {
           const checkAmount = (key: 'prevEmployerGrossSalary' | 'prevEmployerTds', label: string) => {
             const raw = incomeTax[key].trim();
@@ -584,17 +666,6 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
         else if (insurance.nominee.dob > todayStr()) e['nominee.dob'] = 'Date cannot be in the future';
         break;
       }
-      case 8: {
-        DOC_CONFIG.forEach((cfg) => {
-          if (cfg.optionalForFresher && isFresher) return;
-          const required = cfg.minFiles ?? 1;
-          if (docs[cfg.key].length < required) {
-            e[`doc.${cfg.key}`] =
-              required > 1 ? `Please upload at least ${required} files` : 'This document is required';
-          }
-        });
-        break;
-      }
       default:
         break;
     }
@@ -608,10 +679,10 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
       case 1:
         return {
           firstName: core.firstName.trim(),
-          middleName: core.middleName.trim(),
           lastName: core.lastName.trim(),
           dob: core.dob,
           gender: core.gender,
+          highestDegreeName: core.highestDegreeName.trim(),
           phone: core.phone.trim(),
           alternatePhone: core.alternatePhone.trim(),
           personalEmail: core.personalEmail.trim(),
@@ -626,13 +697,13 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
           accountHolder: banking.accountHolder.trim(),
           accountNumber: banking.accountNumber.trim(),
           ifsc: banking.ifsc.trim().toUpperCase(),
+          bankName: banking.bankName.trim(),
+          branchName: banking.branchName.trim(),
         };
       case 5:
         return {
           hasUan: pfEsi.hasUan,
-          ...(pfEsi.hasUan === 'YES'
-            ? { uan: pfEsi.uan.trim() }
-            : { fatherOrSpouseName: pfEsi.fatherOrSpouseName.trim() }),
+          ...(pfEsi.hasUan === 'YES' ? { uan: pfEsi.uan.trim() } : {}),
         };
       case 6:
         return {
@@ -792,7 +863,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
               Object.values(sectionReviews).some((r) => r?.status === 'NEEDS_CORRECTION');
 
             return (
-              <div className="mt-8 grid grid-cols-4 sm:grid-cols-8 gap-1.5 border-t border-slate-100 pt-6">
+              <div className="mt-8 grid grid-cols-4 sm:grid-cols-7 gap-1.5 border-t border-slate-100 pt-6">
                 {STEPS.map((s) => {
                   const secKey = STEP_KEYS_MAP[s.num];
                   const secReview = secKey ? sectionReviews[secKey] : undefined;
@@ -940,14 +1011,6 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
                       className={inputCls(!!errors.firstName)}
                     />
                   </Field>
-                  <Field label="Middle Name" optional error={errors.middleName}>
-                    <input
-                      type="text"
-                      value={core.middleName}
-                      onChange={(e) => updateCore('middleName', e.target.value)}
-                      className={inputCls(false)}
-                    />
-                  </Field>
                   <Field label="Last Name" required error={errors.lastName}>
                     <input
                       type="text"
@@ -977,6 +1040,15 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
                       <option value="Other">Other</option>
                       <option value="Prefer not to say">Prefer not to say</option>
                     </select>
+                  </Field>
+                  <Field label="Highest Graduation Degree Name" required error={errors.highestDegreeName}>
+                    <input
+                      type="text"
+                      value={core.highestDegreeName}
+                      onChange={(e) => updateCore('highestDegreeName', e.target.value)}
+                      className={inputCls(!!errors.highestDegreeName)}
+                      placeholder="e.g. B.Tech Computer Science"
+                    />
                   </Field>
                 </div>
               </div>
@@ -1052,6 +1124,24 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
                     />
                   )}
                 </div>
+              </div>
+
+              <div className="space-y-3 pt-4 border-t border-slate-100">
+                <PartHeading>Education &amp; Previous Employment</PartHeading>
+                <p className="text-[11px] text-slate-500">
+                  Attach clear copies. Accepted formats: PDF, JPG, PNG (max 5 MB per file).
+                </p>
+                {renderDoc('education')}
+                <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isFresher}
+                    onChange={(e) => setIsFresher(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 cursor-pointer"
+                  />
+                  I have no previous employment (relieving / experience letter not applicable)
+                </label>
+                {renderDoc('experienceLetter')}
               </div>
             </div>
           )}
@@ -1175,7 +1265,26 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
                     placeholder="SBIN0001234"
                   />
                 </Field>
+                <Field label="Bank Name" required error={errors['banking.bankName']}>
+                  <input
+                    type="text"
+                    value={banking.bankName}
+                    onChange={(e) => updateBanking('bankName', e.target.value)}
+                    className={inputCls(!!errors['banking.bankName'])}
+                    placeholder="e.g. State Bank of India"
+                  />
+                </Field>
+                <Field label="Branch Name" required error={errors['banking.branchName']}>
+                  <input
+                    type="text"
+                    value={banking.branchName}
+                    onChange={(e) => updateBanking('branchName', e.target.value)}
+                    className={inputCls(!!errors['banking.branchName'])}
+                    placeholder="e.g. MG Road, Pune"
+                  />
+                </Field>
               </div>
+              <div className="pt-2">{renderDoc('cancelledCheque')}</div>
             </div>
           )}
 
@@ -1203,16 +1312,6 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
                     />
                   </Field>
                 )}
-                {pfEsi.hasUan === 'NO' && (
-                  <Field label="Father's / Spouse's Name" required error={errors['pf.fatherOrSpouseName']}>
-                    <input
-                      type="text"
-                      value={pfEsi.fatherOrSpouseName}
-                      onChange={(e) => updatePfEsi('fatherOrSpouseName', e.target.value)}
-                      className={inputCls(!!errors['pf.fatherOrSpouseName'])}
-                    />
-                  </Field>
-                )}
               </div>
             </div>
           )}
@@ -1225,25 +1324,31 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
                 subtitle="Identity numbers used for TDS calculation."
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Field label="Aadhaar Card Number" required error={errors['tax.aadhaarNumber']}>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={incomeTax.aadhaarNumber}
-                    onChange={(e) => updateTax('aadhaarNumber', digitsOnly(e.target.value).slice(0, 12))}
-                    className={inputCls(!!errors['tax.aadhaarNumber'], 'font-mono')}
-                    placeholder="12-digit Aadhaar"
-                  />
-                </Field>
-                <Field label="PAN Card Number" required error={errors['tax.panNumber']}>
-                  <input
-                    type="text"
-                    value={incomeTax.panNumber}
-                    onChange={(e) => updateTax('panNumber', e.target.value.toUpperCase().replace(/\s/g, '').slice(0, 10))}
-                    className={inputCls(!!errors['tax.panNumber'], 'font-mono uppercase')}
-                    placeholder="ABCP1234F"
-                  />
-                </Field>
+                <div className="space-y-3">
+                  <Field label="Aadhaar Card Number" required error={errors['tax.aadhaarNumber']}>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={incomeTax.aadhaarNumber}
+                      onChange={(e) => updateTax('aadhaarNumber', digitsOnly(e.target.value).slice(0, 12))}
+                      className={inputCls(!!errors['tax.aadhaarNumber'], 'font-mono')}
+                      placeholder="12-digit Aadhaar"
+                    />
+                  </Field>
+                  {renderDoc('aadhaarCard')}
+                </div>
+                <div className="space-y-3">
+                  <Field label="PAN Card Number" required error={errors['tax.panNumber']}>
+                    <input
+                      type="text"
+                      value={incomeTax.panNumber}
+                      onChange={(e) => updateTax('panNumber', e.target.value.toUpperCase().replace(/\s/g, '').slice(0, 10))}
+                      className={inputCls(!!errors['tax.panNumber'], 'font-mono uppercase')}
+                      placeholder="ABCP1234F"
+                    />
+                  </Field>
+                  {renderDoc('panCard')}
+                </div>
               </div>
 
               {showMidYear && (
@@ -1424,95 +1529,6 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
                     />
                   </Field>
                 </div>
-              </div>
-            </div>
-          )}
-
-          {/* ============ SECTION 8: DOCUMENTS ============ */}
-          {currentStep === 8 && (
-            <div className="space-y-4">
-              <SectionHeader
-                title="Section 8 — Documents Upload"
-                subtitle="Upload clear copies. Accepted formats: PDF, JPG, PNG (max 5 MB per file)."
-              />
-
-              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={isFresher}
-                  onChange={(e) => setIsFresher(e.target.checked)}
-                  className="rounded border-slate-300 text-indigo-600 cursor-pointer"
-                />
-                I have no previous employment (relieving / experience letter not applicable)
-              </label>
-
-              <div className="space-y-3">
-                {DOC_CONFIG.map((cfg, i) => {
-                  const files = docs[cfg.key];
-                  const notApplicable = cfg.optionalForFresher && isFresher;
-                  const errMsg = errors[`doc.${cfg.key}`];
-                  return (
-                    <div
-                      key={cfg.key}
-                      data-error={errMsg ? 'true' : undefined}
-                      className={`p-4 rounded-xl border bg-slate-50 ${errMsg ? 'border-rose-300' : 'border-slate-200'} ${
-                        notApplicable ? 'opacity-50' : ''
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-3">
-                        <div>
-                          <p className="text-xs font-bold text-slate-900">
-                            {i + 1}. {cfg.label}
-                            {notApplicable && <span className="ml-2 text-[10px] font-medium text-slate-400">Not applicable</span>}
-                          </p>
-                          {cfg.hint && <p className="text-[11px] text-slate-400 mt-0.5">{cfg.hint}</p>}
-                        </div>
-                        {!notApplicable && (
-                          <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:border-slate-500 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
-                            <Upload className="w-3.5 h-3.5" />
-                            {files.length > 0 && !cfg.multiple ? 'Replace' : cfg.multiple ? 'Add files' : 'Upload'}
-                            <input
-                              type="file"
-                              className="hidden"
-                              accept=".pdf,.jpg,.jpeg,.png"
-                              multiple={cfg.multiple}
-                              onChange={(e) => {
-                                handleFilesSelected(cfg, e.target.files);
-                                e.target.value = '';
-                              }}
-                            />
-                          </label>
-                        )}
-                      </div>
-
-                      {files.length > 0 && !notApplicable && (
-                        <ul className="mt-3 space-y-1.5">
-                          {files.map((f, idx) => (
-                            <li
-                              key={`${f.fileName}-${idx}`}
-                              className="flex items-center justify-between bg-white border border-slate-200 rounded-lg px-3 py-1.5"
-                            >
-                              <span className="flex items-center gap-2 text-xs text-slate-800 min-w-0">
-                                <FileCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                <span className="truncate">{f.fileName}</span>
-                                <span className="text-[11px] text-slate-400 font-mono shrink-0">{formatBytes(f.fileSize)}</span>
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => removeDocFile(cfg.key, idx)}
-                                className="text-slate-400 hover:text-rose-600 cursor-pointer"
-                                aria-label={`Remove ${f.fileName}`}
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      {errMsg && <p className="mt-2 text-[11px] text-rose-600 font-medium">{errMsg}</p>}
-                    </div>
-                  );
-                })}
               </div>
             </div>
           )}

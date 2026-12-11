@@ -25,7 +25,7 @@ from app.utils.workflow import (
 
 router = APIRouter()
 
-ASSET_ADMIN = ("ADMIN", "ADMIN_1", "ADMIN_2", "SUPER_ADMIN")
+ASSET_ADMIN = ("ADMIN", "ADMIN_1", "ADMIN_2", "SUPER_ADMIN", "IT")
 READ_ALL = ASSET_ADMIN + ("HR", "FINANCE", "ACCOUNTS", "AUDITORS")
 # Who may record a new asset into stock. HR can add assets, but issuing, returns,
 # transfers, recoveries and write-offs stay with ASSET_ADMIN (maker-checker).
@@ -436,7 +436,7 @@ async def decide_write_off(asset_id: str, request: Request, user: dict = Depends
 # ------------------------------------------------------------------ depreciation (Accounts)
 
 @router.post("/assets/depreciation")
-async def run_depreciation(request: Request, user: dict = Depends(require_role("ACCOUNTS"))):
+async def run_depreciation(request: Request, user: dict = Depends(require_role("ACCOUNTS", "IT"))):
     b = await read_body(request)
     as_of = js_str(b.get("asOf") or today_str())[:10]
     try:

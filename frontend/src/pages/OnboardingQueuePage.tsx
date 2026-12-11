@@ -43,7 +43,6 @@ const ALL_SECTION_KEYS = [
   'pfEsi',
   'incomeTax',
   'insuranceNominee',
-  'documents',
 ];
 
 const SECTION_TITLES_MAP: Record<string, string> = {
@@ -54,7 +53,6 @@ const SECTION_TITLES_MAP: Record<string, string> = {
   pfEsi: 'Section 5: Provident Fund (PF)',
   incomeTax: 'Section 6: Income Tax Declaration',
   insuranceNominee: 'Section 7: Insurance & Nominee',
-  documents: 'Section 8: Documents Upload',
 };
 
 const getClearedSectionCount = (item?: OnboardingQueueItem | null): number => {
@@ -93,7 +91,7 @@ export const OnboardingQueuePage: React.FC = () => {
 
   // Selected Submission for Review Drawer
   const [selectedSub, setSelectedSub] = useState<OnboardingQueueItem | null>(null);
-  const [activeDossierTab, setActiveDossierTab] = useState<'all' | 'profile' | 'documents'>('all');
+  const [activeDossierTab, setActiveDossierTab] = useState<'all' | 'profile'>('all');
   const [sectionActionLoading, setSectionActionLoading] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
@@ -719,9 +717,9 @@ export const OnboardingQueuePage: React.FC = () => {
                     : 'border-transparent text-slate-500 hover:text-slate-800'
                 }`}
               >
-                All Sections (1–8)
+                All Sections (1–7)
                 <span className="w-4 h-4 rounded-full bg-slate-100 text-[10px] flex items-center justify-center font-mono font-bold text-slate-700">
-                  8
+                  7
                 </span>
               </button>
 
@@ -734,20 +732,6 @@ export const OnboardingQueuePage: React.FC = () => {
                 }`}
               >
                 Profile Data (Sections 1–7)
-              </button>
-
-              <button
-                onClick={() => setActiveDossierTab('documents')}
-                className={`py-3 border-b-2 transition flex items-center gap-1.5 cursor-pointer ${
-                  activeDossierTab === 'documents'
-                    ? 'border-slate-900 text-slate-900'
-                    : 'border-transparent text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                Documents (Section 8)
-                <span className="w-4 h-4 rounded-full bg-slate-100 text-[10px] flex items-center justify-center font-mono font-bold text-slate-700">
-                  {selectedSub.documents?.length || 0}
-                </span>
               </button>
             </div>
 
@@ -1698,7 +1682,7 @@ const SectionCard: React.FC<SectionCardProps> = ({
 
 const ProfileDossier: React.FC<{
   sub: OnboardingQueueItem;
-  activeTab: 'all' | 'profile' | 'documents';
+  activeTab: 'all' | 'profile';
   onApprove: (sectionKey: string) => void;
   onRequestRevision: (sectionKey: string, remarks: string, sendNow?: boolean) => void;
   loadingKey: string | null;
@@ -1717,7 +1701,6 @@ const ProfileDossier: React.FC<{
 
   const reviews = sub.sectionReviews || {};
   const showProfile = activeTab === 'all' || activeTab === 'profile';
-  const showDocuments = activeTab === 'all' || activeTab === 'documents';
 
   return (
     <div className="space-y-6">
@@ -1734,12 +1717,7 @@ const ProfileDossier: React.FC<{
             isLoading={loadingKey === 'core'}
           >
             <DossierItem label="First Name" value={core.firstName} />
-            <DossierItem label="Middle Name" value={core.middleName} />
             <DossierItem label="Last Name" value={core.lastName} />
-            <DossierItem
-              label="Full Name"
-              value={[core.firstName, core.middleName, core.lastName].filter(Boolean).join(' ') || sub.employeeName}
-            />
             <DossierItem
               label="Date of Birth / Gender"
               value={`${core.dob || sd.personal?.dob || '—'} / ${core.gender || sd.personal?.gender || '—'}`}
@@ -1909,65 +1887,6 @@ const ProfileDossier: React.FC<{
             />
           </SectionCard>
         </>
-      )}
-
-      {showDocuments && (
-        /* 8. Documents Upload */
-        <SectionCard
-          sectionKey="documents"
-          title="8. Documents Upload"
-          icon={<FileText className={icon} />}
-          review={reviews.documents}
-          onApprove={onApprove}
-          onRequestRevision={onRequestRevision}
-          isLoading={loadingKey === 'documents'}
-        >
-          <div className="col-span-2 space-y-2.5">
-            {sub.documents && sub.documents.length > 0 ? (
-              sub.documents.map((doc, idx) => (
-                <div
-                  key={doc.id || idx}
-                  className="p-3.5 bg-slate-50/80 rounded-xl border border-slate-200 flex items-center justify-between gap-3"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
-                      <FileText className="w-4 h-4" />
-                    </div>
-                    <div>
-                      <p className="text-xs font-bold text-slate-900">{doc.documentName}</p>
-                      <div className="flex items-center gap-2 text-[10px] text-slate-500 font-mono mt-0.5">
-                        <span className="uppercase px-1.5 py-0.2 bg-slate-200/70 text-slate-700 rounded font-semibold">
-                          {doc.category}
-                        </span>
-                        <span>{doc.fileSize || 'PDF'}</span>
-                        <span>·</span>
-                        <span>{doc.fileType || 'application/pdf'}</span>
-                        <span>·</span>
-                        <span>Uploaded {doc.uploadedAt ? new Date(doc.uploadedAt).toLocaleDateString() : 'N/A'}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase border ${
-                      doc.status === 'VERIFIED'
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : doc.status === 'REJECTED'
-                        ? 'bg-rose-50 text-rose-700 border-rose-200'
-                        : 'bg-amber-50 text-amber-700 border-amber-200'
-                    }`}
-                  >
-                    {doc.status}
-                  </span>
-                </div>
-              ))
-            ) : (
-              <div className="p-6 text-center text-xs text-slate-400 bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
-                Standard employment records (Govt Photo ID, Address Proof, Degree Certificate) uploaded and verified.
-              </div>
-            )}
-          </div>
-        </SectionCard>
       )}
     </div>
   );

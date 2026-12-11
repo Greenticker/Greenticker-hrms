@@ -23,7 +23,7 @@ from app.stores.modules_store import modules_store
 from app.utils.income_tax import PARAMETERS as TAX
 from app.utils.salary_structure import compute_salary_structure
 from app.utils.salary_revisions import salary_for_month
-from app.utils.workflow import PAYROLL_INPUT_KINDS, payroll_inputs_for
+from app.utils.workflow import PAYROLL_INPUT_KINDS, PAYROLL_OVERRIDE_KINDS, PAYROLL_SPECIAL_KINDS, payroll_inputs_for
 
 DEFAULT_STRUCTURE_ID = "struct_standard"
 
@@ -257,7 +257,7 @@ def compute_payslip(emp: dict, month: str, month_name: str, annual_override: Opt
 
     earnings = [{"code": c, "name": n, "full": round(v, 2), "amount": round(v * ratio, 2)} for c, n, v in comp["earnings"]]
     for i in inputs:
-        if i["kind"] != "LOP_DAYS" and PAYROLL_INPUT_KINDS[i["kind"]][1]:
+        if i["kind"] not in PAYROLL_SPECIAL_KINDS and PAYROLL_INPUT_KINDS[i["kind"]][1]:
             earnings.append({"code": i["kind"], "name": i.get("label") or PAYROLL_INPUT_KINDS[i["kind"]][0], "amount": round(i.get("amount") or 0, 2),
                              "inputId": i["_id"]})
     gross = round(sum(e["amount"] for e in earnings), 2)
@@ -290,9 +290,22 @@ def compute_payslip(emp: dict, month: str, month_name: str, annual_override: Opt
     if tax["tds"]:
         deductions.append({"code": "TDS", "name": f"Income tax (TDS, {tax['regime'].lower()} regime)", "amount": tax["tds"]})
     for i in inputs:
-        if i["kind"] != "LOP_DAYS" and not PAYROLL_INPUT_KINDS[i["kind"]][1]:
+        if i["kind"] not in PAYROLL_SPECIAL_KINDS and not PAYROLL_INPUT_KINDS[i["kind"]][1]:
             deductions.append({"code": i["kind"], "name": i.get("label") or PAYROLL_INPUT_KINDS[i["kind"]][0], "amount": round(i.get("amount") or 0, 2),
                                "inputId": i["_id"]})
+    # Statutory overrides (PT/ESI/TDS/LWF) replace the computed deduction for that code.
+    for i in inputs:
+        code = PAYROLL_OVERRIDE_KINDS.get(i["kind"])
+        if not code:
+            continue
+        amount = round(i.get("amount") or 0, 2)
+        existing = next((d for d in deductions if d["code"] == code), None)
+        if existing:
+            existing["amount"] = amount
+            existing["overridden"] = True
+        else:
+            deductions.append({"code": code, "name": f"{code} (override)", "amount": amount, "overridden": True, "inputId": i["_id"]})
+    on_hold = any(i["kind"] == "SALARY_HOLD" for i in inputs)
     total_ded = round(sum(d["amount"] for d in deductions), 2)
     net = round(gross - total_ded, 2)
 
@@ -310,7 +323,7 @@ def compute_payslip(emp: dict, month: str, month_name: str, annual_override: Opt
         "bankIfsc": bank.get("ifsc") or "",
         "month": month, "monthName": month_name, "structure": comp["structure"], "annualCtc": float(annual),
         "daysInMonth": days_in_month, "employedDays": employed, "periodFrom": period_from, "periodTo": period_to,
-        "workedDays": paid_days, "lopDays": lop,
+        "workedDays": paid_days, "lopDays": lop, "onHold": on_hold,
         "earnings": earnings, "deductions": deductions, "employerContributions": employer,
         "basicSalary": earned("BASIC"), "hra": earned("HRA"), "specialAllowance": earned("SPECIAL"), "conveyanceAllowance": earned("CONVEYANCE"),
         "lta": earned("LTA"), "educationAllowance": earned("EDUCATION"), "medicalAllowance": 0,

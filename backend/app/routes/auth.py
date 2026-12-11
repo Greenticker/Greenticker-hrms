@@ -32,6 +32,7 @@ DEMO_PASSWORDS = {
     "hr@vetan.ai": "HR@12345",
     "accounts@vetan.ai": "Accounts@12345",
     "auditor@vetan.ai": "Auditor@12345",
+    "it@vetan.ai": "IT@12345",
     "omkar@greenticker.in": "Admin@12345",
     "manager@vetan.ai": "Manager@12345",
     "employee@vetan.ai": "Employee@12345",
@@ -46,6 +47,7 @@ ROLE_DEMO_EMAILS = {
     "HR": "hr@vetan.ai",
     "ACCOUNTS": "accounts@vetan.ai",
     "AUDITORS": "auditor@vetan.ai",
+    "IT": "it@vetan.ai",
     "ADMIN": "omkar@greenticker.in",
     "MANAGER": "manager@vetan.ai",
     "EMPLOYEE": "employee@vetan.ai",
@@ -118,7 +120,9 @@ async def login(request: Request):
     ip = _client_ip(request)
     lock_conf = system_settings()["lockout"]
 
-    user = db_store.find_user_by_email(email)
+    # Employees sign in with their employee code (the login ID); email still works for
+    # admin/demo accounts and anyone whose login identifier is an email address.
+    user = db_store.find_user_by_email(email) or db_store.find_user_by_employee_code(js_str(body.get("email") or "").strip())
     if user and user.get("lockedUntil"):
         until = datetime.fromisoformat(user["lockedUntil"].replace("Z", "+00:00"))
         if until > datetime.now(timezone.utc):
@@ -149,7 +153,7 @@ async def login(request: Request):
             audit(user, "LOGIN_FAILED", "AUTH", "User", user["_id"], {"failedAttempts": user["failedLogins"]})
         raise ApiError(401, "Invalid email or password.")
     emp = db_store.employees.get(user.get("employeeId") or "") or {}
-    if not user.get("isActive") or emp.get("status") in ("EXITED", "TERMINATED"):
+    if not user.get("isActive") or emp.get("status") in ("EXITED", "TERMINATED", "ABSCONDED", "INACTIVE", "DEACTIVATED"):
         record_login(email, user, False, "DEACTIVATED", ip)
         raise ApiError(403, "Account has been deactivated. Please contact HR.")
 

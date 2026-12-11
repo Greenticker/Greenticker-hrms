@@ -22,6 +22,7 @@ export const lifecycleService = {
     newValue: string;
     reason: string;
     notes?: string;
+    newManagerId?: string;
   }): Promise<{ success: boolean; event: LifecycleEvent; updatedEmployee?: any }> => {
     return request<{ success: boolean; event: LifecycleEvent; updatedEmployee?: any }>(
       '/lifecycle/events',

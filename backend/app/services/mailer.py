@@ -1,9 +1,10 @@
 """
 Outgoing e-mail for the HRMS (interview invitations, offer letters, onboarding invites).
 
-Providers are tried in order: Resend -> Brevo -> SMTP (see .env.example). If none is
-configured, the mail is not lost: it is written to the in-memory outbox and the API tells
-the UI that it was only "simulated", so nothing is silently pretended to be delivered.
+Delivery uses Resend (the only cloud provider). An optional SMTP fallback is used for local
+development if configured. If neither is set, the mail is not lost: it is written to the
+in-memory outbox and the API tells the UI that it was only "simulated", so nothing is
+silently pretended to be delivered.
 """
 
 import asyncio
@@ -11,7 +12,6 @@ import base64
 import html as html_lib
 import json
 import os
-import re
 import smtplib
 import ssl
 from email.message import EmailMessage
@@ -31,13 +31,6 @@ DEFAULT_FROM = "vetan.ai HR <noreply@mantriaiprojects.com>"
 def _resend_api_key() -> Optional[str]:
     key = os.environ.get("RESEND_API_KEY")
     if not key or key.strip() == "" or key in ("YOUR_RESEND_API_KEY_HERE", "change-me") or len(key) < 10:
-        return None
-    return key.strip()
-
-
-def _brevo_api_key() -> Optional[str]:
-    key = os.environ.get("BREVO_API_KEY") or os.environ.get("BREVO_KEY") or os.environ.get("VITE_BREVO_API_KEY")
-    if not key or key.strip() == "" or key == "change-me" or len(key) < 10:
         return None
     return key.strip()
 
@@ -102,12 +95,11 @@ async def send_mail(mail: dict) -> dict:
         return {"delivered": False, "simulated": True, "error": "Invalid recipient email address provided."}
 
     resend_key = _resend_api_key()
-    brevo_key = _brevo_api_key()
     raw_from = os.environ.get("MAIL_FROM") or os.environ.get("RESEND_FROM") or DEFAULT_FROM
 
     errors: list = []
     sent: Optional[dict] = None
-    any_provider = bool(resend_key or brevo_key or _smtp_configured())
+    any_provider = bool(resend_key or _smtp_configured())
 
     if resend_key:
         print(f"[mailer] Attempting Resend API call to recipient: {to} from {raw_from}")
@@ -144,66 +136,6 @@ async def send_mail(mail: dict) -> dict:
         except Exception as err:  # noqa: BLE001
             print("[mailer] Resend send exception, falling back to outbox simulation:", err)
             sent = {"delivered": True, "simulated": True, "messageId": f"sim_fallback_{mail_id}", "error": f"Resend API bypassed ({err})"}
-
-    if not sent and brevo_key:
-        sender_name = "Mantria Projects"
-        sender_email = "noreply@mantriaiprojects.com"
-        match = re.match(r"^(.*?)\s*<(.+)>$", raw_from)
-        if match:
-            sender_name = re.sub(r"^[\"']|[\"']$", "", match.group(1).strip())
-            sender_email = match.group(2).strip()
-        elif "@" in raw_from:
-            sender_email = raw_from.strip()
-
-        if brevo_key.startswith("xsmtpsib-"):
-            try:
-                message_id = await asyncio.to_thread(
-                    _smtp_send,
-                    "smtp-relay.brevo.com",
-                    587,
-                    False,
-                    os.environ.get("BREVO_SMTP_USER") or os.environ.get("SMTP_USER") or sender_email,
-                    brevo_key,
-                    raw_from,
-                    mail,
-                )
-                sent = {"delivered": True, "simulated": False, "messageId": message_id}
-            except Exception as err:  # noqa: BLE001
-                print("[mailer] Brevo SMTP exception:", err)
-                errors.append(f"Brevo: {err or 'SMTP failed'}")
-        else:
-            body = {
-                "sender": {"name": sender_name, "email": sender_email},
-                "to": [{"email": to}],
-                "subject": mail.get("subject"),
-                "htmlContent": mail.get("html"),
-                "textContent": mail.get("text"),
-            }
-            if mail.get("cc"):
-                body["cc"] = [{"email": mail["cc"]}]
-            if _attachments(mail):
-                body["attachment"] = [
-                    {"name": a["filename"], "content": base64.b64encode(a["content"]).decode()} for a in _attachments(mail)
-                ]
-            try:
-                async with httpx.AsyncClient(timeout=20) as client:
-                    resp = await client.post(
-                        "https://api.brevo.com/v3/smtp/email",
-                        headers={"accept": "application/json", "api-key": brevo_key, "content-type": "application/json"},
-                        json=body,
-                    )
-                try:
-                    data = resp.json()
-                except ValueError:
-                    data = {}
-                if resp.status_code >= 400:
-                    print("[mailer] Brevo API error:", data)
-                    errors.append(f"Brevo: {(data or {}).get('message') or f'HTTP {resp.status_code}'}")
-                else:
-                    sent = {"delivered": True, "simulated": False, "messageId": (data or {}).get("messageId")}
-            except Exception as err:  # noqa: BLE001
-                print("[mailer] Brevo exception:", err)
-                errors.append(f"Brevo: {err or 'request failed'}")
 
     if not sent and _smtp_configured():
         port = int(os.environ.get("SMTP_PORT") or 587)
@@ -413,7 +345,7 @@ def build_onboarding_invite_email(d: dict) -> dict:
 <p style="margin:24px 0"><a href="{link}" style="background:#0f172a;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:bold;display:inline-block">Set up your password</a></p>
 <p style="font-size:12px;color:#475569">If the button does not work, copy and paste this link into your browser:<br/><a href="{link}" style="color:#0f172a;word-break:break-all">{link}</a></p>
 <table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:12px 0">
-{_KV_ROW.format(width="width:170px", k="Your login email", v=esc(d.get('loginEmail')))}
+{_KV_ROW.format(width="width:170px", k="Your login ID", v=esc(d.get('loginEmail')))}
 {_KV_ROW.format(width="", k="Link valid until", v=esc(expiry) + " (48 hours)")}
 </table>
 <p><b>This link is valid for 48 hours and can be used only once.</b> If it expires, please ask HR to send you a new one.</p>
@@ -426,7 +358,7 @@ Welcome to {company}! Your HR team has created your employee account. Create you
 
 {js_str(d.get('setupLink'))}
 
-Your login email: {js_str(d.get('loginEmail'))}
+Your login ID: {js_str(d.get('loginEmail'))}
 This link is valid for 48 hours (until {expiry}) and can be used only once. If it expires, please ask HR to send you a new one.
 
 If you were not expecting this email, you can safely ignore it.
@@ -480,4 +412,158 @@ Please sign in to your employee account to edit the required sections:
 Best regards,
 {hr_name}
 {company}"""
+    return {"subject": subject, "html": html, "text": text}
+
+
+def build_document_status_email(d: dict) -> dict:
+    """Document accepted / rejected notice to the employee. d: {employeeName, documentTitle, status, reason?, hrName?}."""
+    company = _company()
+    approved = js_str(d.get("status")).upper() == "VERIFIED"
+    title = "Document Verified" if approved else "Document Needs Attention"
+    subject = f"{title}: {js_str(d.get('documentTitle'))} - {company}"
+    hr_name = d.get("hrName") or "HR Team"
+    reason = d.get("reason")
+    if approved:
+        body_mid = f"<p>Your document <b>{esc(d.get('documentTitle'))}</b> has been reviewed and <b style='color:#15803d'>verified</b>. No further action is needed.</p>"
+    else:
+        body_mid = (
+            f"<p>Your document <b>{esc(d.get('documentTitle'))}</b> was <b style='color:#b91c1c'>not accepted</b> and needs to be re-submitted.</p>"
+            + (f"<div style='margin:12px 0;padding:12px;background:#fef2f2;border:1px solid #fecdd3;border-radius:8px;color:#7f1d1d'><b>Reason:</b> {esc(reason)}</div>" if reason else "")
+            + "<p>Please upload a corrected copy from your employee portal.</p>"
+        )
+    html = _shell(title, f"""<p>Dear {esc(d.get('employeeName'))},</p>
+{body_mid}
+<p>Best regards,<br/>{esc(hr_name)}<br/>HR Team, {esc(company)}</p>""")
+    text = (
+        f"Dear {js_str(d.get('employeeName'))},\n\n"
+        + (f"Your document '{js_str(d.get('documentTitle'))}' has been verified. No further action is needed.\n"
+           if approved else
+           f"Your document '{js_str(d.get('documentTitle'))}' was not accepted and needs to be re-submitted.\n"
+           + (f"Reason: {js_str(reason)}\n" if reason else ""))
+        + f"\nBest regards,\n{hr_name}\nHR Team, {company}"
+    )
+    return {"subject": subject, "html": html, "text": text}
+
+
+def build_shift_change_email(d: dict) -> dict:
+    """Shift assignment change notice. d: {employeeName, oldShift?, newShift, effectiveDate?, hrName?}."""
+    company = _company()
+    subject = f"Your work shift has changed - {company}"
+    hr_name = d.get("hrName") or "HR Team"
+    rows = [("New shift", d.get("newShift"))]
+    if d.get("oldShift"):
+        rows.insert(0, ("Previous shift", d.get("oldShift")))
+    if d.get("effectiveDate"):
+        rows.append(("Effective from", d.get("effectiveDate")))
+    table = "".join(_KV_ROW.format(width="width:160px", k=esc(k), v=esc(v)) for k, v in rows)
+    html = _shell("Work shift updated", f"""<p>Dear {esc(d.get('employeeName'))},</p>
+<p>Your work shift has been updated. The new details are below:</p>
+<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:12px 0">{table}</table>
+<p>If this looks incorrect, please contact your HR team.</p>
+<p>Best regards,<br/>{esc(hr_name)}<br/>HR Team, {esc(company)}</p>""")
+    rows_text = "\n".join(f"{k}: {'' if v is None else js_str(v)}" for k, v in rows)
+    text = f"Dear {js_str(d.get('employeeName'))},\n\nYour work shift has been updated:\n\n{rows_text}\n\nIf this looks incorrect, please contact HR.\n\nBest regards,\n{hr_name}\nHR Team, {company}"
+    return {"subject": subject, "html": html, "text": text}
+
+
+_OFFER_PHASE_LABEL = {
+    "SENT": "Offer sent",
+    "ACCEPTED": "Offer accepted",
+    "DECLINED": "Offer declined",
+    "WITHDRAWN": "Offer withdrawn",
+    "REVISED": "Offer revised",
+}
+
+
+def build_offer_phase_email(d: dict) -> dict:
+    """Update to the hiring manager on an offer phase. d: {managerName, candidateName, jobTitle, phase, note?, hrName?}."""
+    company = _company()
+    phase = js_str(d.get("phase")).upper()
+    label = _OFFER_PHASE_LABEL.get(phase, "Offer update")
+    subject = f"{label}: {js_str(d.get('candidateName'))} - {js_str(d.get('jobTitle'))}"
+    hr_name = d.get("hrName") or "HR Team"
+    note = d.get("note")
+    rows = [
+        ("Candidate", d.get("candidateName")),
+        ("Position", d.get("jobTitle")),
+        ("Status", label),
+    ]
+    table = "".join(_KV_ROW.format(width="width:150px", k=esc(k), v=esc(v)) for k, v in rows)
+    html = _shell("Recruitment update", f"""<p>Dear {esc(d.get('managerName'))},</p>
+<p>Here is an update on a candidate for a role you are hiring for:</p>
+<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:12px 0">{table}</table>
+{f'<p><b>Note:</b> {esc(note)}</p>' if note else ''}
+<p>Best regards,<br/>{esc(hr_name)}<br/>HR Team, {esc(company)}</p>""")
+    rows_text = "\n".join(f"{k}: {'' if v is None else js_str(v)}" for k, v in rows)
+    note_text = f"\nNote: {js_str(note)}\n" if note else ""
+    text = f"Dear {js_str(d.get('managerName'))},\n\nUpdate on a candidate for a role you are hiring for:\n\n{rows_text}\n{note_text}\nBest regards,\n{hr_name}\nHR Team, {company}"
+    return {"subject": subject, "html": html, "text": text}
+
+
+def build_insurance_claim_email(d: dict) -> dict:
+    """Insurance claim intimation. d: {recipientName, employeeName, claimNumber?, amount?, status?, audience ('EMPLOYEE'|'MANAGER'|'HR'), hrName?}."""
+    company = _company()
+    audience = js_str(d.get("audience")).upper()
+    is_self = audience == "EMPLOYEE"
+    subject = (
+        f"Your insurance claim has been registered - {company}" if is_self
+        else f"Insurance claim raised by {js_str(d.get('employeeName'))} - {company}"
+    )
+    rows = []
+    if d.get("claimNumber"):
+        rows.append(("Claim number", d.get("claimNumber")))
+    if not is_self:
+        rows.append(("Employee", d.get("employeeName")))
+    if d.get("amount") is not None:
+        rows.append(("Amount requested", inr(d.get("amount"))))
+    if d.get("status"):
+        rows.append(("Status", d.get("status")))
+    table = "".join(_KV_ROW.format(width="width:160px", k=esc(k), v=esc(v)) for k, v in rows)
+    intro = (
+        "<p>Your insurance claim has been registered and is being processed. We will keep you updated on its status.</p>"
+        if is_self else
+        "<p>An insurance claim has been raised and is pending review.</p>"
+    )
+    html = _shell("Insurance claim", f"""<p>Dear {esc(d.get('recipientName'))},</p>
+{intro}
+<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:12px 0">{table}</table>
+<p>Best regards,<br/>{esc(d.get('hrName') or 'HR Team')}<br/>HR Team, {esc(company)}</p>""")
+    rows_text = "\n".join(f"{k}: {'' if v is None else js_str(v)}" for k, v in rows)
+    text = f"Dear {js_str(d.get('recipientName'))},\n\n{'Your insurance claim has been registered.' if is_self else 'An insurance claim has been raised and is pending review.'}\n\n{rows_text}\n\nBest regards,\n{js_str(d.get('hrName') or 'HR Team')}\nHR Team, {company}"
+    return {"subject": subject, "html": html, "text": text}
+
+
+_LIFECYCLE_LABEL = {
+    "PROMOTION": "Promotion",
+    "TRANSFER": "Transfer",
+    "DESIGNATION_CHANGE": "Designation change",
+    "MANAGER_CHANGE": "Reporting manager change",
+    "CONFIRMATION": "Confirmation",
+    "STATUS_CHANGE": "Status change",
+}
+
+
+def build_lifecycle_email(d: dict) -> dict:
+    """Career lifecycle update to the affected employee. d: {employeeName, eventType, previousValue?, newValue?, effectiveDate?, reason?, hrName?}."""
+    company = _company()
+    label = _LIFECYCLE_LABEL.get(js_str(d.get("eventType")).upper(), "Career update")
+    subject = f"{label} - {company}"
+    rows = []
+    if d.get("previousValue"):
+        rows.append(("From", d.get("previousValue")))
+    if d.get("newValue"):
+        rows.append(("To", d.get("newValue")))
+    if d.get("effectiveDate"):
+        rows.append(("Effective date", d.get("effectiveDate")))
+    table = "".join(_KV_ROW.format(width="width:160px", k=esc(k), v=esc(v)) for k, v in rows)
+    reason = d.get("reason")
+    html = _shell("Career update", f"""<p>Dear {esc(d.get('employeeName'))},</p>
+<p>Your HR team has recorded a <b>{esc(label.lower())}</b> on your record:</p>
+<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:12px 0">{table}</table>
+{f'<p><b>Note:</b> {esc(reason)}</p>' if reason else ''}
+<p>If you have any questions, please reach out to your HR team.</p>
+<p>Best regards,<br/>{esc(d.get('hrName') or 'HR Team')}<br/>HR Team, {esc(company)}</p>""")
+    rows_text = "\n".join(f"{k}: {'' if v is None else js_str(v)}" for k, v in rows)
+    reason_text = f"\nNote: {js_str(reason)}\n" if reason else ""
+    text = f"Dear {js_str(d.get('employeeName'))},\n\nYour HR team has recorded a {label.lower()} on your record:\n\n{rows_text}\n{reason_text}\nBest regards,\n{js_str(d.get('hrName') or 'HR Team')}\nHR Team, {company}"
     return {"subject": subject, "html": html, "text": text}

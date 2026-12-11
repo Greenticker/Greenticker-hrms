@@ -148,7 +148,7 @@ function checkIsSetupRoute(): boolean {
 }
 
 function MainApp() {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, refreshUser, logout } = useAuth();
   const [authView, setAuthView] = useState<'login' | 'signup' | 'register-company'>('login');
   const [activeTab, setActiveTabRaw] = useState<string>('dashboard');
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
@@ -227,8 +227,36 @@ function MainApp() {
       <OnboardingPage
         onComplete={() => {
           setActiveTab('dashboard');
+          // Refresh so the policy-acknowledgement gate reflects the current state.
+          void refreshUser();
         }}
       />
+    );
+  }
+
+  // Policy acknowledgement gate: a new hire must acknowledge all mandatory policies before
+  // they can use the rest of the portal. Only the EMPLOYEE role is gated (backend decides).
+  if ((user.pendingPolicyAcks ?? 0) > 0) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex flex-col">
+        <header className="h-14 bg-primary text-white flex items-center justify-between px-6 shrink-0">
+          <span className="text-sm font-bold">Company Policies — acknowledgement required</span>
+          <button
+            type="button"
+            onClick={() => void logout()}
+            className="text-xs font-semibold text-slate-200 hover:text-white"
+          >
+            Sign out
+          </button>
+        </header>
+        <div className="p-4 bg-amber-50 border-b border-amber-200 text-xs text-amber-900">
+          Please read and acknowledge all company policies below. You will be able to access the
+          rest of the portal once every policy has been acknowledged.
+        </div>
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+          <PoliciesPage gateMode onAcknowledged={() => void refreshUser()} />
+        </div>
+      </div>
     );
   }
 
@@ -271,6 +299,9 @@ function MainApp() {
     }
     if (activeTab === 'employees') {
       return <EmployeesPage onSelectEmployee={handleSelectEmployee} />;
+    }
+    if (activeTab === 'recruitment') {
+      return <RecruitmentPage onSelectEmployee={handleSelectEmployee} />;
     }
     if (activeTab === 'employee_detail' && selectedEmployeeId) {
       return (

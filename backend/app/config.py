@@ -6,6 +6,9 @@ from dotenv import load_dotenv
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 
 # Must run before other modules read os.environ.
+# Load the shared .env at the repo root (one file for frontend + backend);
+# fall back to backend/.env if the root file is absent.
+load_dotenv(BACKEND_ROOT.parent / ".env")
 load_dotenv(BACKEND_ROOT / ".env")
 
 # Vercel sets VERCEL=1. Its filesystem is read-only apart from /tmp, so there all data

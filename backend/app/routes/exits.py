@@ -38,11 +38,11 @@ SETTLEMENT_ROLES = write_roles("payroll")
 FNF_MAKER = ("HR",)          # HR prepares the F&F figures
 FNF_CHECKER = ("FINANCE",)   # Finance approves and pays (a different person)
 SYSTEM_ACTOR = {"_id": "system", "email": "system", "role": "SYSTEM", "firstName": "System"}
-SEPARATION_TYPES = ("RESIGNATION", "TERMINATION", "RETIREMENT", "MUTUAL_SEPARATION", "END_OF_CONTRACT")
+SEPARATION_TYPES = ("RESIGNATION", "TERMINATION", "RETIREMENT", "MUTUAL_SEPARATION", "END_OF_CONTRACT", "ABSCONDED")
 CLEARANCE_KEYS = ("department", "itAssets", "finance", "admin")
 CLEARANCE_LABELS = {"department": "Department", "itAssets": "IT assets", "finance": "Finance", "admin": "Admin"}
 APPROVED = ("HR_APPROVED", "DISBURSED")
-INACTIVE = ("INACTIVE", "TERMINATED", "EXITED")
+INACTIVE = ("INACTIVE", "TERMINATED", "EXITED", "ABSCONDED")
 
 
 # ------------------------------------------------------------------ helpers
@@ -444,6 +444,16 @@ async def initiate_exit(request: Request, user: dict = Depends(require_role(*EXI
     modules_store.fullFinalSettlements[sep_id] = separation
     # Payroll prorates the last month and stops paying after this date
     emp["lastWorkingDay"] = separation["lastWorkingDay"]
+    # An absconding employee loses portal access immediately (no waiting for the last working day).
+    if separation_type == "ABSCONDED":
+        emp["status"] = "ABSCONDED"
+        emp["exitedOn"] = separation["lastWorkingDay"]
+        emp["exitId"] = sep_id
+        absconder_user = _user_for_employee(emp["_id"])
+        if absconder_user:
+            absconder_user["isActive"] = False
+            absconder_user["deactivatedOn"] = now_iso()
+        separation["employeeDeactivatedOn"] = now_iso()
     # Group insurance ends on the last working day (insurer deletion list picks it up)
     from app.routes.benefits import end_coverage
     end_coverage(emp["_id"], separation["lastWorkingDay"], user)

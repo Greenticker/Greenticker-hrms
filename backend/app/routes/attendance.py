@@ -214,12 +214,31 @@ async def regularize(record_id: str, request: Request, user: dict = Depends(requ
 
 # ------------------------------------------------------------------ shifts
 
-def _assign_shift(employee_ids: list, shift: dict) -> None:
+async def _assign_shift(employee_ids: list, shift: dict) -> None:
+    """Assign a shift label to employees and e-mail anyone whose shift actually changed."""
     label = f"{shift.get('name')} ({shift.get('startTime')} - {shift.get('endTime')})"
-    for emp_id in employee_ids:
+    from app.services.mailer import build_shift_change_email, send_mail
+    for emp_id in employee_ids or []:
         emp = db_store.employees.get(emp_id)
-        if emp:
-            emp["shift"] = label
+        if not emp:
+            continue
+        old = emp.get("shift")
+        if old == label:
+            continue
+        emp["shift"] = label
+        email = js_str(emp.get("workEmail") or emp.get("personalEmail") or "").strip()
+        if not email and emp.get("userId"):
+            email = js_str((db_store.users.get(emp["userId"]) or {}).get("email") or "").strip()
+        if not email or "@" not in email or "." not in email:
+            continue
+        try:
+            mail = build_shift_change_email({
+                "employeeName": f"{emp.get('firstName') or ''} {emp.get('lastName') or ''}".strip(),
+                "oldShift": old, "newShift": label,
+            })
+            await send_mail({"to": email, **mail})
+        except Exception as err:  # noqa: BLE001
+            print("[Shifts] shift-change email error:", err)
 
 
 @router.get("/shifts")
@@ -268,7 +287,7 @@ async def create_shift(request: Request, user: dict = Depends(require_role(*ATT_
                                                                           "grace": shift.get("gracePeriodMinutes")})
 
     if isinstance(assigned_ids, list) and assigned_ids:
-        _assign_shift(assigned_ids, shift)
+        await _assign_shift(assigned_ids, shift)
     return JSONResponse({"success": True, "shift": shift}, status_code=201)
 
 
@@ -279,22 +298,42 @@ async def update_shift(shift_id: str, request: Request, _: dict = Depends(requir
     if not updated:
         raise ApiError(404, "Shift not found.")
     if isinstance(body.get("assignedEmployeeIds"), list):
-        _assign_shift(body["assignedEmployeeIds"], updated)
+        await _assign_shift(body["assignedEmployeeIds"], updated)
     return {"success": True, "shift": updated}
 
 
+@router.post("/shifts/{shift_id}/pause")
 @router.post("/shifts/{shift_id}/end")
-async def end_shift(shift_id: str, request: Request, user: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
+async def pause_shift(shift_id: str, request: Request, user: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
     body = await read_body(request)
-    ended = db_store.end_shift(shift_id, body.get("reason"), user.get("email") or "Administrator")
-    if not ended:
+    effective = js_str(body.get("effectiveDate") or "").strip() or today_str()
+    paused = db_store.end_shift(shift_id, body.get("reason"), user.get("email") or "Administrator", effective_date=effective)
+    if not paused:
         raise ApiError(404, "Shift not found.")
-    return {"success": True, "message": "Shift ended and stored in shift history.", "shift": ended}
+    return {"success": True, "message": f"Shift paused (effective {effective}) and kept in shift history.", "shift": paused}
+
+
+@router.post("/shifts/{shift_id}/resume")
+async def resume_shift(shift_id: str, request: Request, user: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
+    body = await read_body(request)
+    shift = db_store.shifts.get(shift_id)
+    if not shift:
+        raise ApiError(404, "Shift not found.")
+    if shift.get("status") != "PAUSED" and shift.get("isActive") is not False:
+        raise ApiError(400, "Only a paused shift can be resumed.")
+    effective = js_str(body.get("effectiveDate") or "").strip() or today_str()
+    paused_on = js_str(shift.get("pauseEffectiveDate") or "").strip()
+    if paused_on and effective == paused_on:
+        raise ApiError(400, "A shift cannot be resumed on the same day it was paused. Choose a later date.")
+    if paused_on and effective < paused_on:
+        raise ApiError(400, "The resume date cannot be before the pause date.")
+    resumed = db_store.resume_shift(shift_id, effective, user.get("email") or "Administrator")
+    return {"success": True, "message": f"Shift resumed, effective {effective}.", "shift": resumed}
 
 
 @router.delete("/shifts/{shift_id}")
 async def delete_shift(shift_id: str, user: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
-    ended = db_store.end_shift(shift_id, "Ended by admin action", user.get("email") or "Administrator")
-    if not ended:
+    paused = db_store.end_shift(shift_id, "Paused by admin action", user.get("email") or "Administrator")
+    if not paused:
         raise ApiError(404, "Shift not found.")
-    return {"success": True, "message": "Shift ended and stored in history.", "shift": ended}
+    return {"success": True, "message": "Shift paused and kept in history.", "shift": paused}

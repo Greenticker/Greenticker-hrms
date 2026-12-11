@@ -231,6 +231,40 @@ async def download_document(doc_id: str, user: dict = Depends(require_auth)):
     )
 
 
+async def _email_document_status(updated: dict, verified: bool, reason, user: dict) -> None:
+    """Tell the document's employee (in-app + e-mail) that HR accepted or rejected it."""
+    emp = db_store.employees.get(updated.get("employeeId") or "")
+    if not emp:
+        return
+    title = updated.get("title") or updated.get("documentName") or "Your document"
+    try:
+        from app.utils.workflow import notify_employee
+        notify_employee(
+            emp["_id"],
+            "Document verified" if verified else "Document needs attention",
+            f"{title} was {'verified' if verified else 'rejected'}" + (f": {reason}" if (not verified and reason) else "."),
+        )
+    except Exception as err:  # noqa: BLE001
+        print("[Documents] in-app notify error:", err)
+    email = js_str(emp.get("workEmail") or emp.get("personalEmail") or "").strip()
+    if not email and emp.get("userId"):
+        email = js_str((db_store.users.get(emp["userId"]) or {}).get("email") or "").strip()
+    if not email or "@" not in email or "." not in email:
+        return
+    try:
+        from app.services.mailer import build_document_status_email, send_mail
+        mail = build_document_status_email({
+            "employeeName": f"{emp.get('firstName') or ''} {emp.get('lastName') or ''}".strip(),
+            "documentTitle": title,
+            "status": "VERIFIED" if verified else "REJECTED",
+            "reason": reason,
+            "hrName": f"{user.get('firstName') or ''} {user.get('lastName') or ''}".strip(),
+        })
+        await send_mail({"to": email, **mail})
+    except Exception as err:  # noqa: BLE001
+        print("[Documents] status email error:", err)
+
+
 @router.post("/documents/{doc_id}/verify")
 async def verify_document(doc_id: str, user: dict = Depends(require_role(*MASTER_WRITE_ROLES))):
     updated = db_store.update_document(doc_id, {
@@ -241,6 +275,7 @@ async def verify_document(doc_id: str, user: dict = Depends(require_role(*MASTER
     })
     if not updated:
         raise ApiError(404, "Document not found.")
+    await _email_document_status(updated, True, None, user)
     audit(user, "DOCUMENT_VERIFIED", "DOCUMENTS", "Document", doc_id, {"title": updated.get("title")})
     return {"success": True, "document": updated}
 
@@ -259,6 +294,7 @@ async def reject_document(doc_id: str, request: Request, user: dict = Depends(re
     })
     if not updated:
         raise ApiError(404, "Document not found.")
+    await _email_document_status(updated, False, reason, user)
     audit(user, "DOCUMENT_REJECTED", "DOCUMENTS", "Document", doc_id, {"title": updated.get("title"), "reason": reason})
     return {"success": True, "document": updated}
 
@@ -296,6 +332,42 @@ async def restore_document(doc_id: str, user: dict = Depends(require_role(*MASTE
 async def lifecycle_events(eventType: Optional[str] = None, employeeId: Optional[str] = None, user: dict = Depends(require_auth)):
     events = db_store.get_lifecycle_events_for_user(user, event_type=eventType, employee_id=employeeId)
     return {"total": len(events), "events": events}
+
+
+def _emp_addr(e: Optional[dict]) -> Optional[str]:
+    if not e:
+        return None
+    em = js_str(e.get("workEmail") or e.get("personalEmail") or "").strip()
+    if not em and e.get("userId"):
+        em = js_str((db_store.users.get(e["userId"]) or {}).get("email") or "").strip()
+    return em if em and "@" in em and "." in em else None
+
+
+async def _email_lifecycle(emp: dict, event_type: str, previous_value, new_value, effective_date, reason, user: dict,
+                           new_manager: Optional[dict] = None) -> None:
+    """E-mail the affected employee (and, for a manager change, the new manager) about a career event."""
+    from app.services.mailer import build_lifecycle_email, send_mail
+    hr_name = f"{user.get('firstName') or ''} {user.get('lastName') or ''}".strip()
+    emp_name = f"{emp.get('firstName') or ''} {emp.get('lastName') or ''}".strip()
+    to = _emp_addr(emp)
+    if to:
+        try:
+            await send_mail({"to": to, **build_lifecycle_email({
+                "employeeName": emp_name, "eventType": event_type, "previousValue": previous_value,
+                "newValue": new_value, "effectiveDate": effective_date, "reason": reason, "hrName": hr_name,
+            })})
+        except Exception as err:  # noqa: BLE001
+            print("[Lifecycle] employee email error:", err)
+    mgr_to = _emp_addr(new_manager)
+    if mgr_to:
+        try:
+            await send_mail({"to": mgr_to, **build_lifecycle_email({
+                "employeeName": f"{new_manager.get('firstName') or ''} {new_manager.get('lastName') or ''}".strip(),
+                "eventType": "MANAGER_CHANGE", "previousValue": None, "newValue": f"{emp_name} now reports to you",
+                "effectiveDate": effective_date, "reason": reason, "hrName": hr_name,
+            })})
+        except Exception as err:  # noqa: BLE001
+            print("[Lifecycle] manager email error:", err)
 
 
 @router.post("/lifecycle/events")
@@ -338,6 +410,20 @@ async def create_lifecycle_event(request: Request, user: dict = Depends(require_
         if dept_name == emp.get("department") and (sub_name or None) == (emp.get("subdepartment") or None):
             raise ApiError(400, "The employee is already in this department.")
         employee_updates = {"department": dept_name, "subdepartment": sub_name or None}
+    elif event_type == "MANAGER_CHANGE":
+        # Transfer the employee from one reporting manager to another.
+        new_mgr = db_store.get_employee_by_id(js_str(body.get("newManagerId") or "")) if body.get("newManagerId") else None
+        if not new_mgr:
+            new_mgr = next((e for e in db_store.employees.values()
+                            if f"{e.get('firstName') or ''} {e.get('lastName') or ''}".strip().lower() == new_value.lower()), None)
+        if not new_mgr:
+            raise ApiError(400, "Select the new reporting manager.")
+        if new_mgr["_id"] == emp["_id"]:
+            raise ApiError(400, "An employee cannot report to themselves.")
+        previous_value = emp.get("reportingManagerName") or "None"
+        label = f"{new_mgr.get('firstName')} {new_mgr.get('lastName')} ({new_mgr.get('designation')})"
+        employee_updates = {"reportingManagerId": new_mgr["_id"], "reportingManagerName": label}
+        new_value = label
     elif event_type == "CONFIRMATION":
         previous_value = emp.get("status")
         employee_updates = {"status": "ACTIVE"}
@@ -374,6 +460,11 @@ async def create_lifecycle_event(request: Request, user: dict = Depends(require_
             "isRead": False,
             "createdAt": now_iso(),
         })
+
+    # E-mail the people affected by a transfer / promotion / designation or manager change.
+    if event_type in ("PROMOTION", "TRANSFER", "DESIGNATION_CHANGE", "MANAGER_CHANGE"):
+        new_manager = db_store.get_employee_by_id(employee_updates.get("reportingManagerId") or "") if event_type == "MANAGER_CHANGE" else None
+        await _email_lifecycle(emp, event_type, previous_value, new_value, effective_date, reason, user, new_manager)
 
     details = {k: v for k, v in {
         "employeeCode": emp.get("employeeCode"),

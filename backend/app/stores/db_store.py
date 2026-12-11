@@ -53,6 +53,7 @@ DEMO_ACCOUNTS = {
     "hr@vetan.ai": {"role": "HR", "firstName": "Aditya", "lastName": "Kapoor", "pass": "HR@12345", "empCode": "RHA-008", "dept": "People Operations & HR", "desig": "Senior HR Operations Lead"},
     "accounts@vetan.ai": {"role": "ACCOUNTS", "firstName": "Neha", "lastName": "Deshmukh", "pass": "Accounts@12345", "empCode": "RHA-030", "dept": "Finance & Compliance", "desig": "Senior Accounts Officer"},
     "auditor@vetan.ai": {"role": "AUDITORS", "firstName": "Tanvi", "lastName": "Agarwal", "pass": "Auditor@12345", "empCode": "RHA-040", "dept": "Legal & Governance", "desig": "Statutory Compliance Auditor"},
+    "it@vetan.ai": {"role": "IT", "firstName": "Karan", "lastName": "Mehta", "pass": "IT@12345", "empCode": "RHA-050", "dept": "IT & Infrastructure", "desig": "IT Asset Administrator"},
     "omkar@greenticker.in": {"role": "ADMIN", "firstName": "Omkar", "lastName": "Despande", "pass": "Admin@12345", "empCode": "RHA-001", "dept": "Executive Board", "desig": "Chief Executive Officer"},
     "manager@vetan.ai": {"role": "MANAGER", "firstName": "Arjun", "lastName": "Khanna", "pass": "Manager@12345", "empCode": "RHA-012", "dept": "Engineering & Technology", "desig": "Engineering Manager"},
     "employee@vetan.ai": {"role": "EMPLOYEE", "firstName": "Rohan", "lastName": "Verma", "pass": "Employee@12345", "empCode": "RHA-101", "dept": "Engineering & Technology", "desig": "Senior Software Engineer"},
@@ -149,6 +150,16 @@ class DbStore:
         for emp in self.employees.values():
             if emp.get("userId") == user_id:
                 return emp
+        return None
+
+    def find_user_by_employee_code(self, code: Optional[str]) -> Optional[dict]:
+        """Resolve a login by employee code (the login ID for employees created in the HRMS)."""
+        if not code:
+            return None
+        clean = code.strip().lower()
+        for emp in self.employees.values():
+            if (emp.get("employeeCode") or "").strip().lower() == clean and emp.get("userId"):
+                return self.users.get(emp["userId"])
         return None
 
     def get_employee_by_id(self, emp_id: Optional[str]) -> Optional[dict]:
@@ -532,17 +543,24 @@ class DbStore:
         self.shifts[shift_id] = updated
         return updated
 
-    def end_shift(self, shift_id: str, reason: Optional[str] = None, ended_by: Optional[str] = None) -> Optional[dict]:
+    def end_shift(self, shift_id: str, reason: Optional[str] = None, ended_by: Optional[str] = None,
+                  effective_date: Optional[str] = None) -> Optional[dict]:
+        """Pause a shift (kept, not deleted) so it can be resumed later."""
         shift = self.shifts.get(shift_id)
         if not shift:
             return None
         updated = {
             **shift,
-            "status": "ENDED",
+            "status": "PAUSED",
             "isActive": False,
+            "pausedAt": now_iso(),
+            "pausedBy": ended_by or "System Admin",
+            "pauseReason": reason or "Shift paused",
+            "pauseEffectiveDate": effective_date or today_str(),
+            # keep legacy fields so existing history views still render
             "endedAt": now_iso(),
             "endedBy": ended_by or "System Admin",
-            "endReason": reason or "Shift schedule ended",
+            "endReason": reason or "Shift paused",
         }
         self.shifts[shift_id] = updated
 
@@ -550,19 +568,48 @@ class DbStore:
             "userId": "usr_admin",
             "userEmail": ended_by or "admin@zenith.com",
             "role": "ADMIN",
-            "action": "END_SHIFT",
+            "action": "PAUSE_SHIFT",
             "module": "WORKSHIFTS",
             "entity": "Shift",
             "entityId": shift["_id"],
-            "details": {"shiftName": shift.get("name"), "code": shift.get("code"), "reason": reason or "N/A"},
+            "details": {"shiftName": shift.get("name"), "code": shift.get("code"), "reason": reason or "N/A",
+                        "effectiveDate": effective_date or today_str()},
+        })
+        return updated
+
+    def resume_shift(self, shift_id: str, effective_date: Optional[str] = None, resumed_by: Optional[str] = None) -> Optional[dict]:
+        """Bring a paused shift back to ACTIVE from the given effective date."""
+        shift = self.shifts.get(shift_id)
+        if not shift:
+            return None
+        updated = {
+            **shift,
+            "status": "ACTIVE",
+            "isActive": True,
+            "resumedAt": now_iso(),
+            "resumedBy": resumed_by or "System Admin",
+            "resumeEffectiveDate": effective_date or today_str(),
+            "endedAt": None,
+            "endReason": None,
+        }
+        self.shifts[shift_id] = updated
+        self.log_audit({
+            "userId": "usr_admin",
+            "userEmail": resumed_by or "admin@zenith.com",
+            "role": "ADMIN",
+            "action": "RESUME_SHIFT",
+            "module": "WORKSHIFTS",
+            "entity": "Shift",
+            "entityId": shift["_id"],
+            "details": {"shiftName": shift.get("name"), "code": shift.get("code"), "effectiveDate": effective_date or today_str()},
         })
         return updated
 
     def delete_shift(self, shift_id: str) -> bool:
         if shift_id not in self.shifts:
             return False
-        # Instead of deleting, mark as ENDED to preserve history
-        self.end_shift(shift_id, "Shift marked as ended/deleted by administrator", "Admin")
+        # Instead of deleting, pause to preserve history
+        self.end_shift(shift_id, "Shift paused by administrator", "Admin")
         return True
 
 

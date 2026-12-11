@@ -43,7 +43,29 @@ router = APIRouter()
 MAKER = ("HR",)
 CHECKER = ("FINANCE",)
 READ_ALL = MAKER + CHECKER + ("AUDITORS",)
-MANUAL_INPUT_KINDS = ("ARREARS", "VARIABLE_PAY", "REIMBURSEMENT", "LOAN_EMI", "OTHER_DEDUCTION", "RECOVERY")
+MANUAL_INPUT_KINDS = (
+    "LEAVE_ENCASHMENT", "PAYABLE_UNITS",
+    "ARREARS", "VARIABLE_PAY", "ADHOC_PAYMENT",
+    "REIMBURSEMENT", "LOAN_EMI", "OTHER_DEDUCTION", "RECOVERY",
+    "SALARY_HOLD", "PT_OVERRIDE", "ESI_OVERRIDE", "TDS_OVERRIDE", "LWF_OVERRIDE",
+)
+
+# Payroll-input categories for the six-card inputs interface. Each card lists its kinds;
+# only kinds also in MANUAL_INPUT_KINDS can be added by hand (others come from attendance,
+# salary revisions, etc.). Mirrored in frontend PayrollPage InputsPanel.
+PAYROLL_INPUT_CATEGORIES = [
+    {"id": "leave_attendance", "label": "Leave, Attendance & Payable Units",
+     "kinds": ["LOP_DAYS", "LEAVE_ENCASHMENT", "PAYABLE_UNITS"]},
+    {"id": "joinees_exits", "label": "New Joinees & Exits", "kinds": []},
+    {"id": "bonus_ot", "label": "Bonus, Salary Revisions & Overtime",
+     "kinds": ["VARIABLE_PAY", "OVERTIME"]},
+    {"id": "reimbursement_adhoc", "label": "Reimbursement, Adhoc Payment, Deduction",
+     "kinds": ["REIMBURSEMENT", "ADHOC_PAYMENT", "OTHER_DEDUCTION", "LOAN_EMI", "RECOVERY", "INSURANCE_PREMIUM"]},
+    {"id": "hold_arrears", "label": "Salaries on Hold & Arrears",
+     "kinds": ["SALARY_HOLD", "ARREARS"]},
+    {"id": "override", "label": "Override (PT, ESI, TDS, LWF)",
+     "kinds": ["PT_OVERRIDE", "ESI_OVERRIDE", "TDS_OVERRIDE", "LWF_OVERRIDE"]},
+]
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 
 
@@ -337,7 +359,8 @@ async def list_inputs(month: str, user: dict = Depends(require_role(*READ_ALL)))
     rows = [{**r, "employeeName": employee_name(r["employeeId"])} for r in modules_store.payrollInputs.values()
             if r.get("month") == month and r.get("status") != "CANCELLED"]
     return {"month": month, "locked": payroll_month_locked(month), "inputs": sorted(rows, key=lambda r: (r["employeeName"], r["kind"])),
-            "kinds": {k: {"label": v[0], "earning": v[1]} for k, v in PAYROLL_INPUT_KINDS.items()}, "manualKinds": MANUAL_INPUT_KINDS}
+            "kinds": {k: {"label": v[0], "earning": v[1]} for k, v in PAYROLL_INPUT_KINDS.items()},
+            "manualKinds": MANUAL_INPUT_KINDS, "categories": PAYROLL_INPUT_CATEGORIES}
 
 
 @router.post("/payroll/inputs")

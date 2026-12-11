@@ -10,6 +10,8 @@ export type ModuleId =
 const accessOf = (role: string | undefined, module: ModuleId): string => {
   if (!role) return 'NO_ACCESS';
   if (role === 'ADMIN') return module === 'payroll' ? 'NO_ACCESS' : 'READ_WRITE';
+  // IT role manages company assets only (record, update status, register & depreciation).
+  if (role === 'IT') return module === 'asset' ? 'READ_WRITE' : 'NO_ACCESS';
   const item = HRMS_ACCESS_MATRIX.find((m) => m.id === module);
   return (item?.access as Record<string, string> | undefined)?.[role] ?? 'NO_ACCESS';
 };
@@ -24,7 +26,7 @@ export const canRead = (role: string | undefined, module: ModuleId) => accessOf(
 export const MASTER_WRITE_ROLES = ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'];
 
 /** Roles that see the whole employee master (employee:view_all). */
-export const VIEW_ALL_EMPLOYEE_ROLES = ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS'];
+export const VIEW_ALL_EMPLOYEE_ROLES = ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'IT'];
 
 export const canWriteMaster = (role: string | undefined) => !!role && MASTER_WRITE_ROLES.includes(role);
 

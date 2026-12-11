@@ -21,7 +21,7 @@ from app.utils.jsutil import date_ms, js_str, now_iso, now_ms, num, rand_int, s,
 
 router = APIRouter()
 
-ONBOARDING_TOTAL_STEPS = 8
+ONBOARDING_TOTAL_STEPS = 7
 
 ONBOARDING_STEP_KEYS = {
     1: "core",
@@ -44,6 +44,8 @@ ONBOARDING_DOC_CATEGORY_MAP = {
     "SIGNATURE": "LEGAL",
 }
 
+# Documents are reviewed on the Document Management page, not in the onboarding queue, so they
+# are not part of the dossier section review / approval gate.
 ALL_ONBOARDING_SECTIONS = [
     "core",
     "emergencyDetails",
@@ -52,7 +54,6 @@ ALL_ONBOARDING_SECTIONS = [
     "pfEsi",
     "incomeTax",
     "insuranceNominee",
-    "documents",
 ]
 
 ONBOARDING_SECTION_LABELS = {
@@ -63,7 +64,6 @@ ONBOARDING_SECTION_LABELS = {
     "pfEsi": "5. Provident Fund (PF)",
     "incomeTax": "6. Income Tax Declaration",
     "insuranceNominee": "7. Insurance and Nominee",
-    "documents": "8. Documents Upload",
 }
 
 
@@ -343,8 +343,6 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
         missing.append("firstName")
     if not _trim(last_name):
         missing.append("lastName")
-    if not _trim(work_email):
-        missing.append("workEmail")
     if not _trim(employee_code):
         missing.append("employeeCode")
     if not truthy(joining_date):
@@ -361,13 +359,18 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
     if employment_type not in ("INTERN", "FULL_TIME", "CONTRACT", "PART_TIME"):
         raise ApiError(400, "Employee type must be FULL_TIME, INTERN, PART_TIME or CONTRACT.")
 
-    email = js_str(work_email).strip().lower()
-    if db_store.find_user_by_email(email):
+    work_email_clean = js_str(work_email).strip().lower() if work_email else ""
+    if work_email_clean and db_store.find_user_by_email(work_email_clean):
         raise ApiError(409, "An account with this work email already exists.")
 
     code = js_str(employee_code).strip().upper()
     if any((e.get("employeeCode") or "").upper() == code for e in db_store.employees.values()):
         raise ApiError(409, f"Employee ID {code} is already in use.")
+
+    clean_personal = js_str(personal_email).strip().lower() if personal_email else ""
+    # Login ID is the employee code; the user's e-mail (for notifications) falls back to
+    # personal email, then the code, when no work email is given.
+    email = work_email_clean or clean_personal or code.lower()
 
     reporting_manager_name = "General Assignment"
     if reporting_manager_id:
@@ -375,7 +378,6 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
         if mgr:
             reporting_manager_name = f"{mgr.get('firstName')} {mgr.get('lastName')} ({mgr.get('designation')})"
 
-    clean_personal = js_str(personal_email).strip().lower() if personal_email else ""
     clean_phone = js_str(phone).strip() if phone else ""
 
     new_user = db_store.create_user({
@@ -401,7 +403,7 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
         "dob": "",
         "bloodGroup": "",
         "personalEmail": clean_personal,
-        "workEmail": email,
+        "workEmail": work_email_clean or None,
         "phone": clean_phone,
         "department": js_str(department).strip(),
         "designation": js_str(designation).strip(),
@@ -457,7 +459,7 @@ async def onboarding_create_employee(request: Request, actor: dict = Depends(req
 
     invite = await issue_invite(request, new_user, new_emp, actor, False)
     return JSONResponse(
-        {"success": True, "employee": new_emp, "submissionId": sub["_id"], "loginEmail": email, "invite": invite},
+        {"success": True, "employee": new_emp, "submissionId": sub["_id"], "loginId": code, "loginEmail": work_email_clean or code, "invite": invite},
         status_code=201,
     )
 
@@ -600,6 +602,22 @@ async def section_review(sub_id: str, request: Request, user: dict = Depends(req
     return {"success": True, "submission": updated, "allCleared": all_cleared, "sectionKey": section_key}
 
 
+def _reporting_manager_email(sub: dict) -> Optional[str]:
+    """Email of the submitting employee's reporting manager, for onboarding-revision alerts."""
+    emp = None
+    if sub.get("employeeId"):
+        emp = db_store.get_employee_by_id(sub["employeeId"])
+    if not emp and sub.get("userId"):
+        emp = db_store.find_employee_by_user_id(sub["userId"])
+    if not emp or not emp.get("reportingManagerId"):
+        return None
+    mgr = db_store.get_employee_by_id(emp["reportingManagerId"])
+    if not mgr:
+        return None
+    email = s(mgr.get("workEmail") or mgr.get("personalEmail") or "").strip()
+    return email if email and EMAIL_RE.match(email) else None
+
+
 @router.post("/onboarding/submissions/{sub_id}/send-revisions")
 async def send_revisions(sub_id: str, request: Request, user: dict = Depends(require_write("self_onboarding"))):
     body = await read_body(request)
@@ -658,6 +676,7 @@ async def send_revisions(sub_id: str, request: Request, user: dict = Depends(req
         )
 
     recipient = s(sub.get("personalEmail") or sub.get("workEmail") or "").strip()
+    manager_email = _reporting_manager_email(sub)
     email_sent = False
     email_status = "NO_EMAIL"
     if recipient and EMAIL_RE.match(recipient):
@@ -669,7 +688,8 @@ async def send_revisions(sub_id: str, request: Request, user: dict = Depends(req
                 "hrName": reviewer,
                 "loginUrl": get_app_base_url(request),
             })
-            mail_res = await send_mail({"to": recipient, **mail})
+            # The reporting manager is cc'd so they are aware corrections were requested.
+            mail_res = await send_mail({"to": recipient, **({"cc": manager_email} if manager_email else {}), **mail})
             email_sent = bool(mail_res.get("delivered") or mail_res.get("simulated"))
             email_status = "DELIVERED" if mail_res.get("delivered") else ("SIMULATED" if mail_res.get("simulated") else "FAILED")
         except Exception as err:  # noqa: BLE001
@@ -725,6 +745,7 @@ async def request_changes(sub_id: str, request: Request, user: dict = Depends(re
     sync_onboarding_docs_to_repository(sub, "REVISION_REQUESTED", reason=remarks, verified_by=reviewer)
 
     recipient = s(sub.get("personalEmail") or sub.get("workEmail") or "").strip()
+    manager_email = _reporting_manager_email(sub)
     if recipient and EMAIL_RE.match(recipient):
         try:
             mail = build_onboarding_revision_email({
@@ -734,7 +755,7 @@ async def request_changes(sub_id: str, request: Request, user: dict = Depends(re
                 "hrName": reviewer,
                 "loginUrl": get_app_base_url(request),
             })
-            await send_mail({"to": recipient, **mail})
+            await send_mail({"to": recipient, **({"cc": manager_email} if manager_email else {}), **mail})
         except Exception as err:  # noqa: BLE001
             print("[mailer] Error sending revision mail:", err)
 

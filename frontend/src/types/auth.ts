@@ -6,6 +6,7 @@ export type Role =
   | 'HR'
   | 'ACCOUNTS'
   | 'AUDITORS'
+  | 'IT'
   | 'ADMIN'
   | 'MANAGER'
   | 'EMPLOYEE';
@@ -51,6 +52,7 @@ export interface User {
   orgLogoUrl?: string;
   permissions: string[];
   employee?: EmployeeProfile;
+  pendingPolicyAcks?: number;
 }
 
 export interface AuthResponse {

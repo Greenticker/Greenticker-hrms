@@ -14,10 +14,10 @@ export type YesNo = 'YES' | 'NO' | '';
 export interface CoreProfile {
   // Part A: Personal details
   firstName: string;
-  middleName: string; // optional
   lastName: string;
   dob: string;
   gender: string;
+  highestDegreeName: string; // highest graduation degree name
   // Part B: Contact information
   phone: string;
   alternatePhone: string; // optional
@@ -51,6 +51,8 @@ export interface BankingDetails {
   accountNumber: string;
   confirmAccountNumber: string; // UI only, never sent to the server
   ifsc: string;
+  bankName: string;
+  branchName: string;
 }
 
 // Section 5: PF / ESI
@@ -58,7 +60,6 @@ export interface PfEsiDetails {
   hasUan: YesNo;
   uan: string;
   pfAccountNumber: string;
-  fatherOrSpouseName: string;
   hasEsic: YesNo;
   esicNumber: string;
   esiDispensary: string;
@@ -121,10 +122,10 @@ export const emptyAddress: AddressForm = {
 
 export const emptyCore: CoreProfile = {
   firstName: '',
-  middleName: '',
   lastName: '',
   dob: '',
   gender: '',
+  highestDegreeName: '',
   phone: '',
   alternatePhone: '',
   personalEmail: '',
@@ -140,13 +141,14 @@ export const emptyBanking: BankingDetails = {
   accountNumber: '',
   confirmAccountNumber: '',
   ifsc: '',
+  bankName: '',
+  branchName: '',
 };
 
 export const emptyPfEsi: PfEsiDetails = {
   hasUan: '',
   uan: '',
   pfAccountNumber: '',
-  fatherOrSpouseName: '',
   hasEsic: '',
   esicNumber: '',
   esiDispensary: '',

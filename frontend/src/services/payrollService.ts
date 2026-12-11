@@ -163,7 +163,7 @@ export const payrollService = {
   bankAdvice: (month: string) => downloadFile(`/payroll/bank-advice?month=${month}`, `salary_bank_advice_${month}.csv`),
   statutoryFile: (kind: string, month: string) => downloadFile(`/payroll/statutory/${kind}?month=${month}`, `${kind}_${month}`),
 
-  inputs: (month: string) => request<{ inputs: any[]; locked: boolean; manualKinds: string[]; kinds: Record<string, { label: string; earning: boolean }> }>(`/payroll/inputs?month=${month}`),
+  inputs: (month: string) => request<{ inputs: any[]; locked: boolean; manualKinds: string[]; kinds: Record<string, { label: string; earning: boolean }>; categories: { id: string; label: string; kinds: string[] }[] }>(`/payroll/inputs?month=${month}`),
   addInput: (data: { employeeId: string; month: string; kind: string; amount: number; label?: string }) => send('/payroll/inputs', 'POST', data),
   removeInput: (id: string) => send(`/payroll/inputs/${id}`, 'DELETE'),
 

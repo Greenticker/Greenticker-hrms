@@ -102,6 +102,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateToSig
       color: 'border-rose-300 bg-rose-50/70 hover:border-rose-500',
     },
     {
+      role: 'IT' as Role,
+      title: 'IT',
+      email: 'it@vetan.ai',
+      pass: 'IT@12345',
+      desc: 'Asset management: record assets, update status, issue/return, asset register & depreciation',
+      color: 'border-cyan-300 bg-cyan-50/70 hover:border-cyan-500',
+    },
+    {
       role: 'MANAGER' as Role,
       title: 'Manager',
       email: 'manager@vetan.ai',

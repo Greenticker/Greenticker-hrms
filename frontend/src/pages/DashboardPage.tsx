@@ -118,6 +118,7 @@ const ROLE_LABELS: Record<Role, string> = {
   FINANCE: 'Finance',
   ACCOUNTS: 'Accounts',
   AUDITORS: 'Auditor',
+  IT: 'IT',
   EMPLOYEE: 'Employee',
 };
 

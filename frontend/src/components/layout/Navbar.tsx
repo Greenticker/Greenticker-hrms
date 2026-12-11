@@ -54,6 +54,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         return 'bg-amber-500/20 text-amber-200 border-amber-400/40 shadow-xs';
       case 'AUDITORS':
         return 'bg-rose-500/20 text-rose-200 border-rose-400/40 shadow-xs';
+      case 'IT':
+        return 'bg-cyan-500/20 text-cyan-200 border-cyan-400/40 shadow-xs';
       case 'MANAGER':
         return 'bg-blue-500/20 text-blue-200 border-blue-400/40 shadow-xs';
       case 'EMPLOYEE':
@@ -78,6 +80,8 @@ export const Navbar: React.FC<NavbarProps> = ({
         return 'Accounts';
       case 'AUDITORS':
         return 'Auditors';
+      case 'IT':
+        return 'IT';
       case 'ADMIN':
         return 'Admin';
       case 'MANAGER':
@@ -129,6 +133,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <option value="HR">HR</option>
           <option value="ACCOUNTS">Accounts</option>
           <option value="AUDITORS">Auditors</option>
+          <option value="IT">IT</option>
           <option value="MANAGER">Manager</option>
           <option value="EMPLOYEE">Employee</option>
         </select>
@@ -209,6 +214,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   <option value="HR">HR (Core HR & Onboarding)</option>
                   <option value="ACCOUNTS">Accounts (Ledger & Posting)</option>
                   <option value="AUDITORS">Auditors (Read Only Compliance)</option>
+                  <option value="IT">IT (Asset Management)</option>
                   <option value="MANAGER">Manager (Team Approvals)</option>
                   <option value="EMPLOYEE">Employee (Self Service)</option>
                 </select>

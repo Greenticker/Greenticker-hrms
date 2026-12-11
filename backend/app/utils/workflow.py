@@ -18,15 +18,28 @@ PAYROLL_INPUT_KINDS = {
     # kind: (label, is_earning)
     "LOP_DAYS": ("Loss of pay days", False),
     "LEAVE_ENCASHMENT": ("Leave encashment", True),
+    "PAYABLE_UNITS": ("Payable units", True),
     "OVERTIME": ("Overtime", True),
     "ARREARS": ("Arrears", True),
     "VARIABLE_PAY": ("Variable pay / bonus", True),
+    "ADHOC_PAYMENT": ("Adhoc payment", True),
     "REIMBURSEMENT": ("Reimbursement", True),
     "LOAN_EMI": ("Loan / advance EMI", False),
     "RECOVERY": ("Recovery", False),
     "INSURANCE_PREMIUM": ("Insurance premium (employee share)", False),
     "OTHER_DEDUCTION": ("Other deduction", False),
+    # Salary hold flags the payslip; payout is withheld (figures are still computed).
+    "SALARY_HOLD": ("Salary on hold", False),
+    # Statutory overrides replace the computed value for that deduction.
+    "PT_OVERRIDE": ("PT override", False),
+    "ESI_OVERRIDE": ("ESI override", False),
+    "TDS_OVERRIDE": ("TDS override", False),
+    "LWF_OVERRIDE": ("LWF override", False),
 }
+
+# Kinds the engine handles specially, so they are NOT added as plain earning/deduction lines.
+PAYROLL_OVERRIDE_KINDS = {"PT_OVERRIDE": "PT", "ESI_OVERRIDE": "ESIC", "TDS_OVERRIDE": "TDS", "LWF_OVERRIDE": "LWF"}
+PAYROLL_SPECIAL_KINDS = set(PAYROLL_OVERRIDE_KINDS) | {"SALARY_HOLD", "LOP_DAYS"}
 
 
 def employee_name(emp_id: Optional[str]) -> str:

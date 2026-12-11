@@ -40,10 +40,10 @@ EMPLOYMENT_TYPES = ("FULL_TIME", "PART_TIME", "CONTRACT", "INTERN")
 CREATE_STATUSES = ("PROBATION", "ACTIVE", "PERMANENT", "TEMPORARY")
 INACTIVE_STATUSES = ("TERMINATED", "EXITED", "INACTIVE")
 
+# Work email is optional: employees sign in with their employee code (the login ID).
 REQUIRED_FIELDS = {
     "firstName": "First name",
     "lastName": "Last name",
-    "workEmail": "Work email",
     "phone": "Mobile number",
     "department": "Department",
     "designation": "Designation",
@@ -273,7 +273,8 @@ def _validate_new(body: dict, index: dict) -> tuple:
             clean["probationMonths"] = int(months)
 
     if not errors:
-        index["emails"].add(work_email)
+        if work_email:
+            index["emails"].add(work_email)
         if clean.get("panNumber"):
             index["pans"].add(clean["panNumber"])
         if clean.get("aadhaarNumber"):
@@ -289,8 +290,12 @@ def _manager_label(mgr: Optional[dict]) -> Optional[str]:
 
 def _create_records(actor: dict, clean: dict) -> tuple:
     """Creates the login, employee record and onboarding submission. Returns (user, employee, submission)."""
+    # The login ID is the employee code. Work email is optional; when present it is used as the
+    # user's e-mail (for notifications / OTP), otherwise we fall back to personal email, then the code.
+    employee_code = _next_employee_code()
+    login_email = clean.get("workEmail") or clean.get("personalEmail") or employee_code.lower()
     new_user = db_store.create_user({
-        "email": clean["workEmail"],
+        "email": login_email,
         "passwordHash": unusable_password_hash(),
         "passwordPending": True,
         "firstName": clean["firstName"],
@@ -318,15 +323,15 @@ def _create_records(actor: dict, clean: dict) -> tuple:
         "createdByUserId": actor["_id"],
         "createdByName": f"{actor.get('firstName')} {actor.get('lastName')} ({actor.get('role')})",
         "createdAt": now_iso(),
-        "employeeCode": _next_employee_code(),
+        "employeeCode": employee_code,
         "firstName": clean["firstName"],
         "middleName": clean.get("middleName") or None,
         "lastName": clean["lastName"],
         "gender": clean.get("gender") or "Unspecified",
         "dob": clean.get("dob") or None,
         "bloodGroup": clean.get("bloodGroup") or None,
-        "personalEmail": clean.get("personalEmail") or clean["workEmail"],
-        "workEmail": clean["workEmail"],
+        "personalEmail": clean.get("personalEmail") or clean.get("workEmail") or None,
+        "workEmail": clean.get("workEmail") or None,
         "phone": clean["phone"],
         "extension": clean.get("extension") or None,
         "department": clean["department"],
@@ -486,7 +491,8 @@ async def create_employee(request: Request, actor: dict = Depends(require_master
             "message": "Employee record created and onboarding invite link sent.",
             "employee": present_employee(actor, new_emp),
             "submissionId": sub["_id"],
-            "loginEmail": clean["workEmail"],
+            "loginId": new_emp["employeeCode"],
+            "loginEmail": clean.get("workEmail") or new_emp["employeeCode"],
             "invite": invite,
         },
         status_code=201,
@@ -729,6 +735,11 @@ async def update_employee_status(emp_id: str, request: Request, admin: dict = De
     old_status = emp.get("status")
     user_before = db_store.find_user_by_id(emp.get("userId")) if emp.get("userId") else None
     updated = db_store.update_employee(emp_id, {"status": status or old_status})
+    # A move to any inactive status also disables the login, even if isActive wasn't sent,
+    # so a deactivated employee can no longer sign in.
+    new_status = (updated.get("status") or "").upper()
+    if new_status in ("TERMINATED", "EXITED", "INACTIVE", "ABSCONDED", "DEACTIVATED") and is_active is None:
+        is_active = False
     if isinstance(is_active, bool) and emp.get("userId"):
         db_store.update_user(emp["userId"], {"isActive": is_active})
 

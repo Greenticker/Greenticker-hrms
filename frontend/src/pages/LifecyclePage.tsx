@@ -55,6 +55,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
     newValue: '',
     reason: '',
     notes: '',
+    newManagerId: '',
   });
 
   const [designations, setDesignations] = useState<Designation[]>([]);
@@ -210,6 +211,8 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
         prevVal = selectedEmp.annualSalary ? `₹${selectedEmp.annualSalary.toLocaleString()}` : '₹1,200,000';
       } else if (type === 'STATUS_CHANGE' || type === 'CONFIRMATION') {
         prevVal = selectedEmp.status;
+      } else if (type === 'MANAGER_CHANGE') {
+        prevVal = (selectedEmp as any).reportingManagerName || 'None';
       }
     }
 
@@ -218,6 +221,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
       eventType: type,
       previousValue: prevVal,
       newValue: type === 'CONFIRMATION' ? 'ACTIVE' : '',
+      newManagerId: '',
     }));
   };
 
@@ -226,6 +230,10 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
     setSubmitError(null);
     if (!formData.employeeId) {
       setSubmitError('Please select the employee.');
+      return;
+    }
+    if (formData.eventType === 'MANAGER_CHANGE' && !formData.newManagerId) {
+      setSubmitError('Please select the new reporting manager.');
       return;
     }
     if (!formData.newValue.trim() || !formData.reason.trim()) {
@@ -243,6 +251,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
         newValue: formData.newValue,
         reason: formData.reason,
         notes: formData.notes,
+        newManagerId: formData.eventType === 'MANAGER_CHANGE' ? formData.newManagerId : undefined,
       });
 
       if (res.success) {
@@ -256,6 +265,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
           newValue: '',
           reason: '',
           notes: '',
+          newManagerId: '',
         });
         await fetchData();
         setTimeout(() => setFeedbackMsg(null), 4000);
@@ -566,6 +576,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
                   >
                     <option value="PROMOTION">Promotion</option>
                     <option value="TRANSFER">Department Transfer</option>
+                    <option value="MANAGER_CHANGE">Transfer to another manager</option>
                     <option value="DESIGNATION_CHANGE">Designation Change</option>
                     <option value="CONFIRMATION">Probation Confirmation</option>
                     <option value="SALARY_REVISION">Salary Revision</option>
@@ -601,6 +612,8 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
                   <label className="block font-semibold text-slate-700 mb-1">
                     {formData.eventType === 'TRANSFER'
                       ? 'New Department *'
+                      : formData.eventType === 'MANAGER_CHANGE'
+                      ? 'New Reporting Manager *'
                       : formData.eventType === 'CONFIRMATION'
                       ? 'Confirmation Status *'
                       : 'New Approved Value *'}
@@ -618,6 +631,29 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
                           {d.name}
                         </option>
                       ))}
+                    </select>
+                  ) : formData.eventType === 'MANAGER_CHANGE' ? (
+                    <select
+                      value={formData.newManagerId}
+                      onChange={(e) => {
+                        const mgr = employees.find((emp) => emp._id === e.target.value);
+                        setFormData({
+                          ...formData,
+                          newManagerId: e.target.value,
+                          newValue: mgr ? `${mgr.firstName} ${mgr.lastName}` : '',
+                        });
+                      }}
+                      required
+                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800"
+                    >
+                      <option value="">Select new manager...</option>
+                      {employees
+                        .filter((emp) => emp._id !== formData.employeeId)
+                        .map((emp) => (
+                          <option key={emp._id} value={emp._id}>
+                            {emp.firstName} {emp.lastName} — {emp.designation}
+                          </option>
+                        ))}
                     </select>
                   ) : (
                     <input

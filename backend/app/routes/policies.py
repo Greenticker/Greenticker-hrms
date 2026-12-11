@@ -43,6 +43,24 @@ def _my_emp(user: dict) -> Optional[dict]:
     return db_store.employees.get(user.get("employeeId") or "")
 
 
+def pending_ack_count(user: dict) -> int:
+    """Published, applicable, mandatory policies this EMPLOYEE has not acknowledged yet.
+    Used to gate the portal until a new hire has acknowledged all required policies.
+    Only the EMPLOYEE role is gated; other roles return 0."""
+    if user.get("role") != "EMPLOYEE":
+        return 0
+    emp = _my_emp(user)
+    me = user.get("employeeId")
+    acks = _acks()
+    count = 0
+    for p in modules_store.policies.values():
+        if _pstatus(p) != "PUBLISHED" or p.get("mandatory") is False or not _applies(p, emp):
+            continue
+        if not any(a.get("policyId") == p["_id"] and a.get("employeeId") == me for a in acks):
+            count += 1
+    return count
+
+
 def _acks() -> list:
     return modules_store.policyAcknowledgements
 
@@ -83,6 +101,12 @@ async def list_policies(status: Optional[str] = None, user: dict = Depends(requi
             "canAuthor": user.get("role") in POLICY_AUTHORS,
             "locations": sorted({l.get("name") for l in db_store.locations.values() if l.get("name")}),
             "grades": sorted({(g.get("code") or "").upper() for g in db_store.grades.values() if g.get("code")}) if hasattr(db_store, "grades") else []}
+
+
+@router.get("/policies/pending-count")
+async def policies_pending_count(user: dict = Depends(require_auth)):
+    """Number of mandatory policies the signed-in employee still has to acknowledge."""
+    return {"pending": pending_ack_count(user)}
 
 
 @router.get("/policies/{policy_id}")

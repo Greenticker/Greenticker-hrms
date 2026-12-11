@@ -27,7 +27,7 @@ from app.auth.module_access import can_read, can_write
 from app.auth.security import require_auth, require_role
 from app.errors import ApiError
 from app.routes.common import RESUMES, audit, issue_invite, read_body, read_fields_and_files, save_upload, stored_file_response
-from app.services.mailer import build_interview_email, build_offer_email, build_rejection_email, send_mail, sender_address
+from app.services.mailer import build_interview_email, build_offer_email, build_offer_phase_email, build_rejection_email, send_mail, sender_address
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import date_ms, is_finite_number, js_str, now_iso, now_ms, num, rand_int, s, to_number, today_str, truthy
@@ -119,6 +119,39 @@ def _notify_employee(emp_id: Optional[str], title: str, message: str) -> None:
     emp = db_store.employees.get(emp_id or "")
     if emp and emp.get("userId"):
         _notify_user(emp["userId"], title, message)
+
+
+def _emp_email_name(emp_id: Optional[str]) -> tuple:
+    """(valid email or None, display name) for an employee, used for offer-phase alerts."""
+    emp = db_store.employees.get(emp_id or "")
+    if not emp:
+        return None, "Hiring Manager"
+    email = s(emp.get("workEmail") or emp.get("personalEmail") or "").strip()
+    if not email and emp.get("userId"):
+        email = s((db_store.users.get(emp["userId"]) or {}).get("email") or "").strip()
+    name = f"{emp.get('firstName') or ''} {emp.get('lastName') or ''}".strip() or "Hiring Manager"
+    return (email if email and _EMAIL_RE.match(email) else None), name
+
+
+async def _notify_hiring_manager(cand: dict, job: Optional[dict], phase: str, hr_name: str, note: Optional[str] = None) -> None:
+    """In-app + e-mail update to the manager who raised the requisition, for each offer phase."""
+    job = job or {}
+    mgr_id = job.get("hiringManagerId")
+    if not mgr_id:
+        return
+    job_title = cand.get("jobTitle") or job.get("title") or "the role"
+    _notify_employee(mgr_id, f"Offer update: {cand.get('fullName')}", f"{phase.title()} — {job_title}")
+    email, name = _emp_email_name(mgr_id)
+    if not email:
+        return
+    try:
+        mail = build_offer_phase_email({
+            "managerName": name, "candidateName": cand.get("fullName"), "jobTitle": job_title,
+            "phase": phase, "note": note, "hrName": hr_name,
+        })
+        await send_mail({"to": email, **mail})
+    except Exception as err:  # noqa: BLE001
+        print("[Recruitment] Hiring-manager offer-phase email error:", err)
 
 
 # ---------------------------------------------------------------- requisitions
@@ -953,6 +986,7 @@ async def extend_offer(cand_id: str, request: Request, user: dict = Depends(requ
         result = await _send_offer_mail(cand, offer, job, hr_name)
         message = (f"Offer v{offer['version']} e-mailed from {offer['sentFrom']} to {cand['email']}"
                    + (" (simulated: no mail provider configured)." if result.get("simulated") else "."))
+        await _notify_hiring_manager(cand, job, "REVISED" if active else "SENT", hr_name, revision_reason)
     offers.append(offer)
     cand["offer"] = offer
     if not above_band:
@@ -984,9 +1018,11 @@ async def approve_offer(cand_id: str, request: Request, user: dict = Depends(req
     offer["approval"] = {k: v for k, v in {"decision": decision, "by": _name(user), "role": user.get("role"), "at": now_iso(), "comment": comment}.items() if v is not None}
 
     result = None
+    job = modules_store.jobOpenings.get(cand.get("jobId"))
     if decision == "APPROVED":
-        result = await _send_offer_mail(cand, offer, modules_store.jobOpenings.get(cand.get("jobId")), offer.get("extendedBy") or _name(user))
+        result = await _send_offer_mail(cand, offer, job, offer.get("extendedBy") or _name(user))
         cand["stage"] = "OFFERED"
+        await _notify_hiring_manager(cand, job, "REVISED" if (offer.get("version") or 1) > 1 else "SENT", _name(user))
     else:
         offer["status"] = "APPROVAL_REJECTED"
     _notify_roles(("HR",), f"Above-band offer {decision.lower()}",
@@ -1012,8 +1048,50 @@ async def offer_response(cand_id: str, request: Request, user: dict = Depends(re
     offer["respondedAt"] = now_iso()
     if _opt_trim(b.get("comment")):
         offer["responseComment"] = _opt_trim(b.get("comment"))
+    await _notify_hiring_manager(cand, modules_store.jobOpenings.get(cand.get("jobId")), response, _name(user), _opt_trim(b.get("comment")))
     audit(user, f"OFFER_{response}", "RECRUITMENT", "Candidate", cand_id, {"candidate": cand.get("fullName"), "version": offer.get("version")})
     return {"success": True, "candidate": _present_candidate(user, cand)}
+
+
+@router.post("/recruitment/candidates/{cand_id}/offer/withdraw")
+async def withdraw_offer(cand_id: str, request: Request, user: dict = Depends(require_auth)):
+    """HR withdraws an active offer, with a justification. Notifies the candidate and hiring manager."""
+    if not _is_recruiter(user):
+        raise ApiError(403, "Only HR can withdraw offers.")
+    cand = _candidate_or_404(cand_id)
+    offer = cand.get("offer") or {}
+    if offer.get("status") not in ACTIVE_OFFER:
+        raise ApiError(400, "There is no active offer to withdraw for this candidate.")
+    b = await read_body(request)
+    justification = s(b.get("justification") or "").strip()
+    if len(justification) < 5:
+        raise ApiError(400, "Please enter a justification for withdrawing the offer.")
+
+    offer["status"] = "WITHDRAWN"
+    offer["withdrawnAt"] = now_iso()
+    offer["withdrawnBy"] = _name(user)
+    offer["withdrawalJustification"] = justification
+
+    job = modules_store.jobOpenings.get(cand.get("jobId"))
+    # Let the candidate know the offer is withdrawn (best effort), then the hiring manager.
+    email_result = None
+    if _EMAIL_RE.match(cand.get("email") or ""):
+        try:
+            mail = build_offer_phase_email({
+                "managerName": cand.get("fullName"), "candidateName": cand.get("fullName"),
+                "jobTitle": cand.get("jobTitle") or (job or {}).get("title") or "the role",
+                "phase": "WITHDRAWN", "note": justification, "hrName": _name(user),
+            })
+            email_result = await send_mail({"to": cand["email"], **mail})
+        except Exception as err:  # noqa: BLE001
+            print("[Recruitment] Offer-withdraw candidate email error:", err)
+    await _notify_hiring_manager(cand, job, "WITHDRAWN", _name(user), justification)
+
+    audit(user, "OFFER_WITHDRAWN", "RECRUITMENT", "Candidate", cand_id, {
+        "candidate": cand.get("fullName"), "version": offer.get("version"), "justification": justification,
+    })
+    return {"success": True, "candidate": _present_candidate(user, cand), "offer": offer, "email": email_result,
+            "message": f"Offer withdrawn for {cand.get('fullName')}."}
 
 
 # ---------------------------------------------------- hire into Core HR

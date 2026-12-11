@@ -252,30 +252,25 @@ async def add_dependent(request: Request, user: dict = Depends(require_auth)):
         errors.append(f"Children are covered up to age {p.get('childMaxAge', 25)}.")
     elif rel in ("PARENT", "PARENT_IN_LAW") and _age(dob, today_str()) > p.get("parentMaxAge", 80):
         errors.append(f"Parents are covered up to age {p.get('parentMaxAge', 80)}.")
+    # Dependents added for a life event still record the event date, but proof / HR verification
+    # is no longer required — the dependent is added directly.
     event_date = None
-    if not _window_open():
-        if not life_event:
-            errors.append("The enrolment window is closed. Dependents can be added now only for a life event (birth, marriage, adoption) with proof.")
-        else:
-            try:
-                event_date = date.fromisoformat(js_str(b.get("eventDate") or "")[:10]).isoformat()
-            except ValueError:
-                errors.append("Give the life-event date.")
-            if event_date and (date.fromisoformat(today_str()) - date.fromisoformat(event_date)).days > _settings()["lifeEventDays"]:
-                errors.append(f"Life-event changes must be requested within {_settings()['lifeEventDays']} days of the event.")
-            if not proof:
-                errors.append("Attach proof of the life event (birth / marriage certificate).")
+    if not _window_open() and life_event:
+        try:
+            event_date = date.fromisoformat(js_str(b.get("eventDate") or "")[:10]).isoformat()
+        except ValueError:
+            event_date = None
     if errors:
         raise ApiError(400, errors[0] if len(errors) == 1 else "The dependent cannot be added.", errors=errors)
     proof_doc = None
     if proof:
         saved = await save_upload(proof, DOCUMENTS)
         proof_doc = {"fileName": proof.filename, "fileUrl": f"/uploads/documents/{saved['storedFileName']}"}
-    dep = {"_id": _id("dep"), "name": name, "relation": rel, "dob": dob, "gender": js_str(b.get("gender") or ""), "status": "PENDING_VERIFICATION",
+    dep = {"_id": _id("dep"), "name": name, "relation": rel, "dob": dob, "gender": js_str(b.get("gender") or ""), "status": "ACTIVE",
            "addedVia": "LIFE_EVENT" if life_event and not _window_open() else "WINDOW", "lifeEvent": life_event, "eventDate": event_date,
            "proof": proof_doc, "addedAt": now_iso()}
     e["dependents"].append(dep)
-    notify_roles(VERIFY, "Dependent to verify", f"{e['employeeName']}: {name} ({rel.lower()}) in {p['name']}", "BENEFITS", exclude_user_id=user["_id"])
+    notify_roles(VERIFY, "Dependent added", f"{e['employeeName']}: {name} ({rel.lower()}) in {p['name']}", "BENEFITS", exclude_user_id=user["_id"])
     audit(user, "BENEFIT_DEPENDENT_ADDED", "BENEFITS", "BenefitEnrollment", e["_id"], {"relation": rel, "addedVia": dep["addedVia"]})
     return JSONResponse({"enrollment": _view(e, user)}, status_code=201)
 
@@ -414,6 +409,42 @@ async def insurer_file(kind: str = "deletion", month: Optional[str] = None, poli
     return {"kind": kind, "month": month, "rows": rows}
 
 
+@router.get("/benefits/exited-members")
+async def exited_members(user: dict = Depends(require_role(*VERIFY, "AUDITORS"))):
+    """Members who have exited after HR exit approval, with their insurance coverage-end details.
+    Backs the 'Exited members' tab (renamed from 'Insurer files & exits')."""
+    from app.routes.exits import APPROVED
+    rows = []
+    seen = set()
+    for sep in modules_store.fullFinalSettlements.values():
+        if sep.get("status") not in APPROVED:
+            continue
+        emp_id = sep.get("employeeId")
+        if not emp_id or emp_id in seen:
+            continue
+        seen.add(emp_id)
+        emp = db_store.employees.get(emp_id) or {}
+        coverage_end = None
+        policy_name = None
+        for e in modules_store.benefitEnrollments.values():
+            if e.get("employeeId") == emp_id and e.get("endReason") == "EXIT":
+                coverage_end = e.get("coverageEnd")
+                policy_name = (policies().get(e["policyId"]) or {}).get("name")
+                break
+        rows.append({
+            "employeeCode": emp.get("employeeCode") or sep.get("employeeCode"),
+            "employeeName": (f"{emp.get('firstName') or ''} {emp.get('lastName') or ''}".strip() or sep.get("employeeName")),
+            "separationType": sep.get("separationType"),
+            "lastWorkingDay": sep.get("lastWorkingDay"),
+            "exitApprovedOn": sep.get("exitApprovedOn"),
+            "coverageEnd": coverage_end,
+            "policy": policy_name,
+            "status": emp.get("status"),
+        })
+    rows.sort(key=lambda r: r.get("lastWorkingDay") or "", reverse=True)
+    return {"members": rows}
+
+
 # ------------------------------------------------------------------ claims
 
 def _claim_visible(c: dict, user: dict) -> bool:
@@ -427,6 +458,51 @@ async def list_claims(employeeId: Optional[str] = None, user: dict = Depends(req
     old = [{**c, "_legacy": True} for c in modules_store.insuranceClaims.values()]
     rows = [c for c in list(modules_store.benefitClaims.values()) + old if _claim_visible(c, user) and (not employeeId or c["employeeId"] == employeeId)]
     return {"claims": sorted(rows, key=lambda c: c.get("submittedAt") or "", reverse=True)}
+
+
+def _recipient_email(emp: Optional[dict]) -> Optional[str]:
+    if not emp:
+        return None
+    em = js_str(emp.get("workEmail") or emp.get("personalEmail") or "").strip()
+    if not em and emp.get("userId"):
+        em = js_str((db_store.users.get(emp["userId"]) or {}).get("email") or "").strip()
+    return em if em and "@" in em and "." in em else None
+
+
+async def _notify_claim_intimated(claim: dict, user: dict) -> None:
+    """Notify the employee (confirmation), their manager, and HR about a new insurance claim."""
+    from app.services.mailer import build_insurance_claim_email, send_mail
+    emp = db_store.employees.get(claim["employeeId"]) or {}
+    mgr = db_store.employees.get(emp.get("reportingManagerId") or "")
+
+    # In-app notifications
+    notify_employee(claim["employeeId"], "Insurance claim registered",
+                    f"{claim['claimNumber']} is being processed. We'll keep you posted.", "BENEFITS")
+    if mgr:
+        notify_employee(mgr["_id"], "Team insurance claim raised",
+                        f"{claim['employeeName']} raised claim {claim['claimNumber']}.", "BENEFITS")
+    notify_roles(VERIFY, "Insurance claim intimated", f"{claim['employeeName']}: {claim['claimNumber']}", "BENEFITS", exclude_user_id=user["_id"])
+
+    # E-mails (employee confirmation + manager + HR). Medical detail is deliberately omitted.
+    async def _send(to: Optional[str], recipient_name: str, audience: str) -> None:
+        if not to:
+            return
+        try:
+            mail = build_insurance_claim_email({
+                "recipientName": recipient_name, "employeeName": claim["employeeName"],
+                "claimNumber": claim["claimNumber"], "amount": claim.get("amountRequested"),
+                "status": claim.get("status"), "audience": audience,
+            })
+            await send_mail({"to": to, **mail})
+        except Exception as err:  # noqa: BLE001
+            print("[Benefits] claim email error:", err)
+
+    await _send(_recipient_email(emp), claim["employeeName"], "EMPLOYEE")
+    if mgr:
+        await _send(_recipient_email(mgr), f"{mgr.get('firstName') or ''} {mgr.get('lastName') or ''}".strip(), "MANAGER")
+    for u in db_store.users.values():
+        if u.get("role") in VERIFY and u.get("isActive", True) and u["_id"] != user["_id"]:
+            await _send(js_str(u.get("email") or "").strip() or None, f"{u.get('firstName') or ''} {u.get('lastName') or ''}".strip() or "HR Team", "HR")
 
 
 @router.post("/benefits/claims")
@@ -452,7 +528,7 @@ async def intimate_claim(request: Request, user: dict = Depends(require_auth)):
              "amountRequested": amount, "diagnosis": js_str(b.get("diagnosis") or ""), "status": "INTIMATED", "submittedAt": now_iso(),
              "history": [{"status": "INTIMATED", "at": now_iso(), "by": actor_name(user)}]}
     modules_store.benefitClaims[cid] = claim
-    notify_roles(VERIFY, "Insurance claim intimated", f"{claim['employeeName']}: {claim['claimNumber']}", "BENEFITS", exclude_user_id=user["_id"])
+    await _notify_claim_intimated(claim, user)
     audit(user, "INSURANCE_CLAIM_INTIMATED", "BENEFITS", "InsuranceClaim", cid, {"claimNumber": claim["claimNumber"]})
     return JSONResponse({"claim": claim}, status_code=201)
 

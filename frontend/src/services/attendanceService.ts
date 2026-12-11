@@ -176,7 +176,8 @@ export const attendanceService = {
 
   endShift: async (
     id: string,
-    reason?: string
+    reason?: string,
+    effectiveDate?: string
   ): Promise<{
     success: boolean;
     message: string;
@@ -186,9 +187,27 @@ export const attendanceService = {
       success: boolean;
       message: string;
       shift: Shift;
-    }>(`/shifts/${id}/end`, {
+    }>(`/shifts/${id}/pause`, {
       method: 'POST',
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify({ reason, effectiveDate }),
+    });
+  },
+
+  resumeShift: async (
+    id: string,
+    effectiveDate: string
+  ): Promise<{
+    success: boolean;
+    message: string;
+    shift: Shift;
+  }> => {
+    return request<{
+      success: boolean;
+      message: string;
+      shift: Shift;
+    }>(`/shifts/${id}/resume`, {
+      method: 'POST',
+      body: JSON.stringify({ effectiveDate }),
     });
   },
 

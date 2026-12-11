@@ -4,7 +4,8 @@ import path from 'path';
 import {defineConfig, loadEnv} from 'vite';
 
 export default defineConfig(({mode}) => {
-  const env = loadEnv(mode, process.cwd(), '');
+  // Load the shared .env at the repo root (one file for frontend + backend).
+  const env = loadEnv(mode, path.resolve(import.meta.dirname, '..'), '');
   // Express backend that serves /api and /uploads (see backend/server.ts)
   const backendUrl = env.VITE_BACKEND_URL || 'http://localhost:5000';
 

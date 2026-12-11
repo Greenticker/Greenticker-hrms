@@ -69,11 +69,12 @@ const ALL_ENTERPRISE_ROLES: Role[] = [
   'HR',
   'ACCOUNTS',
   'AUDITORS',
+  'IT',
   'ADMIN',
   'MANAGER',
   'EMPLOYEE',
 ];
-const STAFF_AND_EMPLOYEES: Role[] = ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'AUDITORS', 'ADMIN', 'MANAGER', 'EMPLOYEE'];
+const STAFF_AND_EMPLOYEES: Role[] = ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'AUDITORS', 'IT', 'ADMIN', 'MANAGER', 'EMPLOYEE'];
 const REPORTING_ROLES: Role[] = ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'ADMIN'];
 
 export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen = true }) => {

@@ -192,7 +192,7 @@ const Footer: React.FC<{ onCancel: () => void; busy: boolean; label: string; dan
 
 // ------------------------------------------------------------------ page
 
-export const RecruitmentPage: React.FC = () => {
+export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => void }> = ({ onSelectEmployee }) => {
   const { user } = useAuth();
   const role = user?.role;
   const isRecruiter = canWrite(role, 'recruitment'); // HR, Admin 1/2, Super Admin, Admin
@@ -219,6 +219,7 @@ export const RecruitmentPage: React.FC = () => {
   const [referrals, setReferrals] = useState<Referral[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [designations, setDesignations] = useState<{ _id: string; title: string }[]>([]);
   const [includeArchived, setIncludeArchived] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -247,6 +248,10 @@ export const RecruitmentPage: React.FC = () => {
     employeeService
       .getDepartments()
       .then((r) => setDepartments(r.departments))
+      .catch(() => {});
+    employeeService
+      .getDesignations()
+      .then((r) => setDesignations(r.designations.map((d: any) => ({ _id: d._id, title: d.title }))))
       .catch(() => {});
     if (isRecruiter) {
       employeeService
@@ -354,6 +359,8 @@ export const RecruitmentPage: React.FC = () => {
   const [convertForm, setConvertForm] = useState({ workEmail: '', panNumber: '', aadhaarNumber: '', department: '', joiningDate: '', phone: '' });
   const [rejecting, setRejecting] = useState<JobCandidate | null>(null);
   const [rejectForm, setRejectForm] = useState({ reason: '', notifyCandidate: true });
+  const [withdrawing, setWithdrawing] = useState<JobCandidate | null>(null);
+  const [withdrawReason, setWithdrawReason] = useState('');
 
   // Referral
   const emptyRef = { fullName: '', email: '', phone: '', city: '', experienceYears: '', jobId: '', relationship: '', notes: '' };
@@ -374,6 +381,7 @@ export const RecruitmentPage: React.FC = () => {
     setApproving(null);
     setConverting(null);
     setRejecting(null);
+    setWithdrawing(null);
     setRefForm(null);
   };
 
@@ -562,7 +570,37 @@ export const RecruitmentPage: React.FC = () => {
       closeAll();
       flash(res.message);
       await loadCandidates();
+      // Take HR straight to the new employee's profile to continue setup.
+      if (res.employee?._id && onSelectEmployee) onSelectEmployee(res.employee._id);
     });
+  };
+
+  const submitWithdraw = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!withdrawing) return;
+    run(async () => {
+      const res = await recruitmentService.withdrawOffer(withdrawing._id, withdrawReason.trim());
+      closeAll();
+      flash(res.message);
+      await loadCandidates();
+    });
+  };
+
+  // Create a designation in the master directly from the requisition form.
+  const createDesignationInline = async (title: string) => {
+    const t = title.trim();
+    if (!t) return;
+    if (designations.some((d) => d.title.toLowerCase() === t.toLowerCase())) {
+      flash(`Designation "${t}" already exists.`, false);
+      return;
+    }
+    try {
+      const res = await employeeService.createDesignation({ title: t });
+      setDesignations((prev) => [...prev, { _id: res.designation._id, title: res.designation.title }]);
+      flash(`Designation "${t}" created and added to the master.`);
+    } catch (err: any) {
+      flash(err?.message || 'Could not create designation.', false);
+    }
   };
 
   const submitReject = (e: React.FormEvent) => {
@@ -792,9 +830,9 @@ export const RecruitmentPage: React.FC = () => {
                     <ClipboardCheck className="w-3.5 h-3.5" /> Round decision
                   </button>
                 )}
-                {(inInterviews || c.stage === 'OFFERED') && offerStatus !== 'ACCEPTED' && offerStatus !== 'PENDING_APPROVAL' && (
+                {(inInterviews || c.stage === 'OFFERED') && offerStatus !== 'PENDING_APPROVAL' && (
                   <button onClick={() => openOffer(c)} className={actionBtn('bg-emerald-600 hover:bg-emerald-700 text-white')}>
-                    <FileText className="w-3.5 h-3.5" /> {c.offer && ['SENT', 'DECLINED', 'APPROVAL_REJECTED'].includes(offerStatus || '') ? 'Revise offer' : 'Generate offer'}
+                    <FileText className="w-3.5 h-3.5" /> {c.offer && ['SENT', 'ACCEPTED', 'DECLINED', 'APPROVAL_REJECTED'].includes(offerStatus || '') ? 'Revise offer' : 'Generate offer'}
                   </button>
                 )}
                 {offerStatus === 'SENT' && (
@@ -817,6 +855,14 @@ export const RecruitmentPage: React.FC = () => {
                     className={actionBtn('bg-primary hover:bg-primary-hover text-white')}
                   >
                     <UserCheck className="w-3.5 h-3.5" /> Convert to employee
+                  </button>
+                )}
+                {['SENT', 'ACCEPTED', 'PENDING_APPROVAL'].includes(offerStatus || '') && (
+                  <button
+                    onClick={() => { setErrors([]); setWithdrawReason(''); setWithdrawing(c); }}
+                    className={actionBtn('bg-white border border-amber-300 text-amber-800 hover:bg-amber-50')}
+                  >
+                    <XCircle className="w-3.5 h-3.5" /> Withdraw offer
                   </button>
                 )}
                 <button
@@ -1193,8 +1239,18 @@ export const RecruitmentPage: React.FC = () => {
         <Modal title="Raise job requisition" subtitle="Goes to Finance for budget approval, then HR publishes it." onClose={closeAll} wide>
           <form onSubmit={submitRequisition} className="space-y-3 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="Position / job title *">
-                <input required value={reqForm.title} onChange={(e) => setReqForm({ ...reqForm, title: e.target.value })} className={inputCls} />
+              <Field label="Position / job title *" hint="Pick an existing designation or type a new one and click + New to add it to the master.">
+                <div className="flex gap-2">
+                  <input required list="designation-options" value={reqForm.title} onChange={(e) => setReqForm({ ...reqForm, title: e.target.value })} className={inputCls} />
+                  <button type="button" onClick={() => createDesignationInline(reqForm.title)} className="shrink-0 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                    + New
+                  </button>
+                </div>
+                <datalist id="designation-options">
+                  {designations.map((d) => (
+                    <option key={d._id} value={d.title} />
+                  ))}
+                </datalist>
               </Field>
               <Field label="Department *">
                 <select required value={reqForm.department} onChange={(e) => setReqForm({ ...reqForm, department: e.target.value })} className={inputCls}>
@@ -1657,6 +1713,18 @@ export const RecruitmentPage: React.FC = () => {
             </p>
             <Errors errors={errors} />
             <Footer onCancel={closeAll} busy={busy} label="Reject & archive" danger />
+          </form>
+        </Modal>
+      )}
+
+      {withdrawing && (
+        <Modal title="Withdraw offer" subtitle={`${withdrawing.fullName} · ${withdrawing.jobTitle}`} onClose={closeAll}>
+          <form onSubmit={submitWithdraw} className="space-y-3 text-xs">
+            <Field label="Justification *" hint="Recorded on the offer and in the audit log. The candidate and hiring manager are notified.">
+              <textarea required minLength={5} rows={3} value={withdrawReason} onChange={(e) => setWithdrawReason(e.target.value)} className={inputCls} />
+            </Field>
+            <Errors errors={errors} />
+            <Footer onCancel={closeAll} busy={busy} label="Withdraw offer" danger />
           </form>
         </Modal>
       )}
