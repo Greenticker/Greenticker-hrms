@@ -26,6 +26,7 @@ from app.auth.employee_access import MASTER_WRITE_ROLES
 from app.auth.module_access import can_read, can_write
 from app.auth.security import require_auth, require_role
 from app.errors import ApiError
+from app.integrations import service as job_portals
 from app.routes.common import RESUMES, audit, issue_invite, read_body, read_fields_and_files, save_upload, stored_file_response
 from app.services.job_boards import EXTERNAL_BOARDS, publisher
 from app.services.job_boards.base import job_to_payload
@@ -353,7 +354,7 @@ async def publish_requisition(req_id: str, request: Request, user: dict = Depend
     job = {k: v for k, v in job.items() if v is not None}
     modules_store.jobOpenings[job_id] = job
     # Fan out to external job boards (LinkedIn / Indeed / Naukri) in the background.
-    publisher.distribute(job, channels)
+    publisher.distribute(job, job_portals.take_channels(user, job, channels))
     r["status"] = "PUBLISHED"
     r["jobId"] = job_id
     _history(r, "PUBLISHED", user, ", ".join(channels))
@@ -427,7 +428,7 @@ async def create_job(request: Request, user: dict = Depends(require_auth)):
     job["publishedAt"] = now_iso()
     job = {k: v for k, v in job.items() if v is not None}
     modules_store.jobOpenings[job_id] = job
-    publisher.distribute(job, channels)
+    publisher.distribute(job, job_portals.take_channels(user, job, channels))
     audit(user, "JOB_CREATED", "RECRUITMENT", "Job", job_id, {"title": job["title"], "channels": channels})
     return JSONResponse({"success": True, "job": job}, status_code=201)
 
@@ -453,10 +454,13 @@ async def job_distribution(job_id: str, user: dict = Depends(require_auth)):
 async def retry_distribution(job_id: str, board: str, user: dict = Depends(require_auth)):
     if not _is_recruiter(user):
         raise ApiError(403, "Only HR can retry job distribution.")
-    if board not in EXTERNAL_BOARDS.values():
-        raise ApiError(404, "Unknown job board.")
     job = _job_or_404(job_id)
-    dist = publisher.retry(job, board)
+    if job_portals.retry_board(job, board):
+        dist = job["distribution"]
+    elif board in EXTERNAL_BOARDS.values():
+        dist = publisher.retry(job, board)
+    else:
+        raise ApiError(404, "Unknown job board.")
     audit(user, "JOB_DISTRIBUTION_RETRIED", "RECRUITMENT", "Job", job_id, {"board": board})
     return {"success": True, "distribution": dist}
 
@@ -484,7 +488,7 @@ async def close_job(job_id: str, request: Request, user: dict = Depends(require_
     job["published"] = False
     job["closedAt"] = now_iso()
     job["closedBy"] = _name(user)
-    dist = publisher.close_sync(job)
+    dist = publisher.close_sync(job, skip=[p["board"] for p in job_portals.close_everywhere(job_id)])
     if job.get("requisitionId"):
         r = modules_store.requirements.get(job["requisitionId"])
         if r:

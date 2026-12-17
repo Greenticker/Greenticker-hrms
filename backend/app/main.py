@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.config import FRONTEND_DIST, IS_VERCEL, PORT, is_production
 from app.database import persistence
 from app.errors import ApiError
+from app.integrations import worker as job_portal_worker
 from app.request_context import ip_of, reset_client_ip, set_client_ip
 from app.request_path import RequestPathMiddleware
 from app.routes import (
@@ -28,6 +29,7 @@ from app.routes import (
     feeds,
     finance,
     helpdesk,
+    job_portals,
     leave,
     onboarding,
     operations,
@@ -53,10 +55,12 @@ async def lifespan(_: FastAPI):
     # Performance reminders; does nothing until HR switches them on. On Vercel, Vercel Cron
     # calls /api/performance/reminders/cron instead (see vercel.json).
     reminders = None if IS_VERCEL else asyncio.get_running_loop().create_task(performance_ops.reminder_loop())
+    portal_work = None if IS_VERCEL else asyncio.get_running_loop().create_task(job_portal_worker.loop())
     print(f"[RHYA HRMS] Server running on http://0.0.0.0:{PORT}")
     yield
-    if reminders:
-        reminders.cancel()
+    for task in (reminders, portal_work):
+        if task:
+            task.cancel()
     print("[RHYA HRMS] Shutting down, saving data...")
     await persistence.flush_and_close()
 
@@ -99,6 +103,8 @@ async def sync_data(request: Request, call_next):
         return await call_next(request)
     ip_token = set_client_ip(ip_of(request))  # audit entries record the caller's real IP
     try:
+        if job_portals.unscoped(request.url.path):
+            return await call_next(request)
         async with persistence.request_scope(writes=request.method not in ("GET", "HEAD", "OPTIONS")):
             return await call_next(request)
     finally:
@@ -112,7 +118,7 @@ app.add_middleware(RequestPathMiddleware)
 # ------------------------------------------------------------------ routes
 
 for module in (auth, employees, exits, organization, onboarding, documents, attendance_mgmt, attendance, leave, finance, benefits, assets, helpdesk, reports, admin,
-               payroll, payroll_calculators, performance, performance_feedback, performance_appraisal, performance_ops, policies, rbac, recruitment, operations, tax_declarations, feeds):
+               payroll, payroll_calculators, performance, performance_feedback, performance_appraisal, performance_ops, policies, rbac, recruitment, job_portals, operations, tax_declarations, feeds):
     app.include_router(module.router, prefix="/api")
 
 

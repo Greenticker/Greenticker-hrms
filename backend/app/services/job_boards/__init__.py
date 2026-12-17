@@ -125,9 +125,9 @@ class JobBoardPublisher:
         self.schedule(self.run(job, [channel], close=False))
         return job["distribution"]
 
-    def close_sync(self, job: dict) -> dict:
+    def close_sync(self, job: dict, skip: Iterable[str] = ()) -> dict:
         """On job close/unpublish, run each previously-distributed board's close()."""
-        boards = list((job.get("distribution") or {}).keys())
+        boards = [b for b in job.get("distribution") or {} if b not in skip]
         channels = [k for k, v in EXTERNAL_BOARDS.items() if v in boards]
         if channels:
             self.schedule(self.run(job, channels, close=True))
