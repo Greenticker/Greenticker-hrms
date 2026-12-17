@@ -29,3 +29,16 @@ PORT = int(os.environ.get("PORT") or 5000)
 
 def is_production() -> bool:
     return os.environ.get("NODE_ENV") == "production" or os.environ.get("APP_ENV") == "production"
+
+
+# ------------------------------------------------------------------ job portals (app/integrations)
+
+def job_board_env() -> str:
+    """'production' or 'staging'. Anything but an explicit 'production' is staging, so a typo cannot post live jobs."""
+    return "production" if (os.environ.get("JOB_BOARD_ENV") or "").strip().lower() == "production" else "staging"
+
+
+def job_portal_enabled(portal: str) -> bool:
+    """Feature flag per portal, e.g. JOB_BOARD_ZWAYAM_ENABLED=true. The fake board is on by default outside production."""
+    flag = (os.environ.get(f"JOB_BOARD_{portal.upper()}_ENABLED") or "").strip().lower()
+    return flag in ("1", "true", "yes") if flag else portal == "mock" and not is_production()

@@ -109,6 +109,8 @@ BINDINGS = [
     _map("tickets", lambda: modules_store.tickets),
     _map("helpdeskSettings", lambda: modules_store.helpdeskSettings),
     _map("reportSchedules", lambda: modules_store.reportSchedules),
+    _map("portalConnections", lambda: modules_store.portalConnections),
+    _map("jobPostings", lambda: modules_store.jobPostings),
     _map("systemSettings", lambda: modules_store.systemSettings),
     _map("loginHistory", lambda: modules_store.loginHistory),
     _map("roleConflictWaivers", lambda: modules_store.roleConflictWaivers),

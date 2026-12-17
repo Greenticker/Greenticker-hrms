@@ -109,6 +109,8 @@ class ModulesStore:
         self.tickets: dict = {}
         self.helpdeskSettings: dict = {}
         self.reportSchedules: dict = {}
+        self.portalConnections: dict = {}
+        self.jobPostings: dict = {}
         self.systemSettings: dict = {}
         self.loginHistory: dict = {}
         self.otpChallenges: dict = {}
