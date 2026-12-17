@@ -27,15 +27,36 @@ import {
   ArrowRight,
   Shield,
   Play,
+  Download,
+  Upload,
 } from 'lucide-react';
+import { ShiftTemplateTab, ShiftUploadTab } from '../components/attendance/ShiftBulkUpload';
 import { ExportButtons } from '../components/common/ExportButtons';
 import { exportToExcel, exportToPdf } from '../utils/exportUtils';
+
+/** Calendar day (YYYY-MM-DD) in the office timezone, matching the server's same-day check. */
+const localDay = (d: Date = new Date()) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+const pausedDay = (s: Shift) => {
+  return s.pausedAt ? localDay(new Date(s.pausedAt)) : '';
+};
+
+const pausedToday = (s: Shift) => pausedDay(s) >= localDay();
+
+/** First date a paused shift may resume from: the day after it was paused ('' when unknown). */
+const earliestResumeDate = (s: Shift) => {
+  const from = [pausedDay(s), s.pauseEffectiveDate || ''].sort()[1];
+  if (!from) return '';
+  const next = new Date(`${from}T00:00:00Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
+};
 
 export const ShiftsPage: React.FC = () => {
   const { user } = useAuth();
   const canManageShifts = ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'HR'].includes(user?.role || '');
 
-  const [activeMainTab, setActiveMainTab] = useState<'ACTIVE' | 'HISTORY' | 'ROSTER'>('ACTIVE');
+  const [activeMainTab, setActiveMainTab] = useState<'ACTIVE' | 'HISTORY' | 'ROSTER' | 'TEMPLATE' | 'UPLOAD'>('ACTIVE');
   const [shifts, setShifts] = useState<Shift[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
@@ -49,21 +70,37 @@ export const ShiftsPage: React.FC = () => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Pause Shift Modal State (repurposed from End; shifts are paused, not deleted)
-  const [endConfirmShift, setEndConfirmShift] = useState<Shift | null>(null);
-  const [endReason, setEndReason] = useState('');
-  const [endEffectiveDate, setEndEffectiveDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [isEnding, setIsEnding] = useState(false);
+  // Pause Shift Modal State
+  const [pauseTarget, setPauseTarget] = useState<Shift | null>(null);
+  const [pauseReasonText, setPauseReasonText] = useState('');
+  const [pauseEffectiveDate, setPauseEffectiveDate] = useState(() => localDay());
+  const [isPausing, setIsPausing] = useState(false);
 
   // Resume Shift Modal State
   const [resumeShift, setResumeShift] = useState<Shift | null>(null);
-  const [resumeEffectiveDate, setResumeEffectiveDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [resumeEffectiveDate, setResumeEffectiveDate] = useState(() => localDay());
   const [isResuming, setIsResuming] = useState(false);
 
   // Quick Employee Shift Assignment Modal State
   const [assignModalShift, setAssignModalShift] = useState<Shift | null>(null);
   const [selectedEmpIds, setSelectedEmpIds] = useState<string[]>([]);
   const [empSearch, setEmpSearch] = useState('');
+
+  const openPauseModal = (shift: Shift) => {
+    setFeedbackMsg(null);
+    setPauseEffectiveDate(localDay());
+    setPauseTarget(shift);
+  };
+
+  const openResumeModal = (shift: Shift) => {
+    const earliest = earliestResumeDate(shift);
+    const today = localDay();
+    setFeedbackMsg(null);
+    setResumeEffectiveDate(earliest > today ? earliest : today);
+    setResumeShift(shift);
+  };
+
+  const pauseBlockedCount = pauseTarget?.currentEmployeeIds?.length ?? 0;
 
   const initialFormData = {
     name: '',
@@ -106,8 +143,9 @@ export const ShiftsPage: React.FC = () => {
     fetchShiftsAndEmployees();
   }, []);
 
-  const activeShifts = shifts.filter((s) => s.status !== 'ENDED' && s.isActive !== false);
-  const endedShifts = shifts.filter((s) => s.status === 'ENDED' || s.isActive === false);
+  const isBulkTab = activeMainTab === 'TEMPLATE' || activeMainTab === 'UPLOAD';
+  const activeShifts = shifts.filter((s) => s.isActive !== false);
+  const pausedShifts = shifts.filter((s) => s.isActive === false);
 
   const handleOpenCreateModal = () => {
     setEditingShift(null);
@@ -130,7 +168,11 @@ export const ShiftsPage: React.FC = () => {
       rotationShiftIds: shift.rotationShiftIds || [],
       rotateEveryDays: shift.rotateEveryDays || 7,
       departments: shift.departments ? [...shift.departments] : [],
-      assignedEmployeeIds: shift.assignedEmployeeIds ? [...shift.assignedEmployeeIds] : [],
+      // From the employees' own records: the list saved on the shift goes stale, and saving it
+      // again would pull people who have since moved back onto this shift.
+      assignedEmployeeIds: employees
+        .filter((e) => shift.currentEmployeeIds?.includes(e._id) && e.shift === `${shift.name} (${shift.startTime} - ${shift.endTime})`)
+        .map((e) => e._id),
       isActive: shift.isActive !== false,
     });
     setIsModalOpen(true);
@@ -192,23 +234,23 @@ export const ShiftsPage: React.FC = () => {
     }
   };
 
-  const handleEndShiftConfirm = async () => {
-    if (!endConfirmShift) return;
+  const handlePauseShiftConfirm = async () => {
+    if (!pauseTarget) return;
 
-    setIsEnding(true);
+    setIsPausing(true);
     try {
-      const res = await attendanceService.endShift(
-        endConfirmShift._id,
-        endReason || 'Paused by Administrator',
-        endEffectiveDate
+      const res = await attendanceService.pauseShift(
+        pauseTarget._id,
+        pauseReasonText || 'Paused by Administrator',
+        pauseEffectiveDate
       );
       if (res.success) {
         setFeedbackMsg({
           type: 'success',
-          text: `Shift "${endConfirmShift.name}" has been paused (effective ${endEffectiveDate}) and kept in Shift History.`,
+          text: `Shift "${pauseTarget.name}" has been paused (effective ${pauseEffectiveDate}). You can resume it from Paused Shifts.`,
         });
-        setEndConfirmShift(null);
-        setEndReason('');
+        setPauseTarget(null);
+        setPauseReasonText('');
         await fetchShiftsAndEmployees();
         setTimeout(() => setFeedbackMsg(null), 4000);
       }
@@ -219,15 +261,19 @@ export const ShiftsPage: React.FC = () => {
         text: err?.message || 'Failed to pause shift. Please try again.',
       });
     } finally {
-      setIsEnding(false);
+      setIsPausing(false);
     }
   };
 
   const handleResumeShiftConfirm = async () => {
     if (!resumeShift) return;
-    const pausedOn = (resumeShift as any).pauseEffectiveDate as string | undefined;
-    if (pausedOn && resumeEffectiveDate === pausedOn) {
-      setFeedbackMsg({ type: 'error', text: 'A shift cannot be resumed on the same day it was paused. Choose a later date.' });
+    if (pausedToday(resumeShift)) {
+      setFeedbackMsg({ type: 'error', text: 'A shift cannot be resumed on the same day it was paused. Try again tomorrow.' });
+      return;
+    }
+    const earliest = earliestResumeDate(resumeShift);
+    if (!resumeEffectiveDate || resumeEffectiveDate < earliest) {
+      setFeedbackMsg({ type: 'error', text: `Choose a resume date on or after ${earliest || 'the pause date'}.` });
       return;
     }
     setIsResuming(true);
@@ -256,7 +302,7 @@ export const ShiftsPage: React.FC = () => {
       Type: s.isNightShift ? 'Night' : 'Day',
       Status: s.status === 'PAUSED' || s.isActive === false ? 'Paused' : 'Active',
       'Grace (min)': (s as any).gracePeriodMinutes ?? '',
-      Employees: (s.assignedEmployeeIds || []).length,
+      Employees: (s.currentEmployeeIds || []).length,
     }));
 
   const handleQuickEmployeeShiftChange = async (employeeId: string, newShiftName: string) => {
@@ -306,11 +352,11 @@ export const ShiftsPage: React.FC = () => {
     return matchesSearch;
   });
 
-  const filteredEndedShifts = endedShifts.filter((s) => {
+  const filteredPausedShifts = pausedShifts.filter((s) => {
     return (
       s.name.toLowerCase().includes(search.toLowerCase()) ||
       s.code.toLowerCase().includes(search.toLowerCase()) ||
-      s.endReason?.toLowerCase().includes(search.toLowerCase())
+      s.pauseReason?.toLowerCase().includes(search.toLowerCase())
     );
   });
 
@@ -328,7 +374,7 @@ export const ShiftsPage: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2.5">
             <Clock className="w-6 h-6 text-accent" />
-            Work Shifts & Employee Rosters
+            Shifts
           </h1>
           <p className="text-xs text-blue-100/80 mt-1">
             Configure employee-specific work shifts, manage active rosters, and review historical shift records.
@@ -374,7 +420,7 @@ export const ShiftsPage: React.FC = () => {
           <div className="flex items-center gap-2 text-indigo-900">
             <CheckCircle2 className="w-4 h-4 text-indigo-600 shrink-0" />
             <span>
-              <strong>HR Operational Authority:</strong> Shifts are assigned on an <strong>employee-specific</strong> basis. Ending a shift preserves full historical record in Shift History.
+              <strong>HR Operational Authority:</strong> Shifts are assigned on an <strong>employee-specific</strong> basis. Shifts can be paused and resumed later; their records are always kept.
             </span>
           </div>
           <div className="flex items-center gap-2 font-mono text-[10px] uppercase font-bold">
@@ -382,7 +428,7 @@ export const ShiftsPage: React.FC = () => {
               {activeShifts.length} Active
             </span>
             <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700">
-              {endedShifts.length} Historical
+              {pausedShifts.length} Paused
             </span>
           </div>
         </div>
@@ -412,7 +458,7 @@ export const ShiftsPage: React.FC = () => {
       )}
 
       {/* Main Tab Navigation */}
-      <div className="flex border-b border-slate-200 gap-6 text-sm font-semibold">
+      <div className="flex border-b border-slate-200 gap-6 text-sm font-semibold overflow-x-auto whitespace-nowrap">
         <button
           onClick={() => setActiveMainTab('ACTIVE')}
           className={`pb-3 flex items-center gap-2 cursor-pointer border-b-2 transition-colors ${
@@ -446,12 +492,40 @@ export const ShiftsPage: React.FC = () => {
           }`}
         >
           <History className="w-4 h-4" />
-          <span>Shift History & Ended Shifts ({endedShifts.length})</span>
+          <span>Paused Shifts ({pausedShifts.length})</span>
         </button>
+
+        {canManageShifts && (
+          <button
+            onClick={() => setActiveMainTab('TEMPLATE')}
+            className={`pb-3 flex items-center gap-2 cursor-pointer border-b-2 transition-colors ${
+              activeMainTab === 'TEMPLATE'
+                ? 'border-slate-900 text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Download className="w-4 h-4" />
+            <span>Download Template</span>
+          </button>
+        )}
+
+        {canManageShifts && (
+          <button
+            onClick={() => setActiveMainTab('UPLOAD')}
+            className={`pb-3 flex items-center gap-2 cursor-pointer border-b-2 transition-colors ${
+              activeMainTab === 'UPLOAD'
+                ? 'border-slate-900 text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <Upload className="w-4 h-4" />
+            <span>Upload Shifts</span>
+          </button>
+        )}
       </div>
 
       {/* Search and Filters Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
+      <div className={`${isBulkTab ? 'hidden' : 'flex'} flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200 shadow-xs`}>
         <div className="relative flex-1 max-w-md">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
@@ -501,10 +575,14 @@ export const ShiftsPage: React.FC = () => {
       </div>
 
       {/* Content Rendering based on Tab */}
-      {loading ? (
+      {activeMainTab === 'UPLOAD' ? (
+        <ShiftUploadTab onSaved={fetchShiftsAndEmployees} />
+      ) : loading ? (
         <div className="p-16 text-center text-xs text-slate-400 font-mono bg-white rounded-2xl border border-slate-200">
           Loading work shift policies and employee roster...
         </div>
+      ) : activeMainTab === 'TEMPLATE' ? (
+        <ShiftTemplateTab shifts={activeShifts} employees={employees} onNext={() => setActiveMainTab('UPLOAD')} />
       ) : activeMainTab === 'ACTIVE' ? (
         /* TAB 1: ACTIVE SHIFTS GRID */
         filteredActiveShifts.length === 0 ? (
@@ -527,12 +605,7 @@ export const ShiftsPage: React.FC = () => {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {filteredActiveShifts.map((s) => {
-              // Count employees assigned to this shift name or ID
-              const assignedEmpList = employees.filter(
-                (emp) =>
-                  s.assignedEmployeeIds?.includes(emp._id) ||
-                  (emp.shift && emp.shift.toLowerCase().includes(s.name.toLowerCase()))
-              );
+              const assignedEmpList = employees.filter((emp) => s.currentEmployeeIds?.includes(emp._id));
 
               return (
                 <div
@@ -569,7 +642,7 @@ export const ShiftsPage: React.FC = () => {
                             <Edit2 className="w-3.5 h-3.5" />
                           </button>
                           <button
-                            onClick={() => { setEndEffectiveDate(new Date().toISOString().slice(0, 10)); setEndConfirmShift(s); }}
+                            onClick={() => openPauseModal(s)}
                             className="p-1.5 hover:bg-amber-50 rounded-lg text-slate-400 hover:text-amber-700 transition cursor-pointer"
                             title="Pause Shift"
                           >
@@ -668,7 +741,7 @@ export const ShiftsPage: React.FC = () => {
                           <span>Edit</span>
                         </button>
                         <button
-                          onClick={() => { setEndEffectiveDate(new Date().toISOString().slice(0, 10)); setEndConfirmShift(s); }}
+                          onClick={() => openPauseModal(s)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[11px] font-semibold transition cursor-pointer"
                         >
                           <PowerOff className="w-3 h-3 text-amber-600" />
@@ -766,21 +839,21 @@ export const ShiftsPage: React.FC = () => {
           </div>
         </div>
       ) : (
-        /* TAB 3: SHIFT HISTORY / ENDED SHIFTS */
-        filteredEndedShifts.length === 0 ? (
+        /* TAB 3: PAUSED SHIFTS */
+        filteredPausedShifts.length === 0 ? (
           <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center shadow-xs">
             <History className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-            <p className="text-sm font-semibold text-slate-700">No Shift History Found</p>
+            <p className="text-sm font-semibold text-slate-700">No Paused Shifts</p>
             <p className="text-xs text-slate-400 mt-1">
-              Ended shifts will appear here automatically and remain stored as permanent historical records.
+              Shifts you pause appear here and can be resumed from the next day.
             </p>
           </div>
         ) : (
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
             <div className="p-4 bg-slate-50/70 border-b border-slate-200">
-              <h3 className="text-sm font-bold text-slate-900">Shift History & Terminated Policies</h3>
+              <h3 className="text-sm font-bold text-slate-900">Paused Shifts</h3>
               <p className="text-xs text-slate-500">
-                All ended work shifts are preserved here for compliance, audit logs, and attendance history tracking.
+                Paused shifts cannot be assigned to employees until they are resumed. Their past attendance records are kept.
               </p>
             </div>
 
@@ -799,7 +872,7 @@ export const ShiftsPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 text-slate-800">
-                  {filteredEndedShifts.map((s) => (
+                  {filteredPausedShifts.map((s) => (
                     <tr key={s._id} className="hover:bg-slate-50/80 transition">
                       <td className="py-3.5 px-4 font-semibold text-slate-900">
                         <span className="font-mono text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded border border-slate-200 uppercase mr-2">
@@ -822,10 +895,10 @@ export const ShiftsPage: React.FC = () => {
                         </span>
                       </td>
                       <td className="py-3.5 px-4 font-mono text-slate-600">
-                        {s.endedAt ? new Date(s.endedAt).toLocaleDateString() : 'N/A'}
+                        {s.pausedAt ? new Date(s.pausedAt).toLocaleDateString() : 'N/A'}
                       </td>
-                      <td className="py-3.5 px-4 font-medium text-slate-700">{(s as any).pausedBy || s.endedBy || 'Admin'}</td>
-                      <td className="py-3.5 px-4 text-slate-600 italic">{(s as any).pauseReason || s.endReason || 'Paused'}</td>
+                      <td className="py-3.5 px-4 font-medium text-slate-700">{s.pausedBy || 'Admin'}</td>
+                      <td className="py-3.5 px-4 text-slate-600 italic">{s.pauseReason || 'Paused'}</td>
                       <td className="py-3.5 px-4">
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 uppercase font-mono">
                           <PowerOff className="w-3 h-3 text-amber-600" />
@@ -835,8 +908,10 @@ export const ShiftsPage: React.FC = () => {
                       {canManageShifts && (
                         <td className="py-3.5 px-4 text-right">
                           <button
-                            onClick={() => { setResumeEffectiveDate(new Date().toISOString().slice(0, 10)); setResumeShift(s); }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-[11px] font-semibold transition cursor-pointer"
+                            onClick={() => openResumeModal(s)}
+                            disabled={pausedToday(s)}
+                            title={pausedToday(s) ? 'Paused today. It can be resumed from tomorrow.' : 'Resume Shift'}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-[11px] font-semibold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             <Play className="w-3 h-3 text-emerald-600" />
                             <span>Resume</span>
@@ -982,7 +1057,7 @@ export const ShiftsPage: React.FC = () => {
                   {formData.type === 'ROTATIONAL' && (
                     <>
                       <div className="flex flex-wrap gap-3">
-                        {shifts.filter((s) => s.status !== 'ENDED' && s.type !== 'ROTATIONAL').map((s) => (
+                        {shifts.filter((s) => s.type !== 'ROTATIONAL' && (s.isActive !== false || formData.rotationShiftIds.includes(s._id))).map((s) => (
                           <label key={s._id} className="flex items-center gap-1.5 cursor-pointer">
                             <input
                               type="checkbox"
@@ -1111,8 +1186,8 @@ export const ShiftsPage: React.FC = () => {
         </div>
       )}
 
-      {/* End Shift Confirmation Modal (Replacing Delete Modal) */}
-      {endConfirmShift && (
+      {/* Pause Shift Modal */}
+      {pauseTarget && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95">
             <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center border border-amber-200">
@@ -1122,7 +1197,7 @@ export const ShiftsPage: React.FC = () => {
             <div>
               <h3 className="text-base font-bold text-slate-900">Pause Work Shift Schedule?</h3>
               <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                Pausing <strong className="text-slate-900">{endConfirmShift.name}</strong> ({endConfirmShift.code}) sets its status to <strong>PAUSED</strong> and moves it into <strong>Shift History</strong>. You can resume it later from there.
+                Pausing <strong className="text-slate-900">{pauseTarget.name}</strong> ({pauseTarget.code}) sets its status to <strong>PAUSED</strong> and moves it into <strong>Paused Shifts</strong>. You can resume it later from there.
               </p>
             </div>
 
@@ -1131,8 +1206,8 @@ export const ShiftsPage: React.FC = () => {
                 <label className="block font-semibold text-slate-700">Effective date (pause from)</label>
                 <input
                   type="date"
-                  value={endEffectiveDate}
-                  onChange={(e) => setEndEffectiveDate(e.target.value)}
+                  value={pauseEffectiveDate}
+                  onChange={(e) => setPauseEffectiveDate(e.target.value)}
                   className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-mono"
                 />
               </div>
@@ -1141,8 +1216,8 @@ export const ShiftsPage: React.FC = () => {
                 <input
                   type="text"
                   placeholder="e.g. Seasonal roster change, temporarily suspended"
-                  value={endReason}
-                  onChange={(e) => setEndReason(e.target.value)}
+                  value={pauseReasonText}
+                  onChange={(e) => setPauseReasonText(e.target.value)}
                   className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs"
                 />
               </div>
@@ -1152,26 +1227,40 @@ export const ShiftsPage: React.FC = () => {
               <strong>Note:</strong> Shift details are preserved for audit logs and historical attendance records, and the shift can be resumed on a later date.
             </div>
 
+            {pauseBlockedCount > 0 && (
+              <div className="p-3 bg-rose-50 rounded-xl border border-rose-200 text-[11px] text-rose-800 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{pauseBlockedCount} employee{pauseBlockedCount === 1 ? ' is' : 's are'} assigned to this shift. Move them to another shift in the Employee Shift Allocation Roster before pausing it.</span>
+              </div>
+            )}
+
+            {pauseBlockedCount === 0 && feedbackMsg?.type === 'error' && (
+              <div className="p-3 bg-rose-50 rounded-xl border border-rose-200 text-[11px] text-rose-800 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{feedbackMsg.text}</span>
+              </div>
+            )}
+
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => {
-                  setEndConfirmShift(null);
-                  setEndReason('');
+                  setPauseTarget(null);
+                  setPauseReasonText('');
                 }}
-                disabled={isEnding}
+                disabled={isPausing}
                 className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                onClick={handleEndShiftConfirm}
-                disabled={isEnding}
+                onClick={handlePauseShiftConfirm}
+                disabled={isPausing || pauseBlockedCount > 0}
                 className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
               >
                 <PowerOff className="w-3.5 h-3.5" />
-                {isEnding ? 'Pausing Shift...' : 'Pause Shift'}
+                {isPausing ? 'Pausing Shift...' : 'Pause Shift'}
               </button>
             </div>
           </div>
@@ -1199,11 +1288,19 @@ export const ShiftsPage: React.FC = () => {
               <input
                 type="date"
                 value={resumeEffectiveDate}
+                min={earliestResumeDate(resumeShift) || undefined}
                 onChange={(e) => setResumeEffectiveDate(e.target.value)}
                 className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-mono"
               />
               <p className="text-[11px] text-slate-400">A shift cannot be resumed on the same day it was paused.</p>
             </div>
+            {feedbackMsg?.type === 'error' && (
+              <div className="p-3 bg-rose-50 rounded-xl border border-rose-200 text-[11px] text-rose-800 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>{feedbackMsg.text}</span>
+              </div>
+            )}
+
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
               <button
                 type="button"

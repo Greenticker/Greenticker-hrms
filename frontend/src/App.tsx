@@ -12,6 +12,7 @@ import { RegisterCompanyPage } from './pages/RegisterCompanyPage';
 import { CompanySetupPage } from './pages/CompanySetupPage';
 import { OnboardingPage } from './pages/OnboardingPage';
 import { SetPasswordPage } from './pages/Setpasswordpage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { EmployeesPage } from './pages/EmployeesPage';
 import { EmployeeDetailPage } from './pages/EmployeeDetailPage';
@@ -70,7 +71,7 @@ const SECTION_TITLES: Record<string, string> = {
   letter_templates: 'Letter Templates',
   lifecycle: 'Employee Lifecycle',
   attendance: 'Attendance & Overtime',
-  shifts: 'Work Shifts & Rosters',
+  shifts: 'Shifts',
   leave: 'Leave Management',
   expenses: 'Expense Claims',
   payroll: 'Payroll Management',
@@ -130,8 +131,15 @@ const SIMPLE_PAGES: Record<string, React.ComponentType> = {
   insurance: InsurancePage,
 };
 
+function checkIsResetRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  const path = (window.location.pathname || '').toLowerCase().replace(/\/+$/, '');
+  return path.includes('reset-password') || path.includes('forgot-password');
+}
+
 function checkIsSetupRoute(): boolean {
   if (typeof window === 'undefined') return false;
+  if (checkIsResetRoute()) return false; // password-reset links are handled separately
   const path = (window.location.pathname || '').toLowerCase().replace(/\/+$/, '');
   const search = new URLSearchParams(window.location.search);
   const hash = window.location.hash || '';
@@ -154,9 +162,14 @@ function MainApp() {
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
   // Invite links open /setup-password?token=... (the app has no router, so detect it here).
   const [inSetupRoute, setInSetupRoute] = useState<boolean>(() => checkIsSetupRoute());
+  // Password-reset links open /reset-password?token=...
+  const [inResetRoute, setInResetRoute] = useState<boolean>(() => checkIsResetRoute());
 
   React.useEffect(() => {
-    const onLocationChange = () => setInSetupRoute(checkIsSetupRoute());
+    const onLocationChange = () => {
+      setInSetupRoute(checkIsSetupRoute());
+      setInResetRoute(checkIsResetRoute());
+    };
     window.addEventListener('popstate', onLocationChange);
     return () => window.removeEventListener('popstate', onLocationChange);
   }, []);
@@ -164,6 +177,9 @@ function MainApp() {
   const setActiveTab = (tabId: string) => setActiveTabRaw(TAB_ALIASES[tabId] ?? tabId);
 
   // Shown before any auth check so it works even if someone else is signed in on this browser.
+  if (inResetRoute) {
+    return <ResetPasswordPage onDone={() => setInResetRoute(false)} />;
+  }
   if (inSetupRoute) {
     return <SetPasswordPage onDone={() => setInSetupRoute(false)} />;
   }

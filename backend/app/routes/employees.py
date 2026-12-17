@@ -52,6 +52,10 @@ REQUIRED_FIELDS = {
     "aadhaarNumber": "Aadhaar",
 }
 
+# Left out of the single-employee forms: the employee enters them during onboarding and they are
+# copied to the record when HR approves it (see onboarding.verify_submission).
+IDENTITY_FIELDS = ("panNumber", "aadhaarNumber")
+
 # Bulk import template columns (in order)
 IMPORT_COLUMNS = [
     "firstName", "lastName", "workEmail", "personalEmail", "phone", "gender", "dob",
@@ -226,12 +230,14 @@ def _validate_common(body: dict, errors: list, clean: dict) -> None:
             clean[key] = _text(body[key])
 
 
-def _validate_new(body: dict, index: dict) -> tuple:
+def _validate_new(body: dict, index: dict, require_identity: bool = False) -> tuple:
     """(clean fields, [error messages]) for a new employee. Adds accepted identities to `index`
     so later rows of a bulk import cannot reuse them."""
     errors: list = []
     clean: dict = {}
     for key, label in REQUIRED_FIELDS.items():
+        if key in IDENTITY_FIELDS and not require_identity:
+            continue
         if not _text(body.get(key)):
             errors.append(f"{label} is required.")
 
@@ -282,6 +288,34 @@ def _validate_new(body: dict, index: dict) -> tuple:
     return clean, errors
 
 
+def _statutory_ids(ids: dict) -> dict:
+    """PAN / Aadhaar (whichever are present) as stored under employee.statutory."""
+    out: dict = {}
+    if ids.get("panNumber"):
+        out.update({"panNumber": ids["panNumber"], "panMasked": mask_pan(ids["panNumber"])})
+    if ids.get("aadhaarNumber"):
+        out.update({"aadhaarNumber": ids["aadhaarNumber"], "aadhaarMasked": mask_tail(ids["aadhaarNumber"])})
+    return out
+
+
+def identity_from_onboarding(emp: dict, tax: dict) -> dict:
+    """The employee's `statutory` with the PAN / Aadhaar they gave during onboarding filled in.
+    Numbers already on the record are kept. Raises when a new one is invalid or someone else's."""
+    current = emp.get("statutory") or {}
+    given = {k: tax.get(k) for k in IDENTITY_FIELDS if not current.get(k) and _text(tax.get(k))}
+    errors: list = []
+    clean: dict = {}
+    _validate_common(given, errors, clean)
+    index = _identity_index(exclude_emp_id=emp["_id"])
+    if clean.get("panNumber") in index["pans"]:
+        errors.append(f"PAN {mask_pan(clean['panNumber'])} is already registered to another employee.")
+    if clean.get("aadhaarNumber") in index["aadhaars"]:
+        errors.append(f"Aadhaar {mask_tail(clean['aadhaarNumber'])} is already registered to another employee.")
+    if errors:
+        raise ApiError(400, " ".join(errors) + " Request a correction of the Income Tax section before approving.")
+    return {**current, **_statutory_ids(clean)}
+
+
 def _manager_label(mgr: Optional[dict]) -> Optional[str]:
     if not mgr:
         return None
@@ -310,12 +344,7 @@ def _create_records(actor: dict, clean: dict) -> tuple:
     joining_date = clean.get("joiningDate") or today_str()
     probation_months = clean.get("probationMonths", 6)
     mgr = db_store.get_employee_by_id(clean.get("reportingManagerId"))
-    statutory = {
-        "panNumber": clean["panNumber"],
-        "panMasked": mask_pan(clean["panNumber"]),
-        "aadhaarNumber": clean["aadhaarNumber"],
-        "aadhaarMasked": mask_tail(clean["aadhaarNumber"]),
-    }
+    statutory = _statutory_ids(clean)
 
     record = {
         "userId": new_user["_id"],
@@ -544,7 +573,7 @@ async def bulk_import(request: Request, actor: dict = Depends(require_master_wri
     results, valid = [], []
     for i, row in enumerate(rows):
         row_no = i + 2  # row 1 is the header
-        clean, errors = _validate_new(row, index)
+        clean, errors = _validate_new(row, index, require_identity=True)
         name = f"{row.get('firstName', '')} {row.get('lastName', '')}".strip()
         if errors:
             results.append({"row": row_no, "name": name, "workEmail": row.get("workEmail"), "status": "FAILED", "errors": errors})

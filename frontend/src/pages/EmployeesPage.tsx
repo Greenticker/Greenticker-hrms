@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { Employee, Department, Designation, Location, Subdepartment, DirectoryEntry, Grade, ImportResponse } from '../types/employee';
-import { canWriteMaster, canViewAllEmployees, apiErrorMessages } from '../utils/access';
-import { Shift } from '../types/attendance';
+import { Employee, Department, DirectoryEntry, ImportResponse } from '../types/employee';
+import { canWriteMaster, canViewAllEmployees } from '../utils/access';
 import { employeeService } from '../services/employeeService';
-import { attendanceService } from '../services/attendanceService';
 import { getProbationDetails, formatProbationDate } from '../utils/probation';
+import { EmployeeFormModal, QuickAddModal } from '../components/EmployeeFormModal';
+import { EmployeeFormValues } from '../components/EmployeeFormFields';
 import {
   Users,
   Search,
@@ -14,7 +14,6 @@ import {
   ChevronRight,
   Mail,
   Phone,
-  Building2,
   MapPin,
   Calendar,
   Shield,
@@ -22,10 +21,7 @@ import {
   CheckCircle,
   AlertCircle,
   X,
-  UserPlus,
   Clock,
-  Briefcase,
-  Layers,
   Upload,
   Download,
   FileSpreadsheet,
@@ -47,8 +43,6 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
     seesAll ? 'master' : isManager ? 'team' : 'directory'
   );
   const [directory, setDirectory] = useState<DirectoryEntry[]>([]);
-  const [grades, setGrades] = useState<Grade[]>([]);
-  const [formErrors, setFormErrors] = useState<string[]>([]);
 
   // Bulk import
   const [isImportOpen, setIsImportOpen] = useState(false);
@@ -58,10 +52,6 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
   const [importError, setImportError] = useState<string | null>(null);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
-  const [subdepartments, setSubdepartments] = useState<Subdepartment[]>([]);
-  const [designations, setDesignations] = useState<Designation[]>([]);
-  const [locations, setLocations] = useState<Location[]>([]);
-  const [shifts, setShifts] = useState<Shift[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [search, setSearch] = useState<string>('');
   const [selectedDept, setSelectedDept] = useState<string>('ALL');
@@ -91,157 +81,10 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
   const [probationMonthsInput, setProbationMonthsInput] = useState<number>(6);
   const [probationNotice, setProbationNotice] = useState<string | null>(null);
 
+  const [isDeptModalOpen, setIsDeptModalOpen] = useState(false);
+
   // Modal State for Add Employee
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [newHireNotice, setNewHireNotice] = useState<{ name: string; email: string; personalEmail?: string } | null>(null);
-  const [formData, setFormData] = useState({
-    firstName: '',
-    lastName: '',
-    workEmail: '',
-    personalEmail: '',
-    phone: '',
-    panNumber: '',
-    aadhaarNumber: '',
-    grade: '',
-    extension: '',
-    department: 'Engineering & Technology',
-    subdepartment: '',
-    designation: 'Senior Frontend Engineer',
-    reportingManagerId: '',
-    joiningDate: new Date().toISOString().split('T')[0],
-    employmentType: 'FULL_TIME' as const,
-    status: 'PROBATION' as const,
-    probationMonths: 6,
-    shift: 'Standard General (09:00 - 18:00)',
-    location: 'Bengaluru HQ (Prestige Tech Park)',
-    annualSalary: 1200000,
-  });
-
-  // Modal State for Quick Add Department
-  const [isDeptModalOpen, setIsDeptModalOpen] = useState(false);
-  const [isDeptSubmitting, setIsDeptSubmitting] = useState(false);
-  const [deptFormError, setDeptFormError] = useState<string | null>(null);
-  const [deptSuccessNotice, setDeptSuccessNotice] = useState<string | null>(null);
-  const [deptFormData, setDeptFormData] = useState({
-    name: '',
-    code: '',
-  });
-
-  const handleCreateDepartment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setDeptFormError(null);
-    setIsDeptSubmitting(true);
-    try {
-      const code = deptFormData.code.trim().toUpperCase() || deptFormData.name.trim().slice(0, 4).toUpperCase();
-      const res = await employeeService.createDepartment({
-        name: deptFormData.name.trim(),
-        code,
-      });
-      if (res.success && res.department) {
-        setDepartments((prev) => [...prev, res.department]);
-        setFormData((prev) => ({ ...prev, department: res.department.name }));
-        setDeptSuccessNotice(`Department "${res.department.name}" created and selected!`);
-        setIsDeptModalOpen(false);
-        setDeptFormData({ name: '', code: '' });
-        setTimeout(() => setDeptSuccessNotice(null), 4000);
-      }
-    } catch (err: any) {
-      setDeptFormError(err.message || 'Failed to create department');
-    } finally {
-      setIsDeptSubmitting(false);
-    }
-  };
-
-  // Modal State for Quick Add Designation
-  const [isDesigModalOpen, setIsDesigModalOpen] = useState(false);
-  const [isDesigSubmitting, setIsDesigSubmitting] = useState(false);
-  const [desigFormError, setDesigFormError] = useState<string | null>(null);
-  const [desigFormData, setDesigFormData] = useState({ title: '', code: '', level: 'L2' });
-
-  const handleCreateDesignation = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setDesigFormError(null);
-    setIsDesigSubmitting(true);
-    try {
-      const code = desigFormData.code.trim().toUpperCase() || desigFormData.title.trim().slice(0, 4).toUpperCase();
-      const res = await employeeService.createDesignation({
-        title: desigFormData.title.trim(),
-        code,
-        level: desigFormData.level,
-        department: formData.department,
-      });
-      if (res.success && res.designation) {
-        setDesignations((prev) => [...prev, res.designation]);
-        setFormData((prev) => ({ ...prev, designation: res.designation.title }));
-        setDeptSuccessNotice(`Designation "${res.designation.title}" created and selected!`);
-        setIsDesigModalOpen(false);
-        setDesigFormData({ title: '', code: '', level: 'L2' });
-        setTimeout(() => setDeptSuccessNotice(null), 4000);
-      }
-    } catch (err: any) {
-      setDesigFormError(err.message || 'Failed to create designation');
-    } finally {
-      setIsDesigSubmitting(false);
-    }
-  };
-
-  // Modal State for Quick Add Subdepartment
-  const [isSubdeptModalOpen, setIsSubdeptModalOpen] = useState(false);
-  const [isSubdeptSubmitting, setIsSubdeptSubmitting] = useState(false);
-  const [subdeptFormError, setSubdeptFormError] = useState<string | null>(null);
-  const [subdeptFormData, setSubdeptFormData] = useState({
-    name: '',
-    departmentName: '',
-    code: '',
-    description: '',
-  });
-
-  const handleCreateSubdepartment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSubdeptFormError(null);
-    setIsSubdeptSubmitting(true);
-    try {
-      const deptName =
-        subdeptFormData.departmentName ||
-        formData.department ||
-        departments[0]?.name ||
-        'Engineering & Technology';
-      const code =
-        subdeptFormData.code.trim().toUpperCase() ||
-        subdeptFormData.name.trim().slice(0, 4).toUpperCase();
-      const res = await employeeService.createSubdepartment({
-        name: subdeptFormData.name.trim(),
-        departmentName: deptName,
-        code,
-        description: subdeptFormData.description.trim() || undefined,
-      });
-      if (res.success && res.subdepartment) {
-        setSubdepartments((prev) => [...prev, res.subdepartment]);
-        setFormData((prev) => ({
-          ...prev,
-          department: deptName,
-          subdepartment: res.subdepartment.name,
-        }));
-        setDeptSuccessNotice(
-          `Sub-department "${res.subdepartment.name}" created and selected!`
-        );
-        setIsSubdeptModalOpen(false);
-        setSubdeptFormData({
-          name: '',
-          departmentName: '',
-          code: '',
-          description: '',
-        });
-        setTimeout(() => setDeptSuccessNotice(null), 4000);
-      }
-    } catch (err: any) {
-      setSubdeptFormError(err.message || 'Failed to create sub-department');
-    } finally {
-      setIsSubdeptSubmitting(false);
-    }
-  };
 
   const fetchEmployees = async () => {
     setLoading(true);
@@ -255,28 +98,16 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
         setDepartments(deptRes.departments);
         return;
       }
-      employeeService
-        .getGrades()
-        .then((r) => setGrades(r.grades))
-        .catch(() => setGrades([]));
-      const [empRes, deptRes, subdeptRes, desigRes, locRes, shiftRes] = await Promise.all([
+      const [empRes, deptRes] = await Promise.all([
         employeeService.getEmployees({
           search,
           department: selectedDept,
           status: selectedStatus,
         }),
         employeeService.getDepartments(),
-        employeeService.getSubdepartments().catch(() => ({ subdepartments: [] })),
-        employeeService.getDesignations(),
-        employeeService.getLocations(),
-        attendanceService.getShifts().catch(() => ({ shifts: [] })),
       ]);
       setEmployees(empRes.employees);
       setDepartments(deptRes.departments);
-      if (subdeptRes?.subdepartments) setSubdepartments(subdeptRes.subdepartments);
-      setDesignations(desigRes.designations);
-      setLocations(locRes.locations);
-      if (shiftRes?.shifts) setShifts(shiftRes.shifts.filter((s) => s.status !== 'ENDED' && s.isActive !== false));
     } catch (err: any) {
       console.error('Failed to load employees:', err);
     } finally {
@@ -288,65 +119,9 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
     fetchEmployees();
   }, [search, selectedDept, selectedStatus, view]);
 
-  const handleCreateEmployee = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFormError(null);
-    setFormErrors([]);
-
-    // Same rules as the server, so mistakes show up before submitting
-    const pan = formData.panNumber.replace(/\s+/g, '').toUpperCase();
-    const aadhaar = formData.aadhaarNumber.replace(/[\s-]/g, '');
-    const problems: string[] = [];
-    if (!/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) problems.push('PAN must be 10 characters in the format ABCDE1234F.');
-    if (!/^[2-9][0-9]{11}$/.test(aadhaar)) problems.push('Aadhaar must be a 12-digit number (cannot start with 0 or 1).');
-    const phoneDigits = formData.phone.replace(/[\s\-()+]/g, '');
-    if (!/^\d{10,13}$/.test(phoneDigits)) problems.push('Mobile number must have 10 to 13 digits.');
-    if (problems.length > 0) {
-      setFormErrors(problems);
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      const email = formData.workEmail.trim().toLowerCase();
-      const name = `${formData.firstName} ${formData.lastName}`;
-      await employeeService.createEmployee({ ...formData, panNumber: pan, aadhaarNumber: aadhaar });
-      setIsAddModalOpen(false);
-      setNewHireNotice({
-        name,
-        email,
-        personalEmail: formData.personalEmail.trim().toLowerCase(),
-      });
-      setFormData({
-        firstName: '',
-        lastName: '',
-        workEmail: '',
-        personalEmail: '',
-        phone: '',
-        panNumber: '',
-        aadhaarNumber: '',
-        grade: '',
-        extension: '',
-        department: departments[0]?.name || 'Engineering & Technology',
-        subdepartment: '',
-        designation: designations[0]?.title || 'Associate',
-        reportingManagerId: '',
-        joiningDate: new Date().toISOString().split('T')[0],
-        employmentType: 'FULL_TIME',
-        status: 'PROBATION',
-        probationMonths: 6,
-        shift: 'Standard General (09:00 - 18:00)',
-        location: locations[0]?.name || 'Bengaluru HQ (Prestige Tech Park)',
-        annualSalary: 1200000,
-      });
-      await fetchEmployees();
-    } catch (err: any) {
-      const messages = apiErrorMessages(err, 'Failed to create employee record');
-      if (messages.length > 1) setFormErrors(messages);
-      else setFormError(messages[0]);
-    } finally {
-      setIsSubmitting(false);
-    }
+  const handleCreateEmployee = async (values: EmployeeFormValues) => {
+    const { employee, invite } = await employeeService.createEmployee(values as any);
+    return { employee, invite };
   };
 
   const handleImport = async (dryRun: boolean) => {
@@ -548,11 +323,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
           )}
           {isMasterWriter && (
             <button
-              onClick={() => {
-                setFormError(null);
-                setFormErrors([]);
-                setIsAddModalOpen(true);
-              }}
+              onClick={() => setIsAddModalOpen(true)}
               className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs whitespace-nowrap border border-accent"
             >
               <Plus className="w-4 h-4" />
@@ -561,54 +332,6 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
           )}
         </div>
       </div>
-
-      {/* New Hire Credentials & Onboarding Notice Banner */}
-      {newHireNotice && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 shadow-xs animate-in fade-in space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                <CheckCircle className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-emerald-950">
-                  Employee Created & Enrolled in Onboarding!
-                </h3>
-                <p className="text-xs text-emerald-700 mt-0.5">
-                  <strong>{newHireNotice.name}</strong> has been added and dispatched to the Onboarding Review Queue.
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={() => setNewHireNotice(null)}
-              className="text-emerald-700 hover:text-emerald-900 p-1 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="p-3 bg-white rounded-xl border border-emerald-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-            <div className="space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Work Email (Login ID)</span>
-              <p className="font-mono font-bold text-slate-900 select-all">{newHireNotice.email}</p>
-            </div>
-            {newHireNotice.personalEmail && (
-              <div className="space-y-1">
-                <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Personal Email</span>
-                <p className="font-mono font-semibold text-slate-800 select-all">{newHireNotice.personalEmail}</p>
-              </div>
-            )}
-            <div className="space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Password Setup</span>
-              <p className="text-xs text-slate-700">Secure password setup link emailed to employee</p>
-            </div>
-            <div className="text-right">
-              <span className="text-[10px] text-slate-500 block">Status: Awaiting First Sign-in</span>
-              <span className="text-[10px] text-emerald-700 font-bold">8-Step Onboarding Enabled</span>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Probation Action Success Toast Banner */}
       {probationNotice && (
@@ -1005,401 +728,24 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
 
       {/* Modal: Add New Employee (HR / admin roles) */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <div className="flex items-center gap-2">
-                <UserPlus className="w-5 h-5 text-indigo-600" />
-                <h3 className="text-sm font-bold text-slate-900">Add New Employee Profile</h3>
-              </div>
-              <button
-                onClick={() => setIsAddModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+        <EmployeeFormModal
+          title="Add New Employee Profile"
+          submitLabel="Submit"
+          onSubmit={handleCreateEmployee}
+          onClose={() => setIsAddModalOpen(false)}
+          onDone={() => {
+            setIsAddModalOpen(false);
+            void fetchEmployees();
+          }}
+        />
+      )}
 
-            <form onSubmit={handleCreateEmployee} className="p-6 space-y-4">
-              {(formError || formErrors.length > 0) && (
-                <div role="alert" className="p-3 bg-rose-50 border border-rose-200 text-xs text-rose-700 rounded-lg space-y-1">
-                  {formError && <p className="font-semibold">{formError}</p>}
-                  {formErrors.length > 0 && (
-                    <ul className="list-disc pl-4 space-y-0.5">
-                      {formErrors.map((m) => (
-                        <li key={m}>{m}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">First Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.firstName}
-                    onChange={(e) => setFormData({ ...formData, firstName: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                    placeholder="Liam"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Last Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={formData.lastName}
-                    onChange={(e) => setFormData({ ...formData, lastName: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                    placeholder="Morrison"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Work Email *</label>
-                  <input
-                    type="email"
-                    required
-                    value={formData.workEmail}
-                    onChange={(e) => setFormData({ ...formData, workEmail: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                    placeholder="rohan.verma@vetan.ai"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Personal Email Address *</label>
-                  <input
-                    type="email"
-                    required
-                    value={formData.personalEmail}
-                    onChange={(e) => setFormData({ ...formData, personalEmail: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                    placeholder="rohan.verma@gmail.com"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Mobile Number *</label>
-                  <input
-                    type="tel"
-                    required
-                    value={formData.phone}
-                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                    placeholder="+91 98452 01948"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Joining Date *</label>
-                  <input
-                    type="date"
-                    required
-                    value={formData.joiningDate}
-                    onChange={(e) => setFormData({ ...formData, joiningDate: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">PAN *</label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={10}
-                    value={formData.panNumber}
-                    onChange={(e) => setFormData({ ...formData, panNumber: e.target.value.toUpperCase() })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono uppercase"
-                    placeholder="ABCDE1234F"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Aadhaar *</label>
-                  <input
-                    type="text"
-                    required
-                    inputMode="numeric"
-                    maxLength={14}
-                    value={formData.aadhaarNumber}
-                    onChange={(e) => setFormData({ ...formData, aadhaarNumber: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
-                    placeholder="1234 5678 9012"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Desk Extension</label>
-                  <input
-                    type="text"
-                    value={formData.extension}
-                    onChange={(e) => setFormData({ ...formData, extension: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
-                    placeholder="e.g. 4102"
-                  />
-                </div>
-              </div>
-
-              {deptSuccessNotice && (
-                <div className="p-2.5 bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 rounded-lg flex items-center justify-between">
-                  <span>{deptSuccessNotice}</span>
-                  <button type="button" onClick={() => setDeptSuccessNotice(null)} className="text-emerald-600 hover:text-emerald-800">
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <label className="block text-xs font-semibold text-slate-700">Department *</label>
-                    <button
-                      type="button"
-                      onClick={() => setIsDeptModalOpen(true)}
-                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-0.5 cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      Add Dept
-                    </button>
-                  </div>
-                  <select
-                    value={formData.department}
-                    onChange={(e) => {
-                      const newDept = e.target.value;
-                      const matchingSub = subdepartments.find((s) => s.departmentName === newDept);
-                      setFormData({
-                        ...formData,
-                        department: newDept,
-                        subdepartment: matchingSub ? matchingSub.name : '',
-                      });
-                    }}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25 bg-white"
-                  >
-                    {departments.map((d) => (
-                      <option key={d._id} value={d.name}>
-                        {d.name}
-                      </option>
-                    ))}
-                    {!departments.some((d) => d.name === formData.department) && (
-                      <option value={formData.department}>{formData.department}</option>
-                    )}
-                  </select>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between">
-                    <label className="block text-xs font-semibold text-slate-700">Sub-Department</label>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSubdeptFormData((prev) => ({
-                          ...prev,
-                          departmentName: formData.department,
-                        }));
-                        setIsSubdeptModalOpen(true);
-                      }}
-                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-0.5 cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      Add Subdept
-                    </button>
-                  </div>
-                  <select
-                    value={formData.subdepartment}
-                    onChange={(e) => setFormData({ ...formData, subdepartment: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25 bg-white"
-                  >
-                    <option value="">None / General</option>
-                    {subdepartments
-                      .filter((s) => !formData.department || s.departmentName === formData.department)
-                      .map((s) => (
-                        <option key={s._id} value={s.name}>
-                          {s.name}
-                        </option>
-                      ))}
-                    {formData.subdepartment &&
-                      !subdepartments.some((s) => s.name === formData.subdepartment) && (
-                        <option value={formData.subdepartment}>{formData.subdepartment}</option>
-                      )}
-                  </select>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between">
-                    <label className="block text-xs font-semibold text-slate-700">Designation *</label>
-                    <button
-                      type="button"
-                      onClick={() => setIsDesigModalOpen(true)}
-                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-0.5 cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      Add Designation
-                    </button>
-                  </div>
-                  <select
-                    value={formData.designation}
-                    onChange={(e) => setFormData({ ...formData, designation: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
-                  >
-                    {designations.map((d) => (
-                      <option key={d._id} value={d.title}>
-                        {d.title} ({d.level})
-                      </option>
-                    ))}
-                    {!designations.some((d) => d.title === formData.designation) && (
-                      <option value={formData.designation}>{formData.designation}</option>
-                    )}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Reporting Manager</label>
-                  <select
-                    value={formData.reportingManagerId}
-                    onChange={(e) => setFormData({ ...formData, reportingManagerId: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                  >
-                    <option value="">Executive Committee (Direct)</option>
-                    {employees.map((emp) => (
-                      <option key={emp._id} value={emp._id}>
-                        {emp.firstName} {emp.lastName} ({emp.designation})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Work Location</label>
-                  <select
-                    value={formData.location}
-                    onChange={(e) => setFormData({ ...formData, location: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
-                  >
-                    {locations.map((loc) => (
-                      <option key={loc._id} value={loc.name}>
-                        {loc.name} ({loc.country})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Work Shift *</label>
-                  <select
-                    value={formData.shift}
-                    onChange={(e) => setFormData({ ...formData, shift: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium bg-white"
-                  >
-                    {shifts.map((s) => (
-                      <option key={s._id} value={`${s.name} (${s.startTime} - ${s.endTime})`}>
-                        {s.name} ({s.startTime} - {s.endTime})
-                      </option>
-                    ))}
-                    {!shifts.some(
-                      (s) => `${s.name} (${s.startTime} - ${s.endTime})` === formData.shift || s.name === formData.shift
-                    ) && <option value={formData.shift}>{formData.shift}</option>}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Job Type *</label>
-                  <select
-                    value={formData.employmentType}
-                    onChange={(e) => setFormData({ ...formData, employmentType: e.target.value as any })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium"
-                  >
-                    <option value="FULL_TIME">Full time</option>
-                    <option value="INTERN">Internship</option>
-                    <option value="PART_TIME">Part time</option>
-                    <option value="CONTRACT">Contract</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Initial Employee Status *</label>
-                  <select
-                    value={formData.status}
-                    onChange={(e) => setFormData({ ...formData, status: e.target.value as any })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold"
-                  >
-                    <option value="PROBATION">Probation (Default)</option>
-                    <option value="PERMANENT">Permanent</option>
-                    <option value="TEMPORARY">Temporary</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Grade</label>
-                  <select
-                    value={formData.grade}
-                    onChange={(e) => setFormData({ ...formData, grade: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
-                  >
-                    <option value="">Not assigned</option>
-                    {grades.map((g) => (
-                      <option key={g._id} value={g.code}>
-                        {g.code} · {g.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                {formData.status === 'PROBATION' && (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700">Probation Duration (Months) *</label>
-                    <input
-                      type="number"
-                      required
-                      min="1"
-                      max="24"
-                      value={formData.probationMonths}
-                      onChange={(e) => setFormData({ ...formData, probationMonths: Number(e.target.value) })}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono font-bold"
-                    />
-                  </div>
-                )}
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Annual CTC (₹ INR) *</label>
-                  <input
-                    type="number"
-                    required
-                    min="0"
-                    step="1000"
-                    value={formData.annualSalary}
-                    onChange={(e) => setFormData({ ...formData, annualSalary: Number(e.target.value) })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums focus:outline-none focus:ring-1 focus:ring-primary/25"
-                    placeholder="1200000"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-4 border-t border-slate-100 flex items-center justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="px-5 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-primary-hover disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
-                >
-                  {isSubmitting ? 'Submitting...' : 'Submit'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {isDeptModalOpen && (
+        <QuickAddModal
+          kind="department"
+          onClose={() => setIsDeptModalOpen(false)}
+          onDepartment={(d) => setDepartments((prev) => [...prev, d])}
+        />
       )}
 
       {/* Modal: Bulk Import Employees (HR / admin roles) */}
@@ -1524,261 +870,6 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
                 </button>
               </div>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Quick Add Department */}
-      {isDeptModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <div className="flex items-center gap-2">
-                <Building2 className="w-4 h-4 text-indigo-600" />
-                <h3 className="text-xs font-bold text-slate-900">Create New Department</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsDeptModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateDepartment} className="p-5 space-y-3">
-              {deptFormError && (
-                <div className="p-2.5 bg-rose-50 border border-rose-200 text-xs text-rose-700 rounded-lg">
-                  {deptFormError}
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">Department Name *</label>
-                <input
-                  type="text"
-                  required
-                  value={deptFormData.name}
-                  onChange={(e) => setDeptFormData({ ...deptFormData, name: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                  placeholder="e.g. Quality Assurance"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">Department Code (Short ID)</label>
-                <input
-                  type="text"
-                  value={deptFormData.code}
-                  onChange={(e) => setDeptFormData({ ...deptFormData, code: e.target.value.toUpperCase() })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono uppercase focus:outline-none focus:ring-1 focus:ring-primary/25"
-                  placeholder="e.g. QA (auto-generated if empty)"
-                />
-              </div>
-
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsDeptModalOpen(false)}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isDeptSubmitting}
-                  className="px-4 py-1.5 text-xs font-bold text-white bg-slate-900 hover:bg-primary-hover rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {isDeptSubmitting ? 'Creating...' : 'Create Department'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Quick Add Subdepartment */}
-      {isSubdeptModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <div className="flex items-center gap-2">
-                <Layers className="w-4 h-4 text-indigo-600" />
-                <h3 className="text-xs font-bold text-slate-900">Create New Sub-Department</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsSubdeptModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateSubdepartment} className="p-5 space-y-3">
-              {subdeptFormError && (
-                <div className="p-2.5 bg-rose-50 border border-rose-200 text-xs text-rose-700 rounded-lg">
-                  {subdeptFormError}
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">Parent Department *</label>
-                <select
-                  value={subdeptFormData.departmentName || formData.department}
-                  onChange={(e) =>
-                    setSubdeptFormData({ ...subdeptFormData, departmentName: e.target.value })
-                  }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-primary/25"
-                >
-                  {departments.map((d) => (
-                    <option key={d._id} value={d.name}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">Sub-Department Name *</label>
-                <input
-                  type="text"
-                  required
-                  value={subdeptFormData.name}
-                  onChange={(e) => setSubdeptFormData({ ...subdeptFormData, name: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                  placeholder="e.g. Frontend Core, Cloud Infra, Talent Acquisition"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">Sub-Department Code (Optional)</label>
-                <input
-                  type="text"
-                  value={subdeptFormData.code}
-                  onChange={(e) =>
-                    setSubdeptFormData({ ...subdeptFormData, code: e.target.value.toUpperCase() })
-                  }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono uppercase focus:outline-none focus:ring-1 focus:ring-primary/25"
-                  placeholder="e.g. ENG-FE (auto-generated if empty)"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">Description (Optional)</label>
-                <textarea
-                  rows={2}
-                  value={subdeptFormData.description}
-                  onChange={(e) =>
-                    setSubdeptFormData({ ...subdeptFormData, description: e.target.value })
-                  }
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                  placeholder="Brief role or functional responsibility"
-                />
-              </div>
-
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsSubdeptModalOpen(false)}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubdeptSubmitting}
-                  className="px-4 py-1.5 text-xs font-bold text-white bg-slate-900 hover:bg-primary-hover rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {isSubdeptSubmitting ? 'Creating...' : 'Create Sub-Department'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Quick Add Designation */}
-      {isDesigModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <div className="flex items-center gap-2">
-                <Briefcase className="w-4 h-4 text-indigo-600" />
-                <h3 className="text-xs font-bold text-slate-900">Create New Designation</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsDesigModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateDesignation} className="p-5 space-y-3">
-              {desigFormError && (
-                <div className="p-2.5 bg-rose-50 border border-rose-200 text-xs text-rose-700 rounded-lg">
-                  {desigFormError}
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Designation Title *</label>
-                <input
-                  type="text"
-                  required
-                  value={desigFormData.title}
-                  onChange={(e) => setDesigFormData({ ...desigFormData, title: e.target.value })}
-                  placeholder="e.g. Staff AI Researcher"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Role Code</label>
-                  <input
-                    type="text"
-                    value={desigFormData.code}
-                    onChange={(e) => setDesigFormData({ ...desigFormData, code: e.target.value })}
-                    placeholder="SAIR"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono uppercase focus:outline-none focus:ring-1 focus:ring-primary/25"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Level / Band</label>
-                  <select
-                    value={desigFormData.level}
-                    onChange={(e) => setDesigFormData({ ...desigFormData, level: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white font-mono"
-                  >
-                    <option value="L1">L1 - Entry</option>
-                    <option value="L2">L2 - Associate</option>
-                    <option value="L3">L3 - Senior</option>
-                    <option value="L4">L4 - Lead</option>
-                    <option value="L5">L5 - Director</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsDesigModalOpen(false)}
-                  className="px-3.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isDesigSubmitting}
-                  className="px-4 py-1.5 text-xs font-bold text-white bg-slate-900 hover:bg-primary-hover rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {isDesigSubmitting ? 'Creating...' : 'Create Designation'}
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}

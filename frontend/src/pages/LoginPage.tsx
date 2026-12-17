@@ -19,6 +19,46 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateToSig
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
+  const [mode, setMode] = useState<'login' | 'forgot'>('login');
+  const [forgotId, setForgotId] = useState('');
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotError, setForgotError] = useState<string | null>(null);
+  const [forgotMsg, setForgotMsg] = useState<string | null>(null);
+  const [forgotLink, setForgotLink] = useState<string | null>(null);
+
+  const openForgot = () => {
+    setForgotId(email);
+    setForgotError(null);
+    setForgotMsg(null);
+    setForgotLink(null);
+    setMode('forgot');
+  };
+
+  const handleForgot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotError(null);
+    setForgotMsg(null);
+    setForgotLink(null);
+    setForgotLoading(true);
+    try {
+      const res = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: forgotId.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not send the reset link.');
+      }
+      setForgotMsg(data.message || 'If an account exists for that login ID, a password reset link has been sent.');
+      if (data.devResetLink) setForgotLink(data.devResetLink);
+    } catch (err: any) {
+      setForgotError(err.message || 'Could not send the reset link.');
+    } finally {
+      setForgotLoading(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -148,7 +188,54 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateToSig
               {error}
             </div>
           )}
-          {otp && (
+          {mode === 'forgot' && (
+            <form className="space-y-4" onSubmit={handleForgot}>
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">Forgot your password?</h2>
+                <p className="mt-1 text-xs text-slate-500">
+                  Enter your work email or employee code. If an account exists, we'll email you a link to reset your password.
+                </p>
+              </div>
+              {forgotError && (
+                <div role="alert" className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">{forgotError}</div>
+              )}
+              {forgotMsg ? (
+                <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 font-medium space-y-2">
+                  <p>{forgotMsg}</p>
+                  {forgotLink && (
+                    <p className="break-all">
+                      Email isn't configured here, so use this link:{' '}
+                      <a href={forgotLink} className="font-mono text-emerald-700 underline">{forgotLink}</a>
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider">Work Email or Employee Code</label>
+                  <input
+                    autoFocus
+                    required
+                    value={forgotId}
+                    onChange={(e) => setForgotId(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-primary/25"
+                    placeholder="name@company.com or EMP-001"
+                  />
+                </div>
+              )}
+              <div className="flex gap-2">
+                {!forgotMsg && (
+                  <button type="submit" disabled={forgotLoading || !forgotId.trim()} className="flex-1 rounded-lg bg-primary text-white py-2 text-sm font-semibold disabled:opacity-50 cursor-pointer">
+                    {forgotLoading ? 'Sending...' : 'Send reset link'}
+                  </button>
+                )}
+                <button type="button" onClick={() => setMode('login')} className="rounded-lg border border-slate-300 px-3 py-2 text-sm cursor-pointer">
+                  Back to sign in
+                </button>
+              </div>
+            </form>
+          )}
+
+          {mode === 'login' && otp && (
             <form className="space-y-4 mb-6" onSubmit={handleSubmit}>
               <p className="text-xs text-slate-700">{otp.message}</p>
               {otp.devOtp && <p className="text-[11px] text-amber-700">Email is not configured here; your code is {otp.devOtp}.</p>}
@@ -163,7 +250,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateToSig
             </form>
           )}
 
-          <form className="space-y-4" onSubmit={handleSubmit} hidden={!!otp}>
+          <form className="space-y-4" onSubmit={handleSubmit} hidden={!!otp || mode === 'forgot'}>
             <div>
               <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider">
                 Work Email Address
@@ -196,6 +283,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateToSig
               </div>
             </div>
 
+            <div className="flex justify-end -mt-1">
+              <button
+                type="button"
+                onClick={openForgot}
+                className="text-xs font-semibold text-primary hover:text-primary-hover cursor-pointer"
+              >
+                Forgot password?
+              </button>
+            </div>
+
             <div className="pt-2">
               <button
                 type="submit"
@@ -207,6 +304,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateToSig
             </div>
           </form>
 
+          {mode === 'login' && (<>
           {/* Quick Demo Role Selection Dropdown */}
           <div className="mt-8 pt-6 border-t border-slate-200 space-y-3">
             <div className="flex items-center justify-between">
@@ -273,6 +371,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateToSig
               </button>
             </div>
           </div>
+          </>)}
         </div>
       </div>
     </div>

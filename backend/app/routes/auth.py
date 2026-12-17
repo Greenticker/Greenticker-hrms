@@ -10,9 +10,11 @@ from app.errors import ApiError
 from app.routes.common import (
     EMAIL_RE,
     audit,
+    check_reset_token,
     check_setup_token,
     hash_setup_token,
     invite_rate_limit,
+    issue_password_reset,
     mask_email,
     read_body,
     user_payload,
@@ -268,6 +270,76 @@ async def setup_password(request: Request):
     invite_store.revoke_active_tokens_for_user(user["_id"])
 
     audit(user, "PASSWORD_SET_VIA_INVITE", "AUTH", "User", user["_id"], {})
+    return _token_response(user)
+
+
+@router.post("/auth/forgot-password", dependencies=[Depends(invite_rate_limit)])
+async def forgot_password(request: Request):
+    """Email a single-use password-reset link. The response is intentionally generic so it
+    never reveals whether an account exists for the given identifier."""
+    body = await read_body(request)
+    identifier = js_str(body.get("email") or "").strip()
+    generic = {"success": True, "message": "If an account exists for that login ID, a password reset link has been sent."}
+    if not identifier:
+        raise ApiError(400, "Enter your work email or employee code.")
+
+    user = db_store.find_user_by_email(identifier.lower()) or db_store.find_user_by_employee_code(identifier)
+    # Don't send to accounts that can't sign in yet or are disabled; still return the generic reply.
+    if not user or not user.get("isActive") or user.get("passwordPending"):
+        return generic
+
+    emp = db_store.employees.get(user.get("employeeId") or "") or None
+    info = await issue_password_reset(request, user, emp)
+    out = dict(generic)
+    if info.get("devResetLink"):
+        out["devResetLink"] = info["devResetLink"]  # local/test only: email not configured
+    return out
+
+
+@router.get("/auth/reset-link/{token}", dependencies=[Depends(invite_rate_limit)])
+async def reset_link(token: str):
+    check = check_reset_token(token)
+    if not check["ok"]:
+        return {"valid": False, "reason": check["reason"]}
+    user = check["user"]
+    emp = db_store.employees.get(user.get("employeeId") or "") or {}
+    return {
+        "valid": True,
+        "firstName": user.get("firstName"),
+        "loginId": emp.get("employeeCode") or user.get("email"),
+        "email": mask_email(user.get("email") or ""),
+    }
+
+
+@router.post("/auth/reset-password", dependencies=[Depends(invite_rate_limit)])
+async def reset_password(request: Request):
+    body = await read_body(request)
+    password = js_str(body.get("password") or "").strip()
+    confirm = js_str(body.get("confirmPassword") or "").strip()
+
+    check = check_reset_token(body.get("token"))
+    if not check["ok"]:
+        msg = {
+            "EXPIRED": "This reset link has expired. Please request a new one.",
+            "USED": "This reset link has already been used. Please request a new one if you still need to reset your password.",
+            "REPLACED": "This reset link has been replaced by a newer request. Please use the latest email.",
+        }.get(check["reason"], "This reset link is invalid.")
+        raise ApiError(400, msg, reason=check["reason"])
+
+    from app.routes.admin import password_problems, set_password
+    user = check["user"]
+    problems = password_problems(password, user)
+    if problems:
+        raise ApiError(400, problems[0] if len(problems) == 1 else "The password does not meet the policy.", errors=problems)
+    if password != confirm:
+        raise ApiError(400, "Passwords do not match.")
+
+    set_password(user, password)
+    # A reset also clears any lockout and restores access.
+    user.update({"lockedUntil": None, "failedLogins": 0, "passwordPending": False})
+    invite_store.update_setup_token(check["tokenId"], {"usedAt": now_iso()})
+    invite_store.revoke_active_tokens_for_user(user["_id"], purpose="PASSWORD_RESET")
+    audit(user, "PASSWORD_RESET_COMPLETED", "AUTH", "User", user["_id"], {})
     return _token_response(user)
 
 

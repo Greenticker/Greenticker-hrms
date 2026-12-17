@@ -301,6 +301,21 @@ export interface JobOpening {
   published?: boolean;
   publishedChannels?: string[];
   publishedAt?: string;
+  distribution?: Record<string, JobBoardStatus>;
+  closedAt?: string;
+}
+
+export type JobBoardStatusValue = 'pending' | 'published' | 'failed' | 'feed_updated' | 'manual_required';
+
+export interface JobBoardStatus {
+  status: JobBoardStatusValue;
+  externalId?: string | null;
+  externalUrl?: string | null;
+  error?: string | null;
+  actionItem?: string | null;
+  payload?: Record<string, unknown> | null;
+  attempts?: number;
+  updatedAt?: string;
 }
 
 export interface InterviewRoundItem {
@@ -745,6 +760,30 @@ export interface FullFinalSettlement {
     totalPayable: number;
   };
   notes?: string;
+}
+
+export interface FnfReport {
+  company: { name: string; address: string };
+  employee: {
+    employeeNumber: string; name: string; dateJoined: string; department: string; designation: string;
+    paymentMode: string; uan: string; pfNumber: string; pan: string; dateOfLeaving: string; settlementDate: string;
+  };
+  details: { workingDays: number; lossOfPayDays: number; leaveEncashmentDays: number; lastSalaryProcessed: string; fnfProcessed: string };
+  earnings: { label: string; amount: number }[];
+  deductions: { label: string; amount: number }[];
+  totals: { grossEarnings: number; totalDeductions: number; netPayable: number };
+  status: string;
+  paidOn?: string | null;
+  paymentReference?: string | null;
+  preparedBy?: string | null;
+  paidBy?: string | null;
+  monthly: {
+    fy: string;
+    months: { month: string; label: string; source: string }[];
+    components: { code: string; name: string; total: number; values: Record<string, number> }[];
+  } | null;
+  tax: { regime: string; annualGross: number; standardDeduction: number; taxableIncome: number; totalTax: number } | null;
+  generatedOn: string;
 }
 
 // -------------------------------------------------------------

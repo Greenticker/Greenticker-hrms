@@ -1,3 +1,5 @@
+import asyncio
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Request
@@ -10,7 +12,7 @@ from app.stores.db_store import db_store
 from app.auth.employee_access import MASTER_WRITE_ROLES
 from app.utils.geofence import OFFICE_RADIUS_KM, distance_from_office, is_valid_fix, is_within_office
 from app.utils.workflow import is_in_team, my_employee_id
-from app.utils.jsutil import clean_num, is_finite_number, js_round, js_str, s, today_str, to_number, truthy
+from app.utils.jsutil import clean_num, is_finite_number, js_round, js_str, now_ms, s, today_str, to_number, truthy
 
 router = APIRouter()
 
@@ -214,36 +216,119 @@ async def regularize(record_id: str, request: Request, user: dict = Depends(requ
 
 # ------------------------------------------------------------------ shifts
 
+def _shift_label(shift: dict) -> str:
+    return f"{shift.get('name')} ({shift.get('startTime')} - {shift.get('endTime')})"
+
+
 async def _assign_shift(employee_ids: list, shift: dict) -> None:
     """Assign a shift label to employees and e-mail anyone whose shift actually changed."""
-    label = f"{shift.get('name')} ({shift.get('startTime')} - {shift.get('endTime')})"
-    from app.services.mailer import build_shift_change_email, send_mail
-    for emp_id in employee_ids or []:
-        emp = db_store.employees.get(emp_id)
-        if not emp:
+    await _assign_shifts([(emp_id, shift) for emp_id in employee_ids or []])
+
+
+async def _assign_shifts(pairs: list) -> None:
+    """Apply every (employee id, shift) pair first, then send the e-mails a few at a time."""
+    changed = []
+    for emp_id, shift in pairs:
+        emp, label = db_store.employees.get(emp_id), _shift_label(shift)
+        if not emp or emp.get("shift") == label:
             continue
-        old = emp.get("shift")
-        if old == label:
-            continue
+        changed.append((emp, emp.get("shift"), label))
         emp["shift"] = label
-        email = js_str(emp.get("workEmail") or emp.get("personalEmail") or "").strip()
-        if not email and emp.get("userId"):
-            email = js_str((db_store.users.get(emp["userId"]) or {}).get("email") or "").strip()
-        if not email or "@" not in email or "." not in email:
+    limit = asyncio.Semaphore(5)
+
+    async def notify(emp: dict, old: Optional[str], label: str) -> None:
+        async with limit:
+            await _send_shift_change(emp, old, label)
+
+    await asyncio.gather(*(notify(*c) for c in changed))
+
+
+async def _send_shift_change(emp: dict, old: Optional[str], label: str) -> None:
+    from app.services.mailer import build_shift_change_email, send_mail
+    email = js_str(emp.get("workEmail") or emp.get("personalEmail") or "").strip()
+    if not email and emp.get("userId"):
+        email = js_str((db_store.users.get(emp["userId"]) or {}).get("email") or "").strip()
+    if not email or "@" not in email or "." not in email:
+        return
+    try:
+        mail = build_shift_change_email({
+            "employeeName": f"{emp.get('firstName') or ''} {emp.get('lastName') or ''}".strip(),
+            "oldShift": old, "newShift": label,
+        })
+        await send_mail({"to": email, **mail})
+    except Exception as err:  # noqa: BLE001
+        print("[Shifts] shift-change email error:", err)
+
+
+INACTIVE_EMPLOYEE_STATUSES = ("TERMINATED", "EXITED", "INACTIVE", "ABSCONDED", "DEACTIVATED")
+# "Same day" for pausing/resuming means the office's calendar day, not the UTC one.
+OFFICE_TZ = timezone(timedelta(hours=5, minutes=30))
+
+
+def _office_today() -> str:
+    return datetime.now(OFFICE_TZ).date().isoformat()
+
+
+def _office_day(iso_ts) -> str:
+    """Office calendar day of a stored UTC timestamp ('' when missing or unreadable)."""
+    try:
+        return datetime.fromisoformat(js_str(iso_ts or "").replace("Z", "+00:00")).astimezone(OFFICE_TZ).date().isoformat()
+    except ValueError:
+        return ""
+
+
+def _effective_date(body: dict) -> str:
+    raw = js_str(body.get("effectiveDate") or "").strip()
+    if not raw:
+        return _office_today()
+    try:
+        return date.fromisoformat(raw).isoformat()
+    except ValueError:
+        raise ApiError(400, "Effective date must be a valid date (YYYY-MM-DD).")
+
+
+def _is_paused(shift: dict) -> bool:
+    return shift.get("status") == "PAUSED" or shift.get("isActive") is False
+
+
+def _employees_by_shift() -> dict:
+    """shift id -> working employees on it. The employee's own `shift` is the source of truth;
+    the shift's assignedEmployeeIds goes stale when someone is moved from their profile or the
+    roster. Members of a rotational shift also count as assigned to every shift it rotates through."""
+    out: dict = {}
+    for emp in db_store.employees.values():
+        if js_str(emp.get("status") or "").upper() in INACTIVE_EMPLOYEE_STATUSES:
             continue
-        try:
-            mail = build_shift_change_email({
-                "employeeName": f"{emp.get('firstName') or ''} {emp.get('lastName') or ''}".strip(),
-                "oldShift": old, "newShift": label,
-            })
-            await send_mail({"to": email, **mail})
-        except Exception as err:  # noqa: BLE001
-            print("[Shifts] shift-change email error:", err)
+        shift = db_store.resolve_shift(emp.get("shift"))
+        if not shift:
+            continue
+        ids = {shift["_id"]}
+        if shift.get("type") == "ROTATIONAL":
+            ids.update(shift.get("rotationShiftIds") or [])
+        for sid in ids:
+            out.setdefault(sid, []).append(emp)
+    return out
+
+
+def _ensure_can_pause(shift_id: str) -> None:
+    shift = db_store.shifts.get(shift_id)
+    if not shift:
+        raise ApiError(404, "Shift not found.")
+    if _is_paused(shift):
+        raise ApiError(400, "This shift is already paused.")
+    assigned = _employees_by_shift().get(shift_id) or []
+    if assigned:
+        names = ", ".join(f"{e.get('firstName') or ''} {e.get('lastName') or ''}".strip() for e in assigned[:3])
+        more = f" and {len(assigned) - 3} more" if len(assigned) > 3 else ""
+        raise ApiError(409, f'"{shift.get("name")}" cannot be paused because {len(assigned)} employee(s) are assigned to it: '
+                            f"{names}{more}. Move them to another shift first.")
 
 
 @router.get("/shifts")
 async def list_shifts(_: dict = Depends(require_auth)):
-    return {"shifts": db_store.get_shifts()}
+    by_shift = _employees_by_shift()
+    return {"shifts": [{**x, "currentEmployeeIds": [e["_id"] for e in by_shift.get(x["_id"], [])]}
+                       for x in db_store.get_shifts()]}
 
 
 @router.post("/shifts")
@@ -259,7 +344,7 @@ async def create_shift(request: Request, user: dict = Depends(require_role(*ATT_
         start, end = start or first.get("startTime"), end or first.get("endTime")
     if not truthy(name) or not truthy(start) or not truthy(end):
         raise ApiError(400, "Shift name, start time, and end time are required.")
-    if any((s_.get("name") or "").lower() == js_str(name).strip().lower() and s_.get("status") != "ENDED" for s_ in db_store.shifts.values()):
+    if any((s_.get("name") or "").lower() == js_str(name).strip().lower() for s_ in db_store.shifts.values()):
         raise ApiError(409, f'A shift called "{name}" already exists.')
 
     assigned_ids = body.get("assignedEmployeeIds")
@@ -291,9 +376,107 @@ async def create_shift(request: Request, user: dict = Depends(require_role(*ATT_
     return JSONResponse({"success": True, "shift": shift}, status_code=201)
 
 
+MAX_BULK_SHIFT_ROWS = 1000
+
+
+def _norm(value) -> str:
+    return " ".join(js_str(value if value is not None else "").split()).lower()
+
+
+def _check_shift_row(row: dict, user: dict, by_code: dict, by_shift: dict, code_count: dict) -> tuple:
+    """One upload row -> (employee, shift, every error found on it)."""
+    errors: list = []
+    code, shift_text = js_str(row.get("employeeCode") or "").strip(), js_str(row.get("shift") or "").strip()
+
+    emp = by_code.get(_norm(code))
+    if not code:
+        errors.append("Employee code is required.")
+    elif not emp:
+        errors.append(f"No employee found with code '{code}'.")
+    else:
+        full_name = f"{emp.get('firstName') or ''} {emp.get('lastName') or ''}".strip()
+        if _norm(row.get("employeeName")) and _norm(row.get("employeeName")) != _norm(full_name):
+            errors.append(f"Employee name does not match code {code}, which belongs to {full_name}.")
+        status = js_str(emp.get("status") or "").upper()
+        if status in INACTIVE_EMPLOYEE_STATUSES:
+            errors.append(f"This employee is not active (status: {status}).")
+        if emp["_id"] == user.get("employeeId"):
+            errors.append("You cannot change your own shift. Another HR / admin user has to do it.")
+    if code and code_count[_norm(code)] > 1:
+        errors.append(f"Employee code '{code}' appears more than once in the file.")
+
+    shift = by_shift.get(_norm(shift_text))
+    if not shift_text:
+        errors.append("Shift name is required.")
+    elif not shift:
+        errors.append(f"No shift found called '{shift_text}'.")
+    elif _is_paused(shift):
+        errors.append(f"Shift '{shift.get('name')}' is paused and cannot be assigned.")
+    return emp, shift, errors
+
+
+@router.post("/shifts/bulk-assign")
+async def bulk_assign_shifts(request: Request, user: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
+    """rows: [{row, employeeCode, employeeName?, shift}]. Every row is checked and reported. With
+    dryRun nothing is saved; otherwise the valid rows are saved and the wrong ones are skipped."""
+    body = await read_body(request)
+    rows = body.get("rows")
+    if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+        raise ApiError(400, "The file has no rows.")
+    if len(rows) > MAX_BULK_SHIFT_ROWS:
+        raise ApiError(400, f"At most {MAX_BULK_SHIFT_ROWS} rows can be uploaded at once (file has {len(rows)}).")
+    dry_run = body.get("dryRun") is True
+
+    by_code = {_norm(e.get("employeeCode")): e for e in db_store.employees.values() if e.get("employeeCode")}
+    # Exact name, code or full label only: guessing from a partial name could assign the wrong shift.
+    # An active shift wins over a paused one, and a name wins over a code.
+    by_shift: dict = {}
+    ordered = sorted(db_store.shifts.values(), key=_is_paused)
+    for text_of in (lambda x: x.get("name"), _shift_label, lambda x: x.get("code")):
+        for x in ordered:
+            if _norm(text_of(x)):
+                by_shift.setdefault(_norm(text_of(x)), x)
+    code_count: dict = {}
+    for r in rows:
+        key = _norm(r.get("employeeCode"))
+        code_count[key] = code_count.get(key, 0) + 1
+
+    results, pairs = [], []
+    counts = {"VALID": 0, "UPDATED": 0, "UNCHANGED": 0, "FAILED": 0}
+    for i, r in enumerate(rows):
+        emp, shift, errors = _check_shift_row(r, user, by_code, by_shift, code_count)
+        if errors:
+            status = "FAILED"
+        elif emp.get("shift") == _shift_label(shift):
+            status = "UNCHANGED"
+        else:
+            status = "VALID" if dry_run else "UPDATED"
+            pairs.append((emp["_id"], shift))
+        counts[status] += 1
+        name = f"{emp.get('firstName') or ''} {emp.get('lastName') or ''}".strip() if emp and not errors else r.get("employeeName")
+        results.append({"row": r.get("row") or i + 2, "employeeCode": js_str(r.get("employeeCode") or ""), "employeeName": js_str(name or ""),
+                        "shift": shift.get("name") if shift else js_str(r.get("shift") or ""), "status": status, "errors": errors})
+
+    summary = {"totalRows": len(rows), "valid": len(rows) - counts["FAILED"], "updated": counts["UPDATED"],
+               "unchanged": counts["UNCHANGED"], "failed": counts["FAILED"], "dryRun": dry_run}
+    if not dry_run:
+        changes = [{"employeeId": emp_id, "oldShift": db_store.employees[emp_id].get("shift"), "newShift": _shift_label(shift)}
+                   for emp_id, shift in pairs]
+        audit(user, "SHIFTS_BULK_ASSIGNED", "ATTENDANCE", "ShiftUpload", f"shift_upload_{now_ms()}", {**summary, "changes": changes})
+        await _assign_shifts(pairs)
+    return {"success": True, "summary": summary, "results": results}
+
+
 @router.put("/shifts/{shift_id}")
 async def update_shift(shift_id: str, request: Request, _: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
     body = await read_body(request)
+    body.pop("currentEmployeeIds", None)  # computed on read, never stored
+    existing = db_store.shifts.get(shift_id)
+    # Pausing and resuming have their own rules, so an edit must not do either.
+    if existing and _is_paused(existing):
+        raise ApiError(400, "This shift is paused. Resume it before editing.")
+    if body.get("status") not in (None, "ACTIVE") or body.get("isActive") is False:
+        raise ApiError(400, "Use Pause Shift to pause a shift.")
     updated = db_store.update_shift(shift_id, body)
     if not updated:
         raise ApiError(404, "Shift not found.")
@@ -303,14 +486,14 @@ async def update_shift(shift_id: str, request: Request, _: dict = Depends(requir
 
 
 @router.post("/shifts/{shift_id}/pause")
-@router.post("/shifts/{shift_id}/end")
 async def pause_shift(shift_id: str, request: Request, user: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
     body = await read_body(request)
-    effective = js_str(body.get("effectiveDate") or "").strip() or today_str()
-    paused = db_store.end_shift(shift_id, body.get("reason"), user.get("email") or "Administrator", effective_date=effective)
+    effective = _effective_date(body)
+    _ensure_can_pause(shift_id)
+    paused = db_store.pause_shift(shift_id, body.get("reason"), user.get("email") or "Administrator", effective_date=effective)
     if not paused:
         raise ApiError(404, "Shift not found.")
-    return {"success": True, "message": f"Shift paused (effective {effective}) and kept in shift history.", "shift": paused}
+    return {"success": True, "message": f"Shift paused (effective {effective}).", "shift": paused}
 
 
 @router.post("/shifts/{shift_id}/resume")
@@ -319,21 +502,16 @@ async def resume_shift(shift_id: str, request: Request, user: dict = Depends(req
     shift = db_store.shifts.get(shift_id)
     if not shift:
         raise ApiError(404, "Shift not found.")
-    if shift.get("status") != "PAUSED" and shift.get("isActive") is not False:
+    if not _is_paused(shift):
         raise ApiError(400, "Only a paused shift can be resumed.")
-    effective = js_str(body.get("effectiveDate") or "").strip() or today_str()
-    paused_on = js_str(shift.get("pauseEffectiveDate") or "").strip()
-    if paused_on and effective == paused_on:
-        raise ApiError(400, "A shift cannot be resumed on the same day it was paused. Choose a later date.")
-    if paused_on and effective < paused_on:
-        raise ApiError(400, "The resume date cannot be before the pause date.")
+    effective = _effective_date(body)
+    # Resuming re-activates the shift immediately, so check the day it is done on as well as the
+    # chosen date; otherwise picking tomorrow's date would bring it back today.
+    paused_day = _office_day(shift.get("pausedAt"))
+    if paused_day and _office_today() <= paused_day:
+        raise ApiError(400, "A shift cannot be resumed on the same day it was paused. Try again tomorrow.")
+    paused_from = max(paused_day, js_str(shift.get("pauseEffectiveDate") or "").strip())
+    if paused_from and effective <= paused_from:
+        raise ApiError(400, f"The resume date must be after the pause date ({paused_from}).")
     resumed = db_store.resume_shift(shift_id, effective, user.get("email") or "Administrator")
     return {"success": True, "message": f"Shift resumed, effective {effective}.", "shift": resumed}
-
-
-@router.delete("/shifts/{shift_id}")
-async def delete_shift(shift_id: str, user: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
-    paused = db_store.end_shift(shift_id, "Paused by admin action", user.get("email") or "Administrator")
-    if not paused:
-        raise ApiError(404, "Shift not found.")
-    return {"success": True, "message": "Shift paused and kept in history.", "shift": paused}

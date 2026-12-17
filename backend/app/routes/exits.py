@@ -47,6 +47,14 @@ INACTIVE = ("INACTIVE", "TERMINATED", "EXITED", "ABSCONDED")
 
 # ------------------------------------------------------------------ helpers
 
+_MONTH_NAMES = ["", "January", "February", "March", "April", "May", "June",
+                "July", "August", "September", "October", "November", "December"]
+
+
+def _month_label_full(d: date) -> str:
+    return f"{_MONTH_NAMES[d.month]} {d.year}"
+
+
 def _name(person: Optional[dict]) -> str:
     person = person or {}
     return f"{person.get('firstName', '')} {person.get('lastName', '')}".strip()
@@ -640,6 +648,87 @@ async def disburse_settlement(sep_id: str, request: Request, user: dict = Depend
     })
     deactivate_due_exits()
     return {"success": True, "settlement": _with_permissions(sep, user), "emails": mail}
+
+
+@router.get("/full-final/{sep_id}/report")
+async def fnf_report(sep_id: str, user: dict = Depends(require_role(*EXIT_VIEW_ROLES, *SETTLEMENT_ROLES, "AUDITORS"))):
+    """Assemble the Provisional Full & Final Settlement report: the employee header, the
+    settlement statement (earnings / deductions / net), the cumulative FY salary and a
+    provisional income-tax summary. Available once the exit has final approval."""
+    sep = modules_store.fullFinalSettlements.get(sep_id)
+    if not sep:
+        raise ApiError(404, "Exit record not found.")
+    if sep.get("status") not in APPROVED:
+        raise ApiError(400, "The settlement report is available once the exit has final approval.")
+
+    emp = db_store.employees.get(sep.get("employeeId") or "") or {}
+    stat = emp.get("statutory") or {}
+    bank = emp.get("bankInfo") or {}
+    comps = dict(sep.get("settlementComponents") or {})
+    fnf = sep.get("fnf") or {}
+
+    try:
+        lwd = date.fromisoformat(sep["lastWorkingDay"])
+        working_days = lwd.day
+        fnf_month = _month_label_full(lwd)
+        prev_month = _month_label_full(date(lwd.year if lwd.month > 1 else lwd.year - 1, lwd.month - 1 or 12, 1))
+    except (ValueError, KeyError):
+        working_days, fnf_month, prev_month = 0, "", ""
+
+    earnings = [
+        {"label": "Salary for worked days (final month)", "amount": round(comps.get("unpaidSalary") or 0)},
+        {"label": f"Leave encashment ({comps.get('leaveEncashmentDays') or 0} days)", "amount": round(comps.get("leaveEncashmentAmount") or 0)},
+        {"label": "Gratuity", "amount": round(comps.get("gratuity") or 0)},
+        {"label": "Bonus / incentive", "amount": round(comps.get("bonusOrIncentive") or 0)},
+    ]
+    deductions = [
+        {"label": f"Notice pay shortfall ({max(0, int(sep.get('noticePeriodDays') or 0) - int(sep.get('noticeServedDays') or 0))} days)",
+         "amount": round(comps.get("noticePayShortfallDeduction") or 0)},
+        {"label": "Asset recovery", "amount": round(comps.get("assetRecovery") or 0)},
+        {"label": "Loan / advance recovery", "amount": round(comps.get("loanRecovery") or 0)},
+        {"label": comps.get("otherDeductionsNote") or "Other deductions", "amount": round(comps.get("otherDeductions") or 0)},
+    ]
+    gross_earnings = sum(e["amount"] for e in earnings)
+    total_deductions = sum(d["amount"] for d in deductions)
+    net_payable = round(comps.get("totalPayable") if comps.get("totalPayable") is not None else gross_earnings - total_deductions)
+
+    # Cumulative FY salary + provisional income-tax summary (reuse the payroll preview)
+    monthly, tax = None, None
+    try:
+        from app.routes.payroll import income_tax_preview
+        from app.utils.payroll_engine import annual_tax, TAX
+        preview = await income_tax_preview(sep.get("employeeId") or "", user)
+        monthly = {"fy": preview["fy"], "months": preview["months"], "components": preview["components"]}
+        regime = preview.get("regime") or "NEW"
+        annual_gross = round(sum((c.get("total") or 0) for c in preview["components"]) + (preview.get("previousEmployerGross") or 0))
+        std = TAX["stdDeductionNew"] if regime != "OLD" else TAX["stdDeductionOld"]
+        taxable = max(0, round(annual_gross - std))
+        tax = {"regime": regime, "annualGross": annual_gross, "standardDeduction": std,
+               "taxableIncome": taxable, "totalTax": round(annual_tax(taxable, regime))}
+    except Exception:  # noqa: BLE001 - the report must still render if payroll data is incomplete
+        monthly, tax = None, None
+
+    org = db_store.organizations.get(next(iter(db_store.organizations), None) or "") or {}
+    return {
+        "company": {"name": org.get("name") or "Greenticker", "address": org.get("address") or ""},
+        "employee": {
+            "employeeNumber": sep.get("employeeCode") or "", "name": sep.get("employeeName") or _name(emp),
+            "dateJoined": emp.get("joiningDate") or "", "department": sep.get("department") or "",
+            "designation": emp.get("designation") or "", "paymentMode": "Bank Transfer" if bank.get("accountNumber") else "—",
+            "uan": stat.get("uanNumber") or stat.get("uanMasked") or "", "pfNumber": stat.get("pfAccountNumber") or "",
+            "pan": stat.get("panNumber") or stat.get("panMasked") or "", "dateOfLeaving": sep.get("lastWorkingDay") or "",
+            "settlementDate": fnf.get("paidOn") or today_str(),
+        },
+        "details": {
+            "workingDays": working_days, "lossOfPayDays": 0, "leaveEncashmentDays": comps.get("leaveEncashmentDays") or 0,
+            "lastSalaryProcessed": prev_month, "fnfProcessed": fnf_month,
+        },
+        "earnings": earnings, "deductions": deductions,
+        "totals": {"grossEarnings": gross_earnings, "totalDeductions": total_deductions, "netPayable": net_payable},
+        "status": sep.get("status"), "paidOn": fnf.get("paidOn"), "paymentReference": fnf.get("paymentReference"),
+        "preparedBy": fnf.get("preparedBy"), "paidBy": fnf.get("paidBy"),
+        "monthly": monthly, "tax": tax, "generatedOn": now_iso(),
+    }
 
 
 @router.get("/exits/cron")

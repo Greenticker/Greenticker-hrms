@@ -156,7 +156,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
           { id: 'attendance', label: isEmployee ? 'My Attendance' : 'Attendance', icon: Clock, roles: ALL_ENTERPRISE_ROLES },
           {
             id: 'shifts',
-            label: 'Shifts & Timesheets',
+            label: 'Shifts',
             icon: CalendarClock,
             roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'ADMIN', 'MANAGER'],
           },

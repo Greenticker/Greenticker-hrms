@@ -45,6 +45,19 @@ export interface AttendanceStats {
   totalWorkedHours: number;
 }
 
+export interface ShiftUploadRow {
+  /** Row number in the uploaded file, so errors point at the right row */
+  row: number;
+  employeeCode: string;
+  employeeName: string;
+  shift: string;
+}
+
+export interface ShiftUploadResult {
+  summary: { totalRows: number; valid: number; updated: number; unchanged: number; failed: number; dryRun: boolean };
+  results: (ShiftUploadRow & { status: 'VALID' | 'UPDATED' | 'UNCHANGED' | 'FAILED'; errors: string[] })[];
+}
+
 export interface Shift {
   _id: string;
   name: string;
@@ -57,16 +70,16 @@ export interface Shift {
   isNightShift: boolean;
   departments: string[];
   isActive: boolean;
-  status?: 'ACTIVE' | 'ENDED' | 'PAUSED';
+  status?: 'ACTIVE' | 'PAUSED';
   pauseEffectiveDate?: string;
+  pausedAt?: string;
   pausedBy?: string;
   pauseReason?: string;
   resumeEffectiveDate?: string;
-  endedAt?: string;
-  endedBy?: string;
-  endReason?: string;
   assignedEmployeeIds?: string[];
   assignedEmployees?: string[];
+  /** Working employees on this shift right now (computed by the API; a shift with any cannot be paused) */
+  currentEmployeeIds?: string[];
   createdAt: string;
   /** FIXED, or ROTATIONAL: cycles through rotationShiftIds every rotateEveryDays days */
   type?: 'FIXED' | 'ROTATIONAL';

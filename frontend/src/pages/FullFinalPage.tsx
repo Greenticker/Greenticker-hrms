@@ -1,9 +1,199 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import { modulesService } from '../services/modulesService';
-import { FullFinalSettlement } from '../types/modules';
-import { CheckCircle2, Clock, Wallet, Banknote, Landmark, AlertCircle, Calculator, Sparkles, X, UserX } from 'lucide-react';
+import { FullFinalSettlement, FnfReport } from '../types/modules';
+import { CheckCircle2, Clock, Wallet, Banknote, Landmark, AlertCircle, Calculator, Sparkles, X, UserX, FileDown } from 'lucide-react';
 
 const inr = (n: number | undefined) => `${(n || 0) < 0 ? '−' : ''}₹${Math.abs(n || 0).toLocaleString('en-IN')}`;
+
+// ----------------------------------------------------------- F&F report (PDF)
+const rupee = (n: number | undefined) => (n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const dmy = (iso?: string | null) =>
+  iso ? new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+
+function amountInWords(num: number): string {
+  const n = Math.round(Math.abs(num));
+  if (n === 0) return 'Rupees Zero Only';
+  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve',
+    'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
+  const two = (x: number): string => (x < 20 ? ones[x] : `${tens[Math.floor(x / 10)]}${x % 10 ? ' ' + ones[x % 10] : ''}`);
+  const three = (x: number): string => (x >= 100 ? `${ones[Math.floor(x / 100)]} Hundred${x % 100 ? ' ' + two(x % 100) : ''}` : two(x));
+  const parts: string[] = [];
+  const crore = Math.floor(n / 10000000);
+  const lakh = Math.floor((n % 10000000) / 100000);
+  const thousand = Math.floor((n % 100000) / 1000);
+  const rest = n % 1000;
+  if (crore) parts.push(`${three(crore)} Crore`);
+  if (lakh) parts.push(`${two(lakh)} Lakh`);
+  if (thousand) parts.push(`${two(thousand)} Thousand`);
+  if (rest) parts.push(three(rest));
+  return `Rupees ${parts.join(' ').trim()} Only`;
+}
+
+function fnfReportPdf(r: FnfReport): jsPDF {
+  const doc = new jsPDF();
+  const W = doc.internal.pageSize.getWidth();
+  const net = r.totals.netPayable;
+
+  // --- Page 1 header
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.text(r.company.name || 'Company', W / 2, 16, { align: 'center' });
+  if (r.company.address) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.text(r.company.address, W / 2, 21, { align: 'center' });
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.text('PROVISIONAL FULL & FINAL SETTLEMENT', W / 2, 28, { align: 'center' });
+
+  const e = r.employee;
+  autoTable(doc, {
+    startY: 33,
+    theme: 'grid',
+    styles: { fontSize: 8, cellPadding: 1.4 },
+    body: [
+      [`Employee Number: ${e.employeeNumber}`, `Date Joined: ${dmy(e.dateJoined)}`],
+      [`Name: ${e.name}`, `Date Of Leaving: ${dmy(e.dateOfLeaving)}`],
+      [`Department: ${e.department || '—'}`, `Settlement Date: ${dmy(e.settlementDate)}`],
+      [`Designation: ${e.designation || '—'}`, `Payment Mode: ${e.paymentMode || '—'}`],
+      [`UAN: ${e.uan || '—'}`, `PF Number: ${e.pfNumber || '—'}`],
+      [`PAN Number: ${e.pan || '—'}`, ''],
+    ],
+  });
+
+  const d = r.details;
+  autoTable(doc, {
+    startY: (doc as any).lastAutoTable.finalY + 3,
+    head: [['SETTLEMENT DETAILS', '']],
+    theme: 'grid',
+    styles: { fontSize: 8, cellPadding: 1.4 },
+    headStyles: { fillColor: [241, 245, 249], textColor: 20, fontStyle: 'bold' },
+    body: [
+      [`Working Days: ${d.workingDays}`, `Loss of Pay Days: ${d.lossOfPayDays}`],
+      [`Leave Encashment Days: ${d.leaveEncashmentDays}`, `Last Salary Processed: ${d.lastSalaryProcessed || '—'}`],
+      [`F&F Processed: ${d.fnfProcessed || '—'}`, ''],
+    ],
+  });
+
+  const earnRows = r.earnings.filter((x) => x.amount).map((x) => [x.label, rupee(x.amount)]);
+  if (!earnRows.length) earnRows.push(['—', rupee(0)]);
+  autoTable(doc, {
+    startY: (doc as any).lastAutoTable.finalY + 3,
+    head: [['EARNINGS', 'Amount (INR)']],
+    body: [...earnRows, [{ content: 'Total Earnings (A)', styles: { fontStyle: 'bold' } }, { content: rupee(r.totals.grossEarnings), styles: { fontStyle: 'bold' } }]],
+    theme: 'grid',
+    styles: { fontSize: 8, cellPadding: 1.6 },
+    columnStyles: { 1: { halign: 'right' } },
+    headStyles: { fillColor: [241, 245, 249], textColor: 20, fontStyle: 'bold' },
+  });
+
+  const dedRows = r.deductions.filter((x) => x.amount).map((x) => [x.label, rupee(x.amount)]);
+  if (!dedRows.length) dedRows.push(['None', rupee(0)]);
+  autoTable(doc, {
+    startY: (doc as any).lastAutoTable.finalY + 3,
+    head: [['DEDUCTIONS & RECOVERIES', 'Amount (INR)']],
+    body: [...dedRows, [{ content: 'Total Deductions (B)', styles: { fontStyle: 'bold' } }, { content: rupee(r.totals.totalDeductions), styles: { fontStyle: 'bold' } }]],
+    theme: 'grid',
+    styles: { fontSize: 8, cellPadding: 1.6 },
+    columnStyles: { 1: { halign: 'right' } },
+    headStyles: { fillColor: [241, 245, 249], textColor: 20, fontStyle: 'bold' },
+  });
+
+  let y = (doc as any).lastAutoTable.finalY + 8;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.text(`${net < 0 ? 'Net Recoverable from Employee (B − A)' : 'Net Salary Payable (A − B)'} : INR ${rupee(Math.abs(net))}`, 14, y);
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(9);
+  doc.text(`(${amountInWords(net)})`, 14, y + 6);
+
+  y += 14;
+  if (r.paymentReference) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.text(`Paid on ${dmy(r.paidOn)}  ·  Reference: ${r.paymentReference}`, 14, y);
+    y += 6;
+  }
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(7.5);
+  doc.setTextColor(120);
+  doc.text(
+    doc.splitTextToSize(
+      'Note: This is a provisional Full & Final settlement statement. Figures are subject to final verification against payroll, statutory dues and company policy. This is a computer-generated document and does not require a signature.',
+      W - 28,
+    ),
+    14,
+    y,
+  );
+  doc.setTextColor(0);
+
+  // --- Page 2: cumulative monthly salary
+  if (r.monthly && r.monthly.components.length) {
+    doc.addPage();
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.text(`Cumulative Monthly Salary — FY ${r.monthly.fy}`, 14, 16);
+    const months = r.monthly.months;
+    autoTable(doc, {
+      startY: 22,
+      head: [['Particulars', ...months.map((m) => m.label), 'Total']],
+      body: r.monthly.components.map((c) => [
+        c.name,
+        ...months.map((m) => rupee(c.values[m.month] || 0)),
+        rupee(c.total),
+      ]),
+      theme: 'grid',
+      styles: { fontSize: 6.5, cellPadding: 1 },
+      columnStyles: { 0: { halign: 'left', cellWidth: 28 } },
+      headStyles: { fillColor: [241, 245, 249], textColor: 20, fontStyle: 'bold', fontSize: 6.5 },
+      didParseCell: (data) => {
+        if (data.column.index > 0) data.cell.styles.halign = 'right';
+      },
+    });
+  }
+
+  // --- Page 3: provisional income tax
+  if (r.tax) {
+    doc.addPage();
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(11);
+    doc.text('Provisional Income Tax Computation', 14, 16);
+    autoTable(doc, {
+      startY: 22,
+      head: [['Particulars', 'Amount (INR)']],
+      body: [
+        [`Tax regime`, r.tax.regime === 'OLD' ? 'Old regime' : 'New regime'],
+        ['Projected annual gross salary', rupee(r.tax.annualGross)],
+        ['Less: Standard deduction', rupee(r.tax.standardDeduction)],
+        [{ content: 'Taxable income', styles: { fontStyle: 'bold' } }, { content: rupee(r.tax.taxableIncome), styles: { fontStyle: 'bold' } }],
+        [{ content: 'Total tax payable (incl. cess)', styles: { fontStyle: 'bold' } }, { content: rupee(r.tax.totalTax), styles: { fontStyle: 'bold' } }],
+      ],
+      theme: 'grid',
+      styles: { fontSize: 8, cellPadding: 1.6 },
+      columnStyles: { 1: { halign: 'right' } },
+      headStyles: { fillColor: [241, 245, 249], textColor: 20, fontStyle: 'bold' },
+    });
+    const ty = (doc as any).lastAutoTable.finalY + 8;
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(7.5);
+    doc.setTextColor(120);
+    doc.text(
+      doc.splitTextToSize(
+        'Provisional tax, projected on the full-year salary with the standard deduction only. Chapter VI-A and other declared deductions, exemptions and prior-employer income are not applied here and may change the final liability.',
+        W - 28,
+      ),
+      14,
+      ty,
+    );
+    doc.setTextColor(0);
+  }
+
+  return doc;
+}
 const fmt = (iso?: string) =>
   iso ? new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
 
@@ -196,6 +386,21 @@ export const FullFinalPage: React.FC = () => {
   const [editing, setEditing] = useState<FullFinalSettlement | null>(null);
   const [paying, setPaying] = useState<FullFinalSettlement | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const downloadReport = async (fnf: FullFinalSettlement) => {
+    setDownloadingId(fnf._id);
+    setError(null);
+    try {
+      const report = await modulesService.getFnfReport(fnf._id);
+      fnfReportPdf(report).save(`FnF-${fnf.employeeCode || fnf.employeeName}.pdf`);
+    } catch (err: any) {
+      setNotice(null);
+      setError(err?.message || 'Could not generate the F&F report.');
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   useEffect(() => {
     const fetchFnF = async () => {
@@ -357,6 +562,14 @@ export const FullFinalPage: React.FC = () => {
                     </div>
                     <div className="flex items-center gap-3">
                       <span className="text-xl font-black text-emerald-600 font-mono">{inr(c.totalPayable)}</span>
+                      <button
+                        type="button"
+                        onClick={() => downloadReport(fnf)}
+                        disabled={downloadingId === fnf._id}
+                        className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                      >
+                        <FileDown className="w-3.5 h-3.5" /> {downloadingId === fnf._id ? 'Preparing…' : 'Download F&F report'}
+                      </button>
                       {fnf.permissions?.canSettle && (
                         <button type="button" onClick={() => setEditing(fnf)} className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer">
                           <Calculator className="w-3.5 h-3.5" /> {state === 'PREPARED' ? 'Edit figures' : 'Prepare settlement'}

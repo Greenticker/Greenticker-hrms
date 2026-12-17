@@ -12,7 +12,10 @@ import {
   ReferralStatus,
   Requisition,
 } from '../types/modules';
-import { Department, Employee } from '../types/employee';
+import { Department, Designation, Employee } from '../types/employee';
+import { EmployeeFormModal } from '../components/EmployeeFormModal';
+import { EmployeeFormValues } from '../components/EmployeeFormFields';
+import { DistributionBadges } from '../components/recruitment/DistributionBadges';
 import { canRead, canWrite, canWriteMaster, apiErrorMessages, isReadOnlyRole } from '../utils/access';
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from '../utils/uploadLimits';
 import {
@@ -219,7 +222,7 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
   const [referrals, setReferrals] = useState<Referral[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
-  const [designations, setDesignations] = useState<{ _id: string; title: string }[]>([]);
+  const [designations, setDesignations] = useState<Designation[]>([]);
   const [includeArchived, setIncludeArchived] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -249,10 +252,7 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
       .getDepartments()
       .then((r) => setDepartments(r.departments))
       .catch(() => {});
-    employeeService
-      .getDesignations()
-      .then((r) => setDesignations(r.designations.map((d: any) => ({ _id: d._id, title: d.title }))))
-      .catch(() => {});
+    employeeService.getDesignations().then((r) => setDesignations(r.designations)).catch(() => {});
     if (isRecruiter) {
       employeeService
         .getEmployees()
@@ -356,7 +356,6 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
   const [approving, setApproving] = useState<{ cand: JobCandidate; decision: 'APPROVED' | 'REJECTED' } | null>(null);
   const [approveComment, setApproveComment] = useState('');
   const [converting, setConverting] = useState<JobCandidate | null>(null);
-  const [convertForm, setConvertForm] = useState({ workEmail: '', panNumber: '', aadhaarNumber: '', department: '', joiningDate: '', phone: '' });
   const [rejecting, setRejecting] = useState<JobCandidate | null>(null);
   const [rejectForm, setRejectForm] = useState({ reason: '', notifyCandidate: true });
   const [withdrawing, setWithdrawing] = useState<JobCandidate | null>(null);
@@ -428,6 +427,15 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
       const res = await recruitmentService.publishRequisition(publishing._id, channels);
       closeAll();
       flash(`"${res.job.title}" published to ${channels.length} channel(s). It is now open for candidates.`);
+      await Promise.all([loadRequisitions(), loadJobs()]);
+    });
+  };
+
+  const handleCloseJob = (job: JobOpening) => {
+    if (!window.confirm(`Close "${job.title}"? It will be removed from the careers feed and a close-sync is sent to each job board.`)) return;
+    run(async () => {
+      const res = await recruitmentService.closeJob(job._id);
+      flash(`"${res.job.title}" closed. Board close-sync requested.`);
       await Promise.all([loadRequisitions(), loadJobs()]);
     });
   };
@@ -562,17 +570,27 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
     }
   };
 
-  const submitConvert = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!converting) return;
-    run(async () => {
-      const res = await recruitmentService.convertToEmployee(converting._id, convertForm);
-      closeAll();
-      flash(res.message);
-      await loadCandidates();
-      // Take HR straight to the new employee's profile to continue setup.
-      if (res.employee?._id && onSelectEmployee) onSelectEmployee(res.employee._id);
-    });
+  const submitConvert = async (values: EmployeeFormValues) => {
+    const { employee, invite } = await recruitmentService.convertToEmployee(converting!._id, values as unknown as Record<string, unknown>);
+    return { employee, invite };
+  };
+
+  const convertPrefill = (c: JobCandidate): Partial<EmployeeFormValues> => {
+    const [first = '', ...rest] = (c.fullName || '').trim().split(/\s+/);
+    const job = jobOf(c);
+    return {
+      firstName: first,
+      lastName: rest.join(' '),
+      personalEmail: c.email || '',
+      phone: c.phone || '',
+      department: job?.department || '',
+      designation: c.offer?.designation || c.jobTitle || '',
+      reportingManagerId: job?.hiringManagerId || '',
+      joiningDate: c.offer?.joiningDate || new Date().toISOString().split('T')[0],
+      ...(job?.type ? { employmentType: job.type } : {}),
+      location: c.offer?.location || '',
+      annualSalary: c.offer?.annualCtc || 0,
+    };
   };
 
   const submitWithdraw = (e: React.FormEvent) => {
@@ -596,7 +614,7 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
     }
     try {
       const res = await employeeService.createDesignation({ title: t });
-      setDesignations((prev) => [...prev, { _id: res.designation._id, title: res.designation.title }]);
+      setDesignations((prev) => [...prev, res.designation]);
       flash(`Designation "${t}" created and added to the master.`);
     } catch (err: any) {
       flash(err?.message || 'Could not create designation.', false);
@@ -849,7 +867,6 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
                   <button
                     onClick={() => {
                       setErrors([]);
-                      setConvertForm({ workEmail: '', panNumber: '', aadhaarNumber: '', department: job?.department || '', joiningDate: c.offer?.joiningDate || '', phone: c.phone || '' });
                       setConverting(c);
                     }}
                     className={actionBtn('bg-primary hover:bg-primary-hover text-white')}
@@ -995,7 +1012,11 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
               No requisitions yet.{canRaise ? ' Use "Raise requisition" to request a new position.' : ''}
             </div>
           ) : (
-            requisitions.map((r) => (
+            requisitions.map((r) => {
+              const linkedJob = r.status === 'PUBLISHED'
+                ? jobs.find((j) => j._id === r.jobId || j.requisitionId === r._id)
+                : undefined;
+              return (
               <div key={r._id} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs text-xs flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -1020,6 +1041,16 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
                       {r.reviewNote ? `: "${r.reviewNote}"` : ''}
                     </p>
                   )}
+                  {linkedJob && (
+                    <div className="pt-1.5">
+                      <DistributionBadges
+                        jobId={linkedJob._id}
+                        distribution={linkedJob.distribution}
+                        canManage={isRecruiter}
+                        onChange={(d) => setJobs((prev) => prev.map((j) => (j._id === linkedJob._id ? { ...j, distribution: d } : j)))}
+                      />
+                    </div>
+                  )}
                 </div>
                 <div className="flex gap-2 shrink-0">
                   {isApprover && r.status === 'PENDING_APPROVAL' && isOwnRequisition(r) && (
@@ -1040,9 +1071,15 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
                       <Globe className="w-3.5 h-3.5" /> Publish job
                     </button>
                   )}
+                  {isRecruiter && linkedJob && linkedJob.status === 'OPEN' && (
+                    <button onClick={() => handleCloseJob(linkedJob)} className={actionBtn('bg-white border border-rose-200 text-rose-700 hover:bg-rose-50')}>
+                      <Lock className="w-3.5 h-3.5" /> Close job
+                    </button>
+                  )}
                 </div>
               </div>
-            ))
+              );
+            })
           )}
         </div>
       )}
@@ -1655,47 +1692,21 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
       )}
 
       {converting && (
-        <Modal title="Convert to employee" subtitle="Creates the Core HR record from the candidate and offer details." onClose={closeAll} wide>
-          <form onSubmit={submitConvert} className="space-y-3 text-xs">
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-2 gap-x-4 gap-y-1 text-slate-600">
-              <span>Name: <b>{converting.fullName}</b></span>
-              <span>Personal e-mail: <b>{converting.email}</b></span>
-              <span>Designation: <b>{converting.offer?.designation}</b></span>
-              <span>CTC: <b>{inr(converting.offer?.annualCtc)}</b></span>
-              <span>Reporting to: <b>{jobOf(converting)?.hiringManagerName || converting.offer?.reportingTo || '—'}</b></span>
-              <span>Offer: <b>v{converting.offer?.version || 1} accepted</b></span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Field label="Work e-mail (login) *">
-                <input required type="email" value={convertForm.workEmail} onChange={(e) => setConvertForm({ ...convertForm, workEmail: e.target.value })} className={inputCls} />
-              </Field>
-              <Field label="Date of joining *">
-                <input required type="date" value={convertForm.joiningDate} onChange={(e) => setConvertForm({ ...convertForm, joiningDate: e.target.value })} className={inputCls} />
-              </Field>
-              <Field label="Department *">
-                <select required value={convertForm.department} onChange={(e) => setConvertForm({ ...convertForm, department: e.target.value })} className={inputCls}>
-                  <option value="">Select...</option>
-                  {departments.map((d) => (
-                    <option key={d._id} value={d.name}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Mobile *">
-                <input required value={convertForm.phone} onChange={(e) => setConvertForm({ ...convertForm, phone: e.target.value })} className={inputCls} />
-              </Field>
-              <Field label="PAN *">
-                <input required maxLength={10} value={convertForm.panNumber} onChange={(e) => setConvertForm({ ...convertForm, panNumber: e.target.value.toUpperCase() })} className={`${inputCls} font-mono uppercase`} placeholder="ABCDE1234F" />
-              </Field>
-              <Field label="Aadhaar *">
-                <input required inputMode="numeric" maxLength={14} value={convertForm.aadhaarNumber} onChange={(e) => setConvertForm({ ...convertForm, aadhaarNumber: e.target.value })} className={`${inputCls} font-mono`} />
-              </Field>
-            </div>
-            <Errors errors={errors} />
-            <Footer onCancel={closeAll} busy={busy} label="Create employee" />
-          </form>
-        </Modal>
+        <EmployeeFormModal
+          key={converting._id}
+          title="Convert to employee"
+          subtitle={`${converting.fullName} · offer v${converting.offer?.version || 1} accepted`}
+          submitLabel="Submit"
+          initial={convertPrefill(converting)}
+          onSubmit={submitConvert}
+          onClose={closeAll}
+          onDone={(employee) => {
+            closeAll();
+            void loadCandidates();
+            // Take HR straight to the new employee's profile to continue setup.
+            onSelectEmployee?.(employee._id);
+          }}
+        />
       )}
 
       {rejecting && (

@@ -1,5 +1,7 @@
 import { request, api, API_BASE, getAuthToken, ApiError } from './api';
-import { JobCandidate, JobOpening, MyInterview, OfferVersion, Requisition } from '../types/modules';
+import { JobBoardStatus, JobCandidate, JobOpening, MyInterview, OfferVersion, Requisition } from '../types/modules';
+import { Employee } from '../types/employee';
+import { InviteInfo } from '../types/onboardingQueue';
 
 async function download(path: string, fileName: string): Promise<void> {
   const token = getAuthToken();
@@ -47,6 +49,16 @@ export const recruitmentService = {
 
   getJobs: () => request<{ jobs: JobOpening[] }>('/recruitment/jobs'),
 
+  // Job-board distribution (LinkedIn / Indeed / Naukri)
+  getJobDistribution: (jobId: string) =>
+    request<{ distribution: Record<string, JobBoardStatus>; publishedChannels: string[] }>(`/recruitment/jobs/${jobId}/distribution`),
+  retryDistribution: (jobId: string, board: string) =>
+    post<{ success: boolean; distribution: Record<string, JobBoardStatus> }>(`/recruitment/jobs/${jobId}/distribution/${board}/retry`),
+  getDistributionPayload: (jobId: string, board: string) =>
+    request<{ board: string; payload: Record<string, unknown>; status: string; actionItem?: string }>(`/recruitment/jobs/${jobId}/distribution/${board}/payload`),
+  closeJob: (jobId: string) =>
+    post<{ success: boolean; job: JobOpening; distribution: Record<string, JobBoardStatus> }>(`/recruitment/jobs/${jobId}/close`),
+
   // Candidates
   getCandidates: (params?: { jobId?: string; includeArchived?: boolean }) => {
     const q = new URLSearchParams();
@@ -90,8 +102,8 @@ export const recruitmentService = {
     post<{ success: boolean; candidate: JobCandidate }>(`/recruitment/candidates/${id}/offer/respond`, { response, comment }),
   withdrawOffer: (id: string, justification: string) =>
     post<{ success: boolean; candidate: JobCandidate; message: string }>(`/recruitment/candidates/${id}/offer/withdraw`, { justification }),
-  convertToEmployee: (id: string, data: Record<string, string>) =>
-    post<{ success: boolean; candidate: JobCandidate; message: string; employee?: { _id: string } }>(`/recruitment/candidates/${id}/convert-to-employee`, data),
+  convertToEmployee: (id: string, data: Record<string, unknown>) =>
+    post<{ success: boolean; candidate: JobCandidate; message: string; employee: Employee; invite: InviteInfo }>(`/recruitment/candidates/${id}/convert-to-employee`, data),
   reject: (id: string, reason: string, notifyCandidate: boolean) =>
     post<{ success: boolean; candidate: JobCandidate; message: string }>(`/recruitment/candidates/${id}/reject`, {
       reason,

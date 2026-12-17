@@ -27,6 +27,8 @@ from app.auth.module_access import can_read, can_write
 from app.auth.security import require_auth, require_role
 from app.errors import ApiError
 from app.routes.common import RESUMES, audit, issue_invite, read_body, read_fields_and_files, save_upload, stored_file_response
+from app.services.job_boards import EXTERNAL_BOARDS, publisher
+from app.services.job_boards.base import job_to_payload
 from app.services.mailer import build_interview_email, build_offer_email, build_offer_phase_email, build_rejection_email, send_mail, sender_address
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
@@ -350,6 +352,8 @@ async def publish_requisition(req_id: str, request: Request, user: dict = Depend
     }
     job = {k: v for k, v in job.items() if v is not None}
     modules_store.jobOpenings[job_id] = job
+    # Fan out to external job boards (LinkedIn / Indeed / Naukri) in the background.
+    publisher.distribute(job, channels)
     r["status"] = "PUBLISHED"
     r["jobId"] = job_id
     _history(r, "PUBLISHED", user, ", ".join(channels))
@@ -418,10 +422,75 @@ async def create_job(request: Request, user: dict = Depends(require_auth)):
         "salaryBandMin": num(body.get("salaryBandMin")) if truthy(body.get("salaryBandMin")) else None,
         "salaryBandMax": num(body.get("salaryBandMax")) if truthy(body.get("salaryBandMax")) else None,
     }
+    channels = [c for c in (body.get("channels") or ["CAREERS_PAGE"]) if c in PUBLISH_CHANNELS] or ["CAREERS_PAGE"]
+    job["publishedChannels"] = channels
+    job["publishedAt"] = now_iso()
     job = {k: v for k, v in job.items() if v is not None}
     modules_store.jobOpenings[job_id] = job
-    audit(user, "JOB_CREATED", "RECRUITMENT", "Job", job_id, {"title": job["title"]})
+    publisher.distribute(job, channels)
+    audit(user, "JOB_CREATED", "RECRUITMENT", "Job", job_id, {"title": job["title"], "channels": channels})
     return JSONResponse({"success": True, "job": job}, status_code=201)
+
+
+# ---------------------------------------------------- job-board distribution
+
+def _job_or_404(job_id: str) -> dict:
+    job = modules_store.jobOpenings.get(job_id)
+    if not job:
+        raise ApiError(404, "Job opening not found.")
+    return job
+
+
+@router.get("/recruitment/jobs/{job_id}/distribution")
+async def job_distribution(job_id: str, user: dict = Depends(require_auth)):
+    if not _can_read_pipeline(user):
+        raise ApiError(403, "Access denied.")
+    job = _job_or_404(job_id)
+    return {"distribution": job.get("distribution") or {}, "publishedChannels": job.get("publishedChannels") or []}
+
+
+@router.post("/recruitment/jobs/{job_id}/distribution/{board}/retry")
+async def retry_distribution(job_id: str, board: str, user: dict = Depends(require_auth)):
+    if not _is_recruiter(user):
+        raise ApiError(403, "Only HR can retry job distribution.")
+    if board not in EXTERNAL_BOARDS.values():
+        raise ApiError(404, "Unknown job board.")
+    job = _job_or_404(job_id)
+    dist = publisher.retry(job, board)
+    audit(user, "JOB_DISTRIBUTION_RETRIED", "RECRUITMENT", "Job", job_id, {"board": board})
+    return {"success": True, "distribution": dist}
+
+
+@router.get("/recruitment/jobs/{job_id}/distribution/{board}/payload")
+async def distribution_payload(job_id: str, board: str, user: dict = Depends(require_auth)):
+    """The ready-to-post payload for a manual board (e.g. Naukri)."""
+    if not _can_read_pipeline(user):
+        raise ApiError(403, "Access denied.")
+    if board not in EXTERNAL_BOARDS.values():
+        raise ApiError(404, "Unknown job board.")
+    job = _job_or_404(job_id)
+    record = (job.get("distribution") or {}).get(board) or {}
+    payload = record.get("payload") or job_to_payload(job, board)
+    return {"board": board, "payload": payload, "status": record.get("status"), "actionItem": record.get("actionItem")}
+
+
+@router.post("/recruitment/jobs/{job_id}/close")
+async def close_job(job_id: str, request: Request, user: dict = Depends(require_auth)):
+    """Close a job and sync the closure to every board it was distributed to."""
+    if not _is_recruiter(user):
+        raise ApiError(403, "Only HR can close job openings.")
+    job = _job_or_404(job_id)
+    job["status"] = "CLOSED"
+    job["published"] = False
+    job["closedAt"] = now_iso()
+    job["closedBy"] = _name(user)
+    dist = publisher.close_sync(job)
+    if job.get("requisitionId"):
+        r = modules_store.requirements.get(job["requisitionId"])
+        if r:
+            _history(r, "CLOSED", user, "Job closed and board sync requested")
+    audit(user, "JOB_CLOSED", "RECRUITMENT", "Job", job_id, {"title": job.get("title")})
+    return {"success": True, "job": job, "distribution": dist}
 
 
 # --------------------------------------------------------------- candidates
@@ -1116,18 +1185,23 @@ async def convert_to_employee(cand_id: str, request: Request, user: dict = Depen
         "firstName": b.get("firstName") or first,
         "lastName": b.get("lastName") or last,
         "workEmail": b.get("workEmail"),
-        "personalEmail": cand.get("email"),
+        "personalEmail": b.get("personalEmail") or cand.get("email"),
         "phone": b.get("phone") or cand.get("phone"),
         "department": b.get("department") or job.get("department"),
+        "subdepartment": b.get("subdepartment"),
         "designation": b.get("designation") or offer.get("designation") or cand.get("jobTitle"),
         "joiningDate": b.get("joiningDate") or offer.get("joiningDate"),
-        "employmentType": job.get("type") or "FULL_TIME",
-        "annualSalary": offer.get("annualCtc"),
+        "employmentType": b.get("employmentType") or job.get("type") or "FULL_TIME",
+        "status": b.get("status"),
+        "probationMonths": b.get("probationMonths"),
+        "annualSalary": b.get("annualSalary") or offer.get("annualCtc"),
         "reportingManagerId": b.get("reportingManagerId") or job.get("hiringManagerId"),
         "location": b.get("location") or (offer.get("location") if (offer.get("location") or "").lower() in locs else None),
+        "shift": b.get("shift"),
+        "extension": b.get("extension"),
+        "grade": b.get("grade"),
         "panNumber": b.get("panNumber"),
         "aadhaarNumber": b.get("aadhaarNumber"),
-        "grade": b.get("grade"),
     }
     payload = {k: v for k, v in payload.items() if v not in (None, "")}
     clean, errors = _validate_new(payload, _identity_index())
@@ -1146,7 +1220,9 @@ async def convert_to_employee(cand_id: str, request: Request, user: dict = Depen
     })
     invite = await issue_invite(request, new_user, new_emp, user, False)
     return {"success": True, "candidate": _present_candidate(user, cand), "employee": new_emp, "invite": invite,
-            "message": f"{cand.get('fullName')} is now employee {new_emp['employeeCode']}. Onboarding invite sent to {invite.get('sentTo')}."}
+            "message": f"{cand.get('fullName')} is now employee {new_emp['employeeCode']}. "
+                       + (f"Onboarding invite sent to {invite.get('sentTo')}." if invite.get("emailStatus") == "SENT"
+                          else f"The onboarding invite could not be e-mailed to {invite.get('sentTo')}.")}
 
 
 # ------------------------------------------------------------ reject / archive

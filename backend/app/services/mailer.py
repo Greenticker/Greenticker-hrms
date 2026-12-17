@@ -86,7 +86,8 @@ def _smtp_send(host: str, port: int, secure: bool, user: str, password: str, fro
 
 
 async def send_mail(mail: dict) -> dict:
-    """mail: {to, subject, html, text, cc?}. Returns {delivered, simulated, messageId?, error?}."""
+    """mail: {to, subject, html, text, cc?}. Returns {delivered, simulated, messageId?, error?, failed?};
+    failed means a provider is configured but did not accept the mail."""
     mail_id = f"mail_{now_ms()}_{rand_int(1000)}"
     result = {"delivered": False, "simulated": True, "error": "Email simulated in outbox"}
 
@@ -128,14 +129,13 @@ async def send_mail(mail: dict) -> dict:
             if resp.status_code >= 400:
                 msg = data.get("message") if isinstance(data, dict) else None
                 msg = msg or json.dumps(data) or f"HTTP {resp.status_code}"
-                print("[mailer] Resend API error handled gracefully (simulating outbox delivery):", msg)
-                # Fallback to simulated delivery so app operations succeed without error
-                sent = {"delivered": True, "simulated": True, "messageId": f"sim_fallback_{mail_id}", "error": f"Resend API bypassed ({msg})"}
+                print("[mailer] Resend API error:", msg)
+                errors.append(f"Resend: {msg}")
             else:
                 sent = {"delivered": True, "simulated": False, "messageId": data.get("id")}
         except Exception as err:  # noqa: BLE001
-            print("[mailer] Resend send exception, falling back to outbox simulation:", err)
-            sent = {"delivered": True, "simulated": True, "messageId": f"sim_fallback_{mail_id}", "error": f"Resend API bypassed ({err})"}
+            print("[mailer] Resend send exception:", err)
+            errors.append(f"Resend: {err or type(err).__name__}")
 
     if not sent and _smtp_configured():
         port = int(os.environ.get("SMTP_PORT") or 587)
@@ -164,7 +164,7 @@ async def send_mail(mail: dict) -> dict:
         # captures it and the user action still succeeds.
         summary = " | ".join(errors) or "External provider failed"
         print("[mailer] Provider delivery failed, falling back to outbox simulation:", summary)
-        result = {"delivered": False, "simulated": True, "error": f"Simulated (Provider failed: {summary})"}
+        result = {"delivered": False, "simulated": True, "failed": True, "error": f"Simulated (Provider failed: {summary})"}
 
     stored = {k: v for k, v in mail.items() if k != "attachments"}
     if mail.get("attachments"):
@@ -365,6 +365,43 @@ If you were not expecting this email, you can safely ignore it.
 
 Warm regards,
 {hr_name}
+{company}"""
+    return {"subject": subject, "html": html, "text": text}
+
+
+def build_password_reset_email(d: dict) -> dict:
+    company = _company()
+    subject = f"Reset your {company} HRMS password"
+    expiry = ist_medium_short(d.get("expiresAt")) + " IST"
+    link = esc(d.get("resetLink"))
+    valid_hours = js_str(d.get("validForHours") or 2)
+
+    html = _shell(
+        "Reset your password",
+        f"""<p>Hi {esc(d.get('firstName'))},</p>
+<p>We received a request to reset the password for your <b>{esc(company)}</b> HRMS account. Click the button below to choose a new password.</p>
+<p style="margin:24px 0"><a href="{link}" style="background:#0f172a;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:8px;font-weight:bold;display:inline-block">Reset my password</a></p>
+<p style="font-size:12px;color:#475569">If the button does not work, copy and paste this link into your browser:<br/><a href="{link}" style="color:#0f172a;word-break:break-all">{link}</a></p>
+<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;margin:12px 0">
+{_KV_ROW.format(width="width:170px", k="Your login ID", v=esc(d.get('loginId')))}
+{_KV_ROW.format(width="", k="Link valid until", v=esc(expiry) + f" ({valid_hours} hours)")}
+</table>
+<p><b>This link is valid for {valid_hours} hours and can be used only once.</b></p>
+<p style="font-size:12px;color:#475569">If you did not request a password reset, you can safely ignore this email — your password will not change.</p>
+<p>Warm regards,<br/>{esc(company)}</p>""",
+    )
+    text = f"""Hi {js_str(d.get('firstName'))},
+
+We received a request to reset the password for your {company} HRMS account. Use the link below to choose a new password:
+
+{js_str(d.get('resetLink'))}
+
+Your login ID: {js_str(d.get('loginId'))}
+This link is valid for {valid_hours} hours (until {expiry}) and can be used only once.
+
+If you did not request a password reset, you can safely ignore this email — your password will not change.
+
+Warm regards,
 {company}"""
     return {"subject": subject, "html": html, "text": text}
 

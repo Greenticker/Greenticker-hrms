@@ -1,7 +1,6 @@
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse
 
 from app.auth.module_access import require_read, require_write
 from app.auth.security import require_auth, require_role
@@ -12,12 +11,11 @@ from app.routes.common import (
     get_app_base_url,
     issue_invite,
     read_body,
-    unusable_password_hash,
 )
 from app.services.mailer import build_onboarding_revision_email, send_mail
 from app.stores.db_store import db_store, merge
 from app.stores.invite_store import invite_store
-from app.utils.jsutil import date_ms, js_str, now_iso, now_ms, num, rand_int, s, truthy
+from app.utils.jsutil import date_ms, js_str, now_iso, now_ms, rand_int, s, truthy
 
 router = APIRouter()
 
@@ -322,148 +320,6 @@ async def onboarding_complete(request: Request, user: dict = Depends(require_aut
 
 # ---------------------------------------------------------------- HR side
 
-@router.post("/onboarding/employees")
-async def onboarding_create_employee(request: Request, actor: dict = Depends(require_write("self_onboarding"))):
-    body = await read_body(request)
-    first_name = body.get("firstName")
-    last_name = body.get("lastName")
-    work_email = body.get("workEmail")
-    personal_email = body.get("personalEmail")
-    phone = body.get("phone")
-    employee_code = body.get("employeeCode")
-    joining_date = body.get("joiningDate")
-    employment_type = body.get("employmentType")
-    department = body.get("department")
-    designation = body.get("designation")
-    location = body.get("location")
-    reporting_manager_id = body.get("reportingManagerId")
-
-    missing = []
-    if not _trim(first_name):
-        missing.append("firstName")
-    if not _trim(last_name):
-        missing.append("lastName")
-    if not _trim(employee_code):
-        missing.append("employeeCode")
-    if not truthy(joining_date):
-        missing.append("joiningDate")
-    if not _trim(department):
-        missing.append("department")
-    if not _trim(designation):
-        missing.append("designation")
-    if not _trim(location):
-        missing.append("location")
-    if missing:
-        raise ApiError(400, f"Required fields missing: {', '.join(missing)}.")
-
-    if employment_type not in ("INTERN", "FULL_TIME", "CONTRACT", "PART_TIME"):
-        raise ApiError(400, "Employee type must be FULL_TIME, INTERN, PART_TIME or CONTRACT.")
-
-    work_email_clean = js_str(work_email).strip().lower() if work_email else ""
-    if work_email_clean and db_store.find_user_by_email(work_email_clean):
-        raise ApiError(409, "An account with this work email already exists.")
-
-    code = js_str(employee_code).strip().upper()
-    if any((e.get("employeeCode") or "").upper() == code for e in db_store.employees.values()):
-        raise ApiError(409, f"Employee ID {code} is already in use.")
-
-    clean_personal = js_str(personal_email).strip().lower() if personal_email else ""
-    # Login ID is the employee code; the user's e-mail (for notifications) falls back to
-    # personal email, then the code, when no work email is given.
-    email = work_email_clean or clean_personal or code.lower()
-
-    reporting_manager_name = "General Assignment"
-    if reporting_manager_id:
-        mgr = db_store.get_employee_by_id(reporting_manager_id)
-        if mgr:
-            reporting_manager_name = f"{mgr.get('firstName')} {mgr.get('lastName')} ({mgr.get('designation')})"
-
-    clean_phone = js_str(phone).strip() if phone else ""
-
-    new_user = db_store.create_user({
-        "email": email,
-        "passwordHash": unusable_password_hash(),
-        "passwordPending": True,
-        "firstName": js_str(first_name).strip(),
-        "lastName": js_str(last_name).strip(),
-        "role": "EMPLOYEE",
-        "organizationId": actor.get("organizationId"),
-        "onboardingCompleted": False,
-        "onboardingStep": 1,
-        "isActive": True,
-    })
-
-    new_emp = db_store.create_employee({
-        "userId": new_user["_id"],
-        "organizationId": actor.get("organizationId"),
-        "employeeCode": code,
-        "firstName": new_user["firstName"],
-        "lastName": new_user["lastName"],
-        "gender": "",
-        "dob": "",
-        "bloodGroup": "",
-        "personalEmail": clean_personal,
-        "workEmail": work_email_clean or None,
-        "phone": clean_phone,
-        "department": js_str(department).strip(),
-        "designation": js_str(designation).strip(),
-        "reportingManagerId": reporting_manager_id or None,
-        "reportingManagerName": reporting_manager_name,
-        "joiningDate": joining_date,
-        "employmentType": employment_type,
-        "status": "PROBATION",
-        "shift": js_str(body.get("shift") or "").strip() or "Standard General (09:00 - 18:00)",
-        "location": js_str(location).strip(),
-        "annualSalary": num(body.get("annualSalary")) if truthy(body.get("annualSalary")) else None,
-        # maker-checker: whoever creates an employee may not approve that employee's payroll
-        "createdByUserId": actor["_id"],
-        "createdByName": _reviewer_name(actor),
-        "createdAt": now_iso(),
-    })
-
-    db_store.update_user(new_user["_id"], {"employeeId": new_emp["_id"]})
-
-    sub = ensure_onboarding_submission(new_user, new_emp)
-    sections = sub.get("sectionsData") or {}
-    db_store.update_onboarding_submission(sub["_id"], {
-        "status": "IN_PROGRESS",
-        "personalEmail": clean_personal,
-        "phone": clean_phone,
-        "sectionsData": {
-            **sections,
-            "core": {
-                **(sections.get("core") or {}),
-                "firstName": new_user["firstName"],
-                "lastName": new_user["lastName"],
-                "personalEmail": clean_personal,
-                "phone": clean_phone,
-            },
-            "employmentDetails": {
-                "employeeCode": code,
-                "joiningDate": joining_date,
-                "employmentType": employment_type,
-                "department": new_emp["department"],
-                "designation": new_emp["designation"],
-                "location": new_emp["location"],
-                "reportingManagerName": new_emp.get("reportingManagerName"),
-                "filledBy": _reviewer_name(actor),
-            },
-        },
-    })
-
-    audit(actor, "ONBOARDING_EMPLOYEE_CREATED", "ONBOARDING", "Employee", new_emp["_id"], {
-        "employeeCode": code,
-        "name": f"{new_user['firstName']} {new_user['lastName']}",
-        "department": new_emp["department"],
-    })
-
-    invite = await issue_invite(request, new_user, new_emp, actor, False)
-    return JSONResponse(
-        {"success": True, "employee": new_emp, "submissionId": sub["_id"], "loginId": code, "loginEmail": work_email_clean or code, "invite": invite},
-        status_code=201,
-    )
-
-
 @router.post("/onboarding/employees/{employee_id}/resend-invite")
 async def resend_invite(employee_id: str, request: Request, actor: dict = Depends(require_write("self_onboarding"))):
     emp = db_store.get_employee_by_id(employee_id)
@@ -511,9 +367,16 @@ async def onboarding_submission(sub_id: str, _: dict = Depends(require_read("sel
 
 @router.post("/onboarding/submissions/{sub_id}/verify")
 async def verify_submission(sub_id: str, user: dict = Depends(require_write("self_onboarding"))):
+    from app.routes.employees import identity_from_onboarding  # avoids a circular import
+
     sub = db_store.get_onboarding_submission_by_id(sub_id)
     if not sub:
         raise ApiError(404, "Submission not found.")
+
+    emp = db_store.get_employee_by_id(sub["employeeId"]) if sub.get("employeeId") else None
+    tax = (sub.get("sectionsData") or {}).get("incomeTax")
+    # Checked first, so nothing is approved when the PAN / Aadhaar cannot be used
+    statutory = identity_from_onboarding(emp, tax) if emp and isinstance(tax, dict) else None
 
     reviewer = _reviewer_name(user)
     now = now_iso()
@@ -534,10 +397,11 @@ async def verify_submission(sub_id: str, user: dict = Depends(require_write("sel
     if sub.get("userId"):
         db_store.update_user(sub["userId"], {"onboardingCompleted": True, "onboardingStep": ONBOARDING_TOTAL_STEPS})
 
-    if sub.get("employeeId"):
-        emp = db_store.get_employee_by_id(sub["employeeId"])
-        if emp and emp.get("status") == "PROBATION":
-            db_store.update_employee(sub["employeeId"], {"status": "ACTIVE"})
+    if emp:
+        if statutory and statutory != emp.get("statutory"):
+            db_store.update_employee(emp["_id"], {"statutory": statutory})
+        if emp.get("status") == "PROBATION":
+            db_store.update_employee(emp["_id"], {"status": "ACTIVE"})
 
     _push_notification(
         sub.get("userId"),

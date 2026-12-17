@@ -61,6 +61,16 @@ DEMO_ACCOUNTS = {
 }
 
 
+def upgrade_shift(shift: dict) -> None:
+    """Shifts used to be "ended"; they are only paused and resumed now. Converts an old record in place."""
+    ended = {k: shift.pop(k, None) for k in ("endedAt", "endedBy", "endReason")}
+    if shift.get("status") == "ENDED" or shift.get("isActive") is False:
+        shift["status"], shift["isActive"] = "PAUSED", False
+        for new, old in (("pausedAt", "endedAt"), ("pausedBy", "endedBy"), ("pauseReason", "endReason")):
+            if not shift.get(new) and ended[old]:
+                shift[new] = ended[old]
+
+
 class DbStore:
     def __init__(self) -> None:
         self.users: dict = seed_container("db", "users")
@@ -338,6 +348,12 @@ class DbStore:
             if (x.get("name") or "").lower() == n or (x.get("code") or "").lower() == n:
                 return x
 
+        # Full label as saved on the employee. Must win over the bare time window below, because
+        # two shifts can share the same hours.
+        for x in shifts:
+            if f"{x.get('name')} ({x.get('startTime')} - {x.get('endTime')})".lower() == n:
+                return x
+
         window = _WINDOW_RE.search(shift_name)
         if window:
             for x in shifts:
@@ -543,8 +559,8 @@ class DbStore:
         self.shifts[shift_id] = updated
         return updated
 
-    def end_shift(self, shift_id: str, reason: Optional[str] = None, ended_by: Optional[str] = None,
-                  effective_date: Optional[str] = None) -> Optional[dict]:
+    def pause_shift(self, shift_id: str, reason: Optional[str] = None, paused_by: Optional[str] = None,
+                    effective_date: Optional[str] = None) -> Optional[dict]:
         """Pause a shift (kept, not deleted) so it can be resumed later."""
         shift = self.shifts.get(shift_id)
         if not shift:
@@ -554,19 +570,15 @@ class DbStore:
             "status": "PAUSED",
             "isActive": False,
             "pausedAt": now_iso(),
-            "pausedBy": ended_by or "System Admin",
+            "pausedBy": paused_by or "System Admin",
             "pauseReason": reason or "Shift paused",
             "pauseEffectiveDate": effective_date or today_str(),
-            # keep legacy fields so existing history views still render
-            "endedAt": now_iso(),
-            "endedBy": ended_by or "System Admin",
-            "endReason": reason or "Shift paused",
         }
         self.shifts[shift_id] = updated
 
         self.log_audit({
             "userId": "usr_admin",
-            "userEmail": ended_by or "admin@zenith.com",
+            "userEmail": paused_by or "admin@zenith.com",
             "role": "ADMIN",
             "action": "PAUSE_SHIFT",
             "module": "WORKSHIFTS",
@@ -589,8 +601,6 @@ class DbStore:
             "resumedAt": now_iso(),
             "resumedBy": resumed_by or "System Admin",
             "resumeEffectiveDate": effective_date or today_str(),
-            "endedAt": None,
-            "endReason": None,
         }
         self.shifts[shift_id] = updated
         self.log_audit({
@@ -604,13 +614,6 @@ class DbStore:
             "details": {"shiftName": shift.get("name"), "code": shift.get("code"), "effectiveDate": effective_date or today_str()},
         })
         return updated
-
-    def delete_shift(self, shift_id: str) -> bool:
-        if shift_id not in self.shifts:
-            return False
-        # Instead of deleting, pause to preserve history
-        self.end_shift(shift_id, "Shift paused by administrator", "Admin")
-        return True
 
 
 db_store = DbStore()

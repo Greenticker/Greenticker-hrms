@@ -1,11 +1,11 @@
+/** Result of e-mailing an employee their account setup link. */
 export interface InviteInfo {
-  email: string;
-  name: string;
-  department: string;
-  subdepartment?: string;
-  designation: string;
-  token?: string;
-  expiresAt?: string;
+  sentTo: string;
+  expiresAt: string;
+  /** SIMULATED = no mail provider is set up, so nothing was sent */
+  emailStatus: 'SENT' | 'SIMULATED' | 'FAILED';
+  /** Only outside production, when the e-mail was not sent */
+  devInviteLink?: string;
 }
 
 export type SectionReviewStatus = 'PENDING' | 'VERIFIED' | 'NEEDS_CORRECTION';

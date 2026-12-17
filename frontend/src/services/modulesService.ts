@@ -18,6 +18,7 @@ import {
   ReferralStatus,
   HrRequest,
   FullFinalSettlement,
+  FnfReport,
   InitiateExitInput,
   ClearanceKey,
   MyResignationView,
@@ -796,6 +797,8 @@ export const modulesService = {
 
   disburseSettlement: async (exitId: string, paymentReference: string, paidOn: string): Promise<{ settlement: FullFinalSettlement; emails: { email: string }[] }> =>
     request(`/full-final/${exitId}/disburse`, { method: 'POST', body: JSON.stringify({ paymentReference, paidOn }) }),
+
+  getFnfReport: async (exitId: string): Promise<FnfReport> => request<FnfReport>(`/full-final/${exitId}/report`),
 
   // Resignations
   getMyResignation: async (): Promise<MyResignationView> => request<MyResignationView>('/resignations/me'),

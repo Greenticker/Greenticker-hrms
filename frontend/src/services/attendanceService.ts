@@ -3,6 +3,8 @@ import {
   AttendanceRecord,
   AttendanceStats,
   Shift,
+  ShiftUploadResult,
+  ShiftUploadRow,
 } from '../types/attendance';
 
 type GPSLocation = {
@@ -143,6 +145,10 @@ export const attendanceService = {
     }>('/shifts');
   },
 
+  /** dryRun checks the rows without saving; otherwise valid rows are saved and wrong ones skipped. */
+  bulkAssignShifts: (rows: ShiftUploadRow[], dryRun: boolean): Promise<ShiftUploadResult> =>
+    request<ShiftUploadResult>('/shifts/bulk-assign', { method: 'POST', body: JSON.stringify({ rows, dryRun }) }),
+
   createShift: async (
     data: Omit<Shift, '_id' | 'createdAt'>
   ): Promise<{
@@ -174,7 +180,7 @@ export const attendanceService = {
     });
   },
 
-  endShift: async (
+  pauseShift: async (
     id: string,
     reason?: string,
     effectiveDate?: string
@@ -208,20 +214,6 @@ export const attendanceService = {
     }>(`/shifts/${id}/resume`, {
       method: 'POST',
       body: JSON.stringify({ effectiveDate }),
-    });
-  },
-
-  deleteShift: async (
-    id: string
-  ): Promise<{
-    success: boolean;
-    message: string;
-  }> => {
-    return request<{
-      success: boolean;
-      message: string;
-    }>(`/shifts/${id}`, {
-      method: 'DELETE',
     });
   },
 };

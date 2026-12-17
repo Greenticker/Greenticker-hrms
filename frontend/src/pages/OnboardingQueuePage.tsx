@@ -1,13 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { onboardingQueueService } from '../services/onboardingQueueService';
-import { employeeService } from '../services/employeeService';
-import { attendanceService } from '../services/attendanceService';
-import { request } from '../services/api';
 import { canWrite } from '../utils/access';
 import { OnboardingQueueItem, OnboardingQueueStats, SectionReview } from '../types/onboardingQueue';
-import { Department, Designation } from '../types/employee';
-import { Shift } from '../types/attendance';
 import {
   UserPlus,
   Search,
@@ -19,7 +14,6 @@ import {
   X,
   FileText,
   Building,
-  Briefcase,
   Mail,
   Phone,
   Send,
@@ -30,7 +24,6 @@ import {
   CreditCard,
   FileCheck,
   RotateCcw,
-  Plus,
   Users,
   Check,
 } from 'lucide-react';
@@ -75,7 +68,7 @@ const getSectionsNeedingCorrection = (item?: OnboardingQueueItem | null) => {
 
 export const OnboardingQueuePage: React.FC = () => {
   const { user } = useAuth();
-  // Auditors and other read-only roles see the queue but cannot add, approve or send revisions
+  // Auditors and other read-only roles see the queue but cannot approve or send revisions
   const canEditQueue = canWrite(user?.role, 'self_onboarding');
   const [submissions, setSubmissions] = useState<OnboardingQueueItem[]>([]);
   const [stats, setStats] = useState<OnboardingQueueStats>({
@@ -95,9 +88,9 @@ export const OnboardingQueuePage: React.FC = () => {
   const [sectionActionLoading, setSectionActionLoading] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
-  const [createdNotice, setCreatedNotice] = useState<{ name: string; email: string; personalEmail?: string } | null>(null);
 
   // Approval Confirmation Box state (when all 8 sections are cleared)
+  const [approveError, setApproveError] = useState<string | null>(null);
   const [confirmApproveSub, setConfirmApproveSub] = useState<OnboardingQueueItem | null>(null);
 
   // Consolidated Revision Modal state (sends exactly 1 email with all review points)
@@ -105,103 +98,11 @@ export const OnboardingQueuePage: React.FC = () => {
   const [revisionGeneralNote, setRevisionGeneralNote] = useState('');
   const [isSendingRevisions, setIsSendingRevisions] = useState(false);
 
-  // Add Joiner Modal State
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [addFormError, setAddFormError] = useState<string | null>(null);
-  const [addFormData, setAddFormData] = useState({
-    firstName: '',
-    lastName: '',
-    workEmail: '',
-    personalEmail: '',
-    phone: '',
-    employeeCode: `ZEN-${Math.floor(100 + Math.random() * 900)}`,
-    joiningDate: new Date().toISOString().split('T')[0],
-    employmentType: 'FULL_TIME' as const,
-    department: 'Engineering & Technology',
-    designation: 'Software Engineer',
-    shift: 'Standard General (09:00 - 18:00)',
-    location: 'Bengaluru HQ (Prestige Tech Park)',
-    annualSalary: 1200000,
-  });
-
-  const [departments, setDepartments] = useState<Department[]>([]);
-  const [designations, setDesignations] = useState<Designation[]>([]);
-  const [shifts, setShifts] = useState<Shift[]>([]);
-
-  // Modal State for Quick Add Department
-  const [isDeptModalOpen, setIsDeptModalOpen] = useState(false);
-  const [isDeptSubmitting, setIsDeptSubmitting] = useState(false);
-  const [deptFormError, setDeptFormError] = useState<string | null>(null);
-  const [deptFormData, setDeptFormData] = useState({ name: '', code: '' });
-
-  // Modal State for Quick Add Designation
-  const [isDesigModalOpen, setIsDesigModalOpen] = useState(false);
-  const [isDesigSubmitting, setIsDesigSubmitting] = useState(false);
-  const [desigFormError, setDesigFormError] = useState<string | null>(null);
-  const [desigFormData, setDesigFormData] = useState({ title: '', code: '', level: 'L2' });
-
-  const handleCreateDepartment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setDeptFormError(null);
-    setIsDeptSubmitting(true);
-    try {
-      const code = deptFormData.code.trim().toUpperCase() || deptFormData.name.trim().slice(0, 4).toUpperCase();
-      const res = await employeeService.createDepartment({
-        name: deptFormData.name.trim(),
-        code,
-      });
-      if (res.success && res.department) {
-        setDepartments((prev) => [...prev, res.department]);
-        setAddFormData((prev) => ({ ...prev, department: res.department.name }));
-        setIsDeptModalOpen(false);
-        setDeptFormData({ name: '', code: '' });
-      }
-    } catch (err: any) {
-      setDeptFormError(err.message || 'Failed to create department');
-    } finally {
-      setIsDeptSubmitting(false);
-    }
-  };
-
-  const handleCreateQuickDesignation = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setDesigFormError(null);
-    setIsDesigSubmitting(true);
-    try {
-      const code = desigFormData.code.trim().toUpperCase() || desigFormData.title.trim().slice(0, 4).toUpperCase();
-      const res = await employeeService.createDesignation({
-        title: desigFormData.title.trim(),
-        code,
-        level: desigFormData.level,
-        department: addFormData.department,
-      });
-      if (res.success && res.designation) {
-        setDesignations((prev) => [...prev, res.designation]);
-        setAddFormData((prev) => ({ ...prev, designation: res.designation.title }));
-        setIsDesigModalOpen(false);
-        setDesigFormData({ title: '', code: '', level: 'L2' });
-      }
-    } catch (err: any) {
-      setDesigFormError(err.message || 'Failed to create designation');
-    } finally {
-      setIsDesigSubmitting(false);
-    }
-  };
-
   const fetchQueue = async () => {
     setLoading(true);
     try {
-      const [res, deptRes, desigRes, shiftRes] = await Promise.all([
-        onboardingQueueService.getQueue(),
-        employeeService.getDepartments().catch(() => ({ departments: [] })),
-        employeeService.getDesignations().catch(() => ({ designations: [] })),
-        attendanceService.getShifts().catch(() => ({ shifts: [] })),
-      ]);
+      const res = await onboardingQueueService.getQueue();
       setSubmissions(res.submissions || []);
-      if (deptRes?.departments) setDepartments(deptRes.departments);
-      if (desigRes?.designations) setDesignations(desigRes.designations);
-      if (shiftRes?.shifts) setShifts(shiftRes.shifts.filter((s) => s.status !== 'ENDED' && s.isActive !== false));
       setStats(
         res.stats || {
           total: 0,
@@ -290,6 +191,7 @@ export const OnboardingQueuePage: React.FC = () => {
 
   const handleConfirmFinalApproval = async () => {
     if (!confirmApproveSub) return;
+    setApproveError(null);
     setIsVerifying(true);
     try {
       const res = await onboardingQueueService.verifySubmission(confirmApproveSub._id);
@@ -300,8 +202,9 @@ export const OnboardingQueuePage: React.FC = () => {
         await fetchQueue();
         setTimeout(() => setActionSuccessMsg(null), 5000);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error('Failed to verify all sections:', err);
+      setApproveError(err?.message || 'Could not approve this onboarding. Please try again.');
     } finally {
       setIsVerifying(false);
     }
@@ -310,45 +213,8 @@ export const OnboardingQueuePage: React.FC = () => {
   const handleApproveAllSections = async (subId: string) => {
     const sub = submissions.find((s) => s._id === subId) || selectedSub;
     if (sub) {
+      setApproveError(null);
       setConfirmApproveSub(sub);
-    }
-  };
-
-  const handleCreateQueueJoiner = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAddFormError(null);
-    setIsSubmitting(true);
-    try {
-      await request<any>('/onboarding/employees', {
-        method: 'POST',
-        body: JSON.stringify(addFormData),
-      });
-      setIsAddModalOpen(false);
-      setCreatedNotice({
-        name: `${addFormData.firstName} ${addFormData.lastName}`,
-        email: addFormData.workEmail.trim().toLowerCase(),
-        personalEmail: addFormData.personalEmail.trim().toLowerCase(),
-      });
-      setAddFormData({
-        firstName: '',
-        lastName: '',
-        workEmail: '',
-        personalEmail: '',
-        phone: '',
-        employeeCode: `ZEN-${Math.floor(100 + Math.random() * 900)}`,
-        joiningDate: new Date().toISOString().split('T')[0],
-        employmentType: 'FULL_TIME',
-        department: 'Engineering & Technology',
-        designation: 'Software Engineer',
-        shift: 'Standard General (09:00 - 18:00)',
-        location: 'Bengaluru HQ (Prestige Tech Park)',
-        annualSalary: 1200000,
-      });
-      await fetchQueue();
-    } catch (err: any) {
-      setAddFormError(err.message || 'Failed to add employee');
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
@@ -376,15 +242,6 @@ export const OnboardingQueuePage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          {canEditQueue && (
-            <button
-              onClick={() => setIsAddModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-semibold transition cursor-pointer shadow-xs"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              Add Employee
-            </button>
-          )}
           <button
             onClick={fetchQueue}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-navy hover:bg-primary-hover text-white rounded-xl text-xs font-semibold transition border border-accent/50 cursor-pointer"
@@ -404,54 +261,6 @@ export const OnboardingQueuePage: React.FC = () => {
           <button onClick={() => setActionSuccessMsg(null)}>
             <X className="w-4 h-4 text-emerald-600" />
           </button>
-        </div>
-      )}
-
-      {/* New Hire Credentials Banner */}
-      {createdNotice && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 shadow-xs animate-in fade-in space-y-3">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
-                <CheckCircle2 className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="text-sm font-bold text-emerald-950">
-                  New Employee Account Created & Added to Queue!
-                </h3>
-                <p className="text-xs text-emerald-700 mt-0.5">
-                  <strong>{createdNotice.name}</strong> is now registered. Share these login credentials with the employee so they can sign in:
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={() => setCreatedNotice(null)}
-              className="text-emerald-700 hover:text-emerald-900 p-1 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="p-3 bg-white rounded-xl border border-emerald-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-            <div className="space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Work Email (Login ID)</span>
-              <p className="font-mono font-bold text-slate-900 select-all">{createdNotice.email}</p>
-            </div>
-            {createdNotice.personalEmail && (
-              <div className="space-y-1">
-                <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Personal Email</span>
-                <p className="font-mono font-semibold text-slate-800 select-all">{createdNotice.personalEmail}</p>
-              </div>
-            )}
-            <div className="space-y-1">
-              <span className="text-[10px] uppercase font-bold text-slate-400 font-mono">Password Setup</span>
-              <p className="text-xs text-slate-700">Secure password setup link emailed to employee</p>
-            </div>
-            <div className="text-right">
-              <span className="text-[10px] text-slate-500 block">Status: In Progress</span>
-              <span className="text-[10px] text-emerald-700 font-bold">8-Step Onboarding Enabled</span>
-            </div>
-          </div>
         </div>
       )}
 
@@ -877,405 +686,6 @@ export const OnboardingQueuePage: React.FC = () => {
         </div>
       )}
 
-      {/* Add Joiner Modal */}
-      {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <div className="flex items-center gap-2">
-                <UserPlus className="w-5 h-5 text-emerald-600" />
-                <h3 className="text-sm font-bold text-slate-900">Add Employee to Onboarding Queue</h3>
-              </div>
-              <button
-                onClick={() => setIsAddModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateQueueJoiner} className="p-6 space-y-4">
-              {addFormError && (
-                <div className="p-3 bg-rose-50 border border-rose-200 text-xs text-rose-700 rounded-lg">
-                  {addFormError}
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">First Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={addFormData.firstName}
-                    onChange={(e) => setAddFormData({ ...addFormData, firstName: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                    placeholder="Ananya"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Last Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={addFormData.lastName}
-                    onChange={(e) => setAddFormData({ ...addFormData, lastName: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                    placeholder="Sharma"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Work Email *</label>
-                  <input
-                    type="email"
-                    required
-                    value={addFormData.workEmail}
-                    onChange={(e) => setAddFormData({ ...addFormData, workEmail: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                    placeholder="ananya.sharma@vetan.ai"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Personal Email Address *</label>
-                  <input
-                    type="email"
-                    required
-                    value={addFormData.personalEmail}
-                    onChange={(e) => setAddFormData({ ...addFormData, personalEmail: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                    placeholder="ananya.sharma@gmail.com"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Phone Number</label>
-                  <input
-                    type="tel"
-                    value={addFormData.phone}
-                    onChange={(e) => setAddFormData({ ...addFormData, phone: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                    placeholder="+91 98765 43210"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Employee ID / Code *</label>
-                  <input
-                    type="text"
-                    required
-                    value={addFormData.employeeCode}
-                    onChange={(e) => setAddFormData({ ...addFormData, employeeCode: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono uppercase"
-                    placeholder="ZEN-204"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <label className="block text-xs font-semibold text-slate-700">Department *</label>
-                    <button
-                      type="button"
-                      onClick={() => setIsDeptModalOpen(true)}
-                      className="text-[11px] font-bold text-emerald-600 hover:text-emerald-800 flex items-center gap-0.5 cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      Add Dept
-                    </button>
-                  </div>
-                  <select
-                    value={addFormData.department}
-                    onChange={(e) => setAddFormData({ ...addFormData, department: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                  >
-                    {departments.map((d) => (
-                      <option key={d._id} value={d.name}>
-                        {d.name}
-                      </option>
-                    ))}
-                    {!departments.some((d) => d.name === addFormData.department) && (
-                      <option value={addFormData.department}>{addFormData.department}</option>
-                    )}
-                  </select>
-                </div>
-                <div>
-                  <div className="flex items-center justify-between">
-                    <label className="block text-xs font-semibold text-slate-700">Designation *</label>
-                    <button
-                      type="button"
-                      onClick={() => setIsDesigModalOpen(true)}
-                      className="text-[11px] font-bold text-emerald-600 hover:text-emerald-800 flex items-center gap-0.5 cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      Add Designation
-                    </button>
-                  </div>
-                  <select
-                    value={addFormData.designation}
-                    onChange={(e) => setAddFormData({ ...addFormData, designation: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25 bg-white"
-                  >
-                    {designations.map((d) => (
-                      <option key={d._id} value={d.title}>
-                        {d.title} ({d.level})
-                      </option>
-                    ))}
-                    {!designations.some((d) => d.title === addFormData.designation) && (
-                      <option value={addFormData.designation}>{addFormData.designation}</option>
-                    )}
-                  </select>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Work Shift *</label>
-                  <select
-                    value={addFormData.shift}
-                    onChange={(e) => setAddFormData({ ...addFormData, shift: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium bg-white"
-                  >
-                    {shifts.map((s) => (
-                      <option key={s._id} value={`${s.name} (${s.startTime} - ${s.endTime})`}>
-                        {s.name} ({s.startTime} - {s.endTime})
-                      </option>
-                    ))}
-                    {!shifts.some(
-                      (s) => `${s.name} (${s.startTime} - ${s.endTime})` === addFormData.shift || s.name === addFormData.shift
-                    ) && <option value={addFormData.shift}>{addFormData.shift}</option>}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Work Location *</label>
-                  <input
-                    type="text"
-                    required
-                    value={addFormData.location}
-                    onChange={(e) => setAddFormData({ ...addFormData, location: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Date of Joining *</label>
-                  <input
-                    type="date"
-                    required
-                    value={addFormData.joiningDate}
-                    onChange={(e) => setAddFormData({ ...addFormData, joiningDate: e.target.value })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Job Type *</label>
-                  <select
-                    value={addFormData.employmentType}
-                    onChange={(e) => setAddFormData({ ...addFormData, employmentType: e.target.value as any })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium"
-                  >
-                    <option value="FULL_TIME">Full time</option>
-                    <option value="INTERN">Internship</option>
-                    <option value="PART_TIME">Part time</option>
-                    <option value="CONTRACT">Contract</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700">Annual CTC (₹ INR) *</label>
-                  <input
-                    type="number"
-                    required
-                    min="0"
-                    step="1000"
-                    value={addFormData.annualSalary}
-                    onChange={(e) => setAddFormData({ ...addFormData, annualSalary: Number(e.target.value) })}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums focus:outline-none focus:ring-1 focus:ring-primary/25"
-                    placeholder="1200000"
-                  />
-                </div>
-              </div>
-
-              <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-primary-hover rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {isSubmitting ? 'Submitting...' : 'Submit'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Quick Add Department */}
-      {isDeptModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <div className="flex items-center gap-2">
-                <Building className="w-4 h-4 text-emerald-600" />
-                <h3 className="text-xs font-bold text-slate-900">Create New Department</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsDeptModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateDepartment} className="p-5 space-y-3">
-              {deptFormError && (
-                <div className="p-2.5 bg-rose-50 border border-rose-200 text-xs text-rose-700 rounded-lg">
-                  {deptFormError}
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">Department Name *</label>
-                <input
-                  type="text"
-                  required
-                  value={deptFormData.name}
-                  onChange={(e) => setDeptFormData({ ...deptFormData, name: e.target.value })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                  placeholder="e.g. Quality Assurance"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700">Department Code (Short ID)</label>
-                <input
-                  type="text"
-                  value={deptFormData.code}
-                  onChange={(e) => setDeptFormData({ ...deptFormData, code: e.target.value.toUpperCase() })}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-mono uppercase focus:outline-none focus:ring-1 focus:ring-primary/25"
-                  placeholder="e.g. QA (auto-generated if empty)"
-                />
-              </div>
-
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsDeptModalOpen(false)}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isDeptSubmitting}
-                  className="px-4 py-1.5 text-xs font-bold text-white bg-slate-900 hover:bg-primary-hover rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {isDeptSubmitting ? 'Creating...' : 'Create Department'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Quick Add Designation */}
-      {isDesigModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <div className="flex items-center gap-2">
-                <Briefcase className="w-4 h-4 text-emerald-600" />
-                <h3 className="text-xs font-bold text-slate-900">Create New Designation</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsDesigModalOpen(false)}
-                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-200 transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleCreateQuickDesignation} className="p-5 space-y-3">
-              {desigFormError && (
-                <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-lg">
-                  {desigFormError}
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Designation Title *</label>
-                <input
-                  type="text"
-                  required
-                  value={desigFormData.title}
-                  onChange={(e) => setDesigFormData({ ...desigFormData, title: e.target.value })}
-                  placeholder="e.g. Lead AI Engineer"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Role Code</label>
-                  <input
-                    type="text"
-                    value={desigFormData.code}
-                    onChange={(e) => setDesigFormData({ ...desigFormData, code: e.target.value })}
-                    placeholder="LAIE"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono uppercase focus:outline-none focus:ring-1 focus:ring-primary/25"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Level / Band</label>
-                  <select
-                    value={desigFormData.level}
-                    onChange={(e) => setDesigFormData({ ...desigFormData, level: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white font-mono"
-                  >
-                    <option value="L1">L1 - Entry</option>
-                    <option value="L2">L2 - Associate</option>
-                    <option value="L3">L3 - Senior</option>
-                    <option value="L4">L4 - Lead</option>
-                    <option value="L5">L5 - Director</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="pt-3 flex items-center justify-end gap-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsDesigModalOpen(false)}
-                  className="px-3.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isDesigSubmitting}
-                  className="px-4 py-1.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
-                >
-                  {isDesigSubmitting ? 'Creating...' : 'Create Designation'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
       {/* Confirmation Box when approving candidate with all sections cleared */}
       {confirmApproveSub && (
         <div className="fixed inset-0 z-60 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -1308,10 +718,16 @@ export const OnboardingQueuePage: React.FC = () => {
                 ))}
               </div>
             </div>
+            {approveError && (
+              <p role="alert" className="mx-6 mb-4 p-3 bg-rose-50 border border-rose-200 text-xs text-rose-700 rounded-xl">{approveError}</p>
+            )}
             <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2.5">
               <button
                 type="button"
-                onClick={() => setConfirmApproveSub(null)}
+                onClick={() => {
+                  setConfirmApproveSub(null);
+                  setApproveError(null);
+                }}
                 disabled={isVerifying}
                 className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-200 rounded-xl transition cursor-pointer"
               >

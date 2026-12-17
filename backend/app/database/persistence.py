@@ -35,7 +35,7 @@ from typing import Any, Callable, Optional
 from pymongo import AsyncMongoClient, DeleteOne, ReplaceOne, ReturnDocument
 
 from app.config import DATA_FILE, IS_VERCEL
-from app.stores.db_store import db_store
+from app.stores.db_store import db_store, upgrade_shift
 from app.stores.invite_store import password_setup_tokens
 from app.stores.modules_store import modules_store
 from app.stores.pms_store import pms_store
@@ -279,6 +279,8 @@ def _fill(b: Binding, loaded: list) -> None:
         for key, value, _ in loaded:
             c[key] = value
             st.snapshot[key] = _dumps(_to_body(key, value))
+            if b.name == "shifts":
+                upgrade_shift(value)  # after the snapshot, so the converted record gets saved
     else:
         loaded = sorted(loaded, key=lambda x: x[2] if isinstance(x[2], (int, float)) else 0, reverse=b.newest_first)
         c.clear()

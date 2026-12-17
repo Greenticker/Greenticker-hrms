@@ -11,7 +11,8 @@ password_setup_tokens: dict = {}
 
 
 class InviteStore:
-    def create_setup_token(self, user_id: str, employee_id: str, token_hash: str, created_by: str) -> dict:
+    def create_setup_token(self, user_id: str, employee_id: str, token_hash: str, created_by: str,
+                           purpose: str = "ONBOARDING_INVITE", ttl_hours: int = INVITE_TTL_HOURS) -> dict:
         now = now_ms()
         token_id = f"pst_{now}_{rand_int(100000)}"
         doc = {
@@ -19,8 +20,8 @@ class InviteStore:
             "userId": user_id,
             "employeeId": employee_id,
             "tokenHash": token_hash,
-            "purpose": "ONBOARDING_INVITE",
-            "expiresAt": iso_from_ms(now + INVITE_TTL_HOURS * 60 * 60 * 1000),
+            "purpose": purpose,
+            "expiresAt": iso_from_ms(now + ttl_hours * 60 * 60 * 1000),
             "createdBy": created_by,
             "createdAt": iso_from_ms(now),
         }
@@ -44,10 +45,11 @@ class InviteStore:
         pending.sort(key=lambda t: t.get("createdAt") or "", reverse=True)
         return pending[0] if pending else None
 
-    def revoke_active_tokens_for_user(self, user_id: str) -> None:
+    def revoke_active_tokens_for_user(self, user_id: str, purpose: Optional[str] = None) -> None:
         now = now_iso()
         for token_id, t in list(password_setup_tokens.items()):
-            if t.get("userId") == user_id and not t.get("usedAt") and not t.get("revokedAt"):
+            if t.get("userId") == user_id and not t.get("usedAt") and not t.get("revokedAt") \
+                    and (purpose is None or t.get("purpose") == purpose):
                 password_setup_tokens[token_id] = {**t, "revokedAt": now}
 
     def update_setup_token(self, token_id: str, partial: dict) -> None:

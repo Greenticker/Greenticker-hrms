@@ -19,7 +19,7 @@ from app.auth.security import hash_password
 from app.config import is_production
 from app.errors import ApiError
 from app.services import file_store
-from app.services.mailer import build_onboarding_invite_email, send_mail
+from app.services.mailer import build_onboarding_invite_email, build_password_reset_email, send_mail
 from app.stores.db_store import db_store
 from app.stores.invite_store import INVITE_TTL_HOURS, invite_store
 from app.utils.jsutil import now_iso, now_ms, rand_base36
@@ -178,12 +178,17 @@ async def issue_invite(request: Request, user: dict, emp: dict, actor: dict, res
         "hrName": f"{actor.get('firstName')} {actor.get('lastName')}".strip(),
     })
 
-    email_status = "FAILED"
+    email_status, email_error = "FAILED", None
     try:
         result = await send_mail({"to": sent_to, **mail})
-        email_status = "SENT" if result.get("delivered") else ("SIMULATED" if result.get("simulated") else "FAILED")
+        email_error = result.get("error")
+        if result.get("delivered"):
+            email_status = "SENT"
+        elif result.get("simulated") and not result.get("failed"):
+            email_status = "SIMULATED"
     except Exception as err:  # noqa: BLE001
         print("[invite] mail send threw:", err)
+        email_error = str(err)
 
     if email_status == "SENT":
         invite_store.update_setup_token(tok["_id"], {"emailSentAt": now_iso()})
@@ -194,7 +199,8 @@ async def issue_invite(request: Request, user: dict, emp: dict, actor: dict, res
         "ONBOARDING",
         "Employee",
         emp["_id"],
-        {"sentTo": sent_to, "emailStatus": email_status, "expiresAt": tok["expiresAt"], "validForHours": INVITE_TTL_HOURS},
+        {"sentTo": sent_to, "emailStatus": email_status, "expiresAt": tok["expiresAt"], "validForHours": INVITE_TTL_HOURS,
+         **({"emailError": email_error} if email_status != "SENT" and email_error else {})},
     )
 
     info = {"sentTo": sent_to, "expiresAt": tok["expiresAt"], "emailStatus": email_status}
@@ -223,6 +229,78 @@ def check_setup_token(raw: Any) -> dict:
             pending_user["_id"], pending_user.get("employeeId") or "", hashed, pending_user["_id"]
         )
 
+    user = db_store.find_user_by_id(tok.get("userId"))
+    if not user or not user.get("isActive"):
+        return {"ok": False, "reason": "INVALID"}
+    return {"ok": True, "tokenId": tok["_id"], "user": user}
+
+
+PASSWORD_RESET_TTL_HOURS = 2
+
+
+async def issue_password_reset(request: Request, user: dict, emp: Optional[dict]) -> dict:
+    """Create a short-lived single-use reset token (revoking older reset tokens), email the
+    reset link and audit it. Never raises for mail problems."""
+    invite_store.revoke_active_tokens_for_user(user["_id"], purpose="PASSWORD_RESET")
+
+    raw_token = secrets.token_hex(32)
+    tok = invite_store.create_setup_token(
+        user["_id"], (emp or {}).get("_id") or "", hash_setup_token(raw_token), user["_id"],
+        purpose="PASSWORD_RESET", ttl_hours=PASSWORD_RESET_TTL_HOURS,
+    )
+
+    reset_link = f"{get_app_base_url(request)}/reset-password?token={raw_token}"
+    personal = str((emp or {}).get("personalEmail") or "").strip()
+    sent_to = personal if EMAIL_RE.match(personal) else user.get("email")
+
+    mail = build_password_reset_email({
+        "firstName": user.get("firstName"),
+        "resetLink": reset_link,
+        "expiresAt": tok["expiresAt"],
+        "loginId": (emp or {}).get("employeeCode") or user.get("email"),
+        "validForHours": PASSWORD_RESET_TTL_HOURS,
+    })
+
+    email_status = "FAILED"
+    try:
+        result = await send_mail({"to": sent_to, **mail})
+        email_status = "SENT" if result.get("delivered") else ("SIMULATED" if result.get("simulated") else "FAILED")
+    except Exception as err:  # noqa: BLE001
+        print("[reset] mail send threw:", err)
+
+    if email_status == "SENT":
+        invite_store.update_setup_token(tok["_id"], {"emailSentAt": now_iso()})
+
+    audit(user, "PASSWORD_RESET_REQUESTED", "AUTH", "User", user["_id"],
+          {"sentTo": sent_to, "emailStatus": email_status, "expiresAt": tok["expiresAt"]})
+
+    info = {"sentTo": sent_to, "expiresAt": tok["expiresAt"], "emailStatus": email_status}
+    if email_status != "SENT" and not is_production():
+        info["devResetLink"] = reset_link
+    return info
+
+
+def check_reset_token(raw: Any) -> dict:
+    """Strict validation of a PASSWORD_RESET token (single-use, time-limited, no fallback).
+    Returns {ok: True, tokenId, user} or {ok: False, reason}."""
+    from datetime import datetime, timezone
+    if not isinstance(raw, str) or not _TOKEN_RE.match(raw):
+        return {"ok": False, "reason": "INVALID"}
+    tok = invite_store.find_setup_token_by_hash(hash_setup_token(raw.lower()))
+    if not tok or tok.get("purpose") != "PASSWORD_RESET":
+        return {"ok": False, "reason": "INVALID"}
+    if tok.get("revokedAt"):
+        return {"ok": False, "reason": "REPLACED"}
+    if tok.get("usedAt"):
+        return {"ok": False, "reason": "USED"}
+    try:
+        expires = datetime.fromisoformat((tok.get("expiresAt") or "").replace("Z", "+00:00"))
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if expires < datetime.now(timezone.utc):
+            return {"ok": False, "reason": "EXPIRED"}
+    except ValueError:
+        return {"ok": False, "reason": "INVALID"}
     user = db_store.find_user_by_id(tok.get("userId"))
     if not user or not user.get("isActive"):
         return {"ok": False, "reason": "INVALID"}
