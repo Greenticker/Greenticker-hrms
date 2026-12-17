@@ -20,9 +20,11 @@ jobs:
         with:
           python-version-file: backend/.python-version
           cache: pip
-          cache-dependency-path: backend/requirements.txt
-      - run: pip install -r requirements.txt
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install -r requirements-dev.txt
       - name: Compile every module
         run: python -m compileall -q app api
       - name: App starts and registers its routes
         run: python -c "from api.index import app; assert len(app.routes) > 10, 'routes missing'"
+      - name: Tests
+        run: python -m pytest -q
