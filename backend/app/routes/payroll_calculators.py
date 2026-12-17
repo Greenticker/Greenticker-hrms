@@ -11,9 +11,14 @@ from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils import income_tax, salary_arrear
 from app.utils.jsutil import today_str
+from app.utils.payroll_engine import fy_of
 from app.utils.salary_structure import compute_salary_structure
 
 router = APIRouter()
+
+# Tax declaration section -> calculator input. 80C is declared as one total, so it goes on one line.
+DECLARED_TO_INPUT = {"80C": "ulip", "80CCD1B": "nps80CCD1B", "80D_SELF": "healthSelf", "80D_PARENTS": "healthParents",
+                     "80E": "educationLoanInterest", "80EEA": "homeLoan80EEA", "80GG": "rentNoHra", "24B": "homeLoanInterest24b"}
 
 PAYROLL_ROLES = ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "HR", "FINANCE", "ACCOUNTS")
 
@@ -96,24 +101,16 @@ async def income_tax_prefill(employeeId: Optional[str] = None, user: dict = Depe
         })
         inputs["deductions"]["pfEmployee"] = ppf  # employee PF = 12% of Basic
 
-    decl = modules_store.get_tax_declaration(emp["_id"])
-    if decl:
-        inputs["regime"] = "OLD" if decl.get("regime") == "OLD" else "NEW"
-        c80 = decl.get("section80C") or {}
-        inputs["deductions"].update({
-            "ppf": c80.get("ppf") or 0,
-            "elss": c80.get("elss") or 0,
-            "lifeInsurance": c80.get("lifeInsurance") or 0,
-            "taxSaverFd": c80.get("taxSaverFD") or 0,
-            "nps80CCD1B": decl.get("section80CCD_1B") or 0,
-            "homeLoan80EE": decl.get("homeLoanInterest80EE") or 0,
-            "healthSelf": (decl.get("section80D") or {}).get("selfSpouseChildren") or 0,
-            "healthParents": (decl.get("section80D") or {}).get("parents") or 0,
-        })
-        hra = decl.get("hraExemption") or {}
-        inputs["exemptions"]["rentPaid"] = hra.get("annualRentPaid") or 0
-    else:
-        inputs["regime"] = "NEW"
+    fy = fy_of(today_str())
+    decl = modules_store.investmentDeclarations.get(f"{emp['_id']}:{fy}") or {}
+    declared = {code: item.get("declared") or 0 for code, item in (decl.get("items") or {}).items()}
+    inputs["regime"] = "OLD" if decl.get("regime") == "OLD" else "NEW"
+    for code, key in DECLARED_TO_INPUT.items():
+        inputs["deductions"][key] = declared.get(code, 0)
+    inputs["exemptions"]["rentPaid"] = declared.get("HRA", 0)
+    inputs["ctc"]["employerNps"] = declared.get("80CCD2", 0)
+    if declared.get("HRA") and decl.get("cityType") and (inputs["city"] in income_tax.METRO_CITIES) != (decl["cityType"] == "METRO"):
+        inputs["city"] = income_tax.METRO_CITIES[0] if decl["cityType"] == "METRO" else "Other city"
 
     return {"inputs": inputs, "result": income_tax.compute(inputs), "hasDeclaration": bool(decl), "annualCtc": annual_ctc}
 

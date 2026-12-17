@@ -370,6 +370,13 @@ async def update_profile(request: Request, user: dict = Depends(require_role("AD
     if not org:
         raise ApiError(404, "Organization not found.")
     body = await read_body(request)
+    tax_ids = {}
+    for key, label, pattern in (("pan", "Company PAN", r"[A-Z]{5}[0-9]{4}[A-Z]"), ("tan", "Company TAN", r"[A-Z]{4}[0-9]{5}[A-Z]")):
+        if key in body:
+            tax_ids[key] = js_str(body[key] or "").strip().upper()
+            if tax_ids[key] and not re.fullmatch(pattern, tax_ids[key]):
+                raise ApiError(400, f"{label} is not in the right format.")
+    org.update(tax_ids)
     for key in ("name", "code", "domain", "contactEmail", "phone", "taxIdentificationNumber"):
         if truthy(body.get(key)):
             org[key] = js_str(body[key]).strip()

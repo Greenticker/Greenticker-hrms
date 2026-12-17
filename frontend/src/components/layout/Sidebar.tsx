@@ -34,7 +34,6 @@ import {
   ChevronDown,
   Mail,
   Wallet,
-  Calculator,
   CalendarClock,
   Search,
   X,
@@ -171,9 +170,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
         title: 'Payroll & Finance',
         icon: Banknote,
         items: [
-          { id: 'payroll', label: isEmployee ? 'My Payslips' : 'Payroll Management', icon: Banknote, roles: ALL_ENTERPRISE_ROLES },
-          { id: 'tax', label: isEmployee ? 'My Tax & Form 16' : 'Tax & Ledger', icon: FileCheck, roles: ALL_ENTERPRISE_ROLES },
-          { id: 'income_tax_calculator', label: 'Income Tax Calculator', icon: Calculator, roles: ALL_ENTERPRISE_ROLES },
+          { id: 'payroll', label: isEmployee ? 'My Payslips' : 'Payroll', icon: Banknote, roles: ALL_ENTERPRISE_ROLES },
+          { id: 'tax', label: isEmployee ? 'My Tax & Form 16' : 'Tax & Form 16', icon: FileCheck, roles: ALL_ENTERPRISE_ROLES },
           {
             id: 'salary_arrears',
             label: 'Salary Arrears',

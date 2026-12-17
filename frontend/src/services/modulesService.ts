@@ -4,7 +4,6 @@ import {
   LeaveRequest,
   ExpenseClaim,
   Payslip,
-  TaxDeclaration,
   PolicyItem,
   PolicyAcknowledgement,
   PoshCase,
@@ -27,7 +26,6 @@ import {
   InsurancePolicy,
   InsuranceEnrollment,
   InsuranceClaim,
-  Form24QData,
 } from '../types/modules';
 
 export const modulesService = {
@@ -262,39 +260,6 @@ export const modulesService = {
       message: string;
       updatedEmployees: Array<{ id: string; name: string; oldSalary: number; newSalary: number }>;
     }>('/payroll/bulk-revision', {
-      method: 'POST',
-      body: JSON.stringify(data),
-    });
-  },
-
-  // =============================================================
-  // TAX
-  // =============================================================
-
-  getTaxDeclaration: async (
-    employeeId?: string
-  ): Promise<{
-    declaration: TaxDeclaration | null;
-  }> => {
-    return request<{
-      declaration: TaxDeclaration | null;
-    }>(
-      employeeId
-        ? `/tax/declaration?employeeId=${employeeId}`
-        : '/tax/declaration'
-    );
-  },
-
-  saveTaxDeclaration: async (
-    data: Partial<TaxDeclaration>
-  ): Promise<{
-    success: boolean;
-    declaration: TaxDeclaration;
-  }> => {
-    return request<{
-      success: boolean;
-      declaration: TaxDeclaration;
-    }>('/tax/declaration', {
       method: 'POST',
       body: JSON.stringify(data),
     });
@@ -789,8 +754,8 @@ export const modulesService = {
     return request(`/full-final/${exitId}/approve`, { method: 'POST', body: JSON.stringify({ comment }) });
   },
 
-  getSettlementSuggestion: async (exitId: string): Promise<{ components: FullFinalSettlement['settlementComponents'] | null; basis: string[] }> =>
-    request(`/full-final/${exitId}/settlement-suggestion`),
+  getSettlementSuggestion: async (exitId: string, bonus: number): Promise<{ components: FullFinalSettlement['settlementComponents'] | null; basis: string[] }> =>
+    request(`/full-final/${exitId}/settlement-suggestion?bonus=${bonus}`),
 
   saveSettlement: async (exitId: string, components: Partial<FullFinalSettlement['settlementComponents']>): Promise<{ settlement: FullFinalSettlement }> =>
     request(`/full-final/${exitId}/settlement`, { method: 'PUT', body: JSON.stringify(components) }),
@@ -873,57 +838,6 @@ export const modulesService = {
       method: 'PUT',
       body: JSON.stringify({ status, tpaRemarks, amountApproved }),
     });
-  },
-
-  getForm24QData: async (): Promise<{ success: boolean; data: Form24QData }> => {
-    return request<{ success: boolean; data: Form24QData }>('/tax/form24q');
-  },
-
-  updateForm24QStatus: async (status: 'Draft' | 'Filed' | 'Acknowledged', acknowledgementNumber?: string): Promise<{ success: boolean; form24q: Form24QData }> => {
-    return request<{ success: boolean; form24q: Form24QData }>('/tax/form24q/status', {
-      method: 'PUT',
-      body: JSON.stringify({ status, acknowledgementNumber }),
-    });
-  },
-
-  updateForm24QSummary: async (summary: any): Promise<{ success: boolean; form24q: Form24QData }> => {
-    return request<{ success: boolean; form24q: Form24QData }>('/tax/form24q/summary', {
-      method: 'PUT',
-      body: JSON.stringify(summary),
-    });
-  },
-
-  validateForm24Q: async (): Promise<{ success: boolean; validation: { isValid: boolean; totalEmployeeTds: number; totalChallanDeposited: number; totalDeductees: number; challanCount: number; discrepancy: number; messages: string[] } }> => {
-    return request('/tax/form24q/validate', {
-      method: 'POST',
-    });
-  },
-
-  getForm24QDataQ1: async (): Promise<{ success: boolean; data: Form24QData }> => {
-    return request<{ success: boolean; data: Form24QData }>('/tax/form24q/q1');
-  },
-
-  getNewEmployeesQ1: async (): Promise<{ success: boolean; newEmployees: any[]; count: number; instruction: string }> => {
-    return request('/tax/form24q/new-employees');
-  },
-
-  addEmployeeToQ1: async (emp: any): Promise<{ success: boolean; data: Form24QData }> => {
-    return request('/tax/form24q/q1/employees', {
-      method: 'POST',
-      body: JSON.stringify(emp),
-    });
-  },
-
-  compareTdsQuarters: async (): Promise<{ success: boolean; comparisons: any[]; anomaliesCount: number; anomalies: any[]; message: string }> => {
-    return request('/tax/form24q/comparison');
-  },
-
-  getEmployeeFullYearHistory: async (pan: string): Promise<{ success: boolean; history: any }> => {
-    return request(`/tax/employee-history/${pan}`);
-  },
-
-  getProjectedAnnualTds: async (pan: string): Promise<{ success: boolean; projection: any }> => {
-    return request(`/tax/projected-tds/${pan}`);
   },
 
   uploadPolicy: async (formData: FormData): Promise<{ success: boolean; policy: any }> => {

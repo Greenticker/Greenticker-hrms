@@ -1,13 +1,14 @@
 """
 Investment declarations and proofs (TDS).
 
-- The employee picks the regime (old / new), opts in or out of NPS (80CCD(1B)) and declares
-  amounts per section while HR / Finance keep the declaration window open.
+- The employee picks the regime (old / new) and declares amounts per section while HR / Finance
+  keep the declaration window open. This is the only tax declaration in the app.
 - In the proof window the employee uploads proofs per section; HR / Finance verify them
   (never their own). After the proof window, TDS uses verified amounts only.
 - Payroll TDS (utils/payroll_engine) reads `deduction_total`.
 """
 
+import re
 from datetime import date
 from typing import Optional
 
@@ -19,7 +20,8 @@ from app.routes.common import DOCUMENTS, audit, read_body, read_fields_and_files
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36, today_str
-from app.utils.payroll_engine import fy_of, payroll_settings
+from app.utils.income_tax import METRO_CITIES, PARAMETERS as TAX
+from app.utils.payroll_engine import fy_of, monthly_components, payroll_settings, pf_contribution
 from app.utils.workflow import actor_name, employee_name, my_employee_id, notify_employee, notify_roles
 
 router = APIRouter()
@@ -43,9 +45,11 @@ SECTIONS = {
     "80TTB": ("80TTB – deposit interest (senior citizens)", 50000, ("OLD",)),
     "80U": ("80U – person with disability", 125000, ("OLD",)),
     "24B": ("24(b) – interest on home loan (self-occupied)", 200000, ("OLD",)),
-    "HRA": ("HRA exemption – annual rent paid", None, ("OLD",)),
+    "HRA": ("House rent – rent paid in the year (the HRA exemption is worked out from it)", None, ("OLD",)),
     "LTA": ("LTA – travel claimed", None, ("OLD",)),
 }
+
+COMPARE_LABELS = {"80C": "80C, including your PF", "HRA": "HRA exemption"}
 
 
 def _window(name: str) -> bool:
@@ -65,33 +69,114 @@ def _amount(item: dict, verified_only: bool) -> float:
     return max(verified, item.get("declared") or 0)
 
 
-def deduction_total(decl: dict, regime: str, projected_pf: float = 0) -> float:
-    """Chapter VI-A / exemption amounts counted for TDS, with caps. EPF counts in 80C."""
-    verified_only = bool((payroll_settings().get("proofWindow") or {}).get("until")) and today_str() > payroll_settings()["proofWindow"]["until"]
-    total = 0.0
+def full_year_pay(emp: dict) -> dict:
+    """Yearly gross, Basic and HRA at the current salary."""
+    ctc = float(emp.get("annualSalary") or 0)
+    if ctc <= 0:
+        return {"gross": 0.0, "basic": 0.0, "hra": 0.0}
+    comp = monthly_components(emp, ctc)
+    return {"gross": round(sum(amount for _, _, amount in comp["earnings"]) * 12, 2), "basic": comp["basic"] * 12,
+            "hra": sum(amount for code, _, amount in comp["earnings"] if code == "HRA") * 12}
+
+
+def is_metro(decl: dict, emp: dict) -> bool:
+    """The city the employee chose for their rented home, else their work location."""
+    if decl.get("cityType"):
+        return decl["cityType"] == "METRO"
+    return any(c.lower() in (emp.get("location") or "").lower() for c in METRO_CITIES)
+
+
+def _employed_share(emp: dict, fy: str) -> float:
+    """Months employed in the financial year, out of 12."""
+    first, last = int(fy[:4]) * 12 + 3, int(fy[:4]) * 12 + 14  # April and March as month numbers
+    for key, is_start in (("joiningDate", True), ("exitedOn", False), ("lastWorkingDay", False)):
+        try:
+            d = date.fromisoformat((emp.get(key) or "")[:10])
+        except ValueError:
+            continue
+        n = d.year * 12 + d.month - 1
+        first, last = (max(first, n), last) if is_start else (first, min(last, n))
+    return max(0, last - first + 1) / 12
+
+
+def hra_exemption(decl: dict, emp: dict, rent: float) -> float:
+    """Least of: HRA received, rent above 10% of Basic, 50% (metro) or 40% of Basic."""
+    if rent <= 0:
+        return 0.0
+    pay = full_year_pay(emp)
+    share = TAX["hraMetroPct"] if is_metro(decl, emp) else TAX["hraOtherPct"]
+    least = min(pay["hra"], rent - TAX["hraRentExcessPct"] * pay["basic"], share * pay["basic"])
+    return round(max(0.0, least) * _employed_share(emp, decl.get("fy") or fy_of(today_str())), 2)
+
+
+def employer_nps_cap(emp: dict, regime: str) -> float:
+    return round(full_year_pay(emp)["basic"] * (TAX["pct80CCD2New"] if regime == "NEW" else TAX["pct80CCD2OldNonGovt"]))
+
+
+def deduction_items(decl: dict, regime: str, projected_pf: float = 0) -> list:
+    """[(section, amount counted)] for TDS, with each section's limit applied. EPF counts in 80C."""
+    until = (payroll_settings().get("proofWindow") or {}).get("until")
+    verified_only = bool(until) and today_str() > until
+    emp = db_store.employees.get(decl.get("employeeId") or "") or {}
     items = decl.get("items") or {}
-    for code, (label, cap, regimes) in SECTIONS.items():
+    out = []
+    for code, (_, cap, regimes) in SECTIONS.items():
         if regime not in regimes:
             continue
         amt = _amount(items.get(code) or {}, verified_only)
         if code == "80C":
             amt += projected_pf
-        if code == "80CCD1B" and not decl.get("npsOptIn"):
-            amt = 0
+        elif code == "HRA":
+            amt = hra_exemption(decl, emp, amt)
+        elif code == "80CCD2":
+            amt = min(amt, employer_nps_cap(emp, regime))
         if cap is not None:
             amt = min(amt, cap)
-        total += amt
-    return total
+        if amt:
+            out.append((code, amt))
+    return out
+
+
+def deduction_total(decl: dict, regime: str, projected_pf: float = 0) -> float:
+    return sum(amt for _, amt in deduction_items(decl, regime, projected_pf))
+
+
+def yearly_pf(emp: dict) -> int:
+    """Employee PF for a full year at the current salary."""
+    if emp.get("pfOptOut") or not payroll_settings()["statutory"]["pf"].get("enabled"):
+        return 0
+    return pf_contribution(full_year_pay(emp)["basic"] / 12, today_str()[:7])["ee"] * 12
+
+
+def _carried_over(emp_id: str, fy: str) -> Optional[dict]:
+    """Amounts from the old Tax & Ledger form, offered once for review. TDS ignores them until they are saved."""
+    old = modules_store.taxDeclarations.get(emp_id)
+    if not old or js_str(old.get("financialYear") or "")[:4] != fy[:4]:
+        return None
+    c80, c80d, hra = old.get("section80C") or {}, old.get("section80D") or {}, old.get("hraExemption") or {}
+    amounts = {"80C": sum(c80.get(k) or 0 for k in ("ppf", "elss", "lifeInsurance", "taxSaverFD")), "80CCD1B": old.get("section80CCD_1B") or 0,
+               "80D_SELF": c80d.get("selfSpouseChildren") or 0, "80D_PARENTS": c80d.get("parents") or 0,
+               "24B": old.get("homeLoanInterest80EE") or 0, "HRA": hra.get("annualRentPaid") or 0}
+    return {"employeeId": emp_id, "fy": fy, "regime": old.get("regime") or "NEW", "items": {k: {"declared": v} for k, v in amounts.items() if v},
+            "cityType": hra.get("cityType"), "landlordName": hra.get("landlordName") or "", "landlordPan": hra.get("landlordPan") or "", "carriedOver": True}
+
+
+def _mine(emp_id: str, fy: str) -> dict:
+    if f"{emp_id}:{fy}" not in modules_store.investmentDeclarations:
+        return _carried_over(emp_id, fy) or declaration_for(emp_id, fy)
+    return declaration_for(emp_id, fy)
 
 
 def _view(decl: dict) -> dict:
     regime = decl.get("regime") or "NEW"
+    emp = db_store.employees.get(decl.get("employeeId") or "") or {}
     rows = []
     for code, (label, cap, regimes) in SECTIONS.items():
         item = (decl.get("items") or {}).get(code) or {}
-        rows.append({"section": code, "label": label, "cap": cap, "applies": regime in regimes, "declared": item.get("declared") or 0,
+        caps = {r: employer_nps_cap(emp, r) if code == "80CCD2" else cap for r in regimes}
+        rows.append({"section": code, "label": label, "caps": caps, "applies": regime in regimes, "declared": item.get("declared") or 0,
                      "proofs": item.get("proofs") or []})
-    return {**decl, "sections": rows, "declarationOpen": _window("declarationWindow"), "proofOpen": _window("proofWindow"),
+    return {**decl, "sections": rows, "yearlyPf": yearly_pf(emp), "cityType": "METRO" if is_metro(decl, emp) else "NON_METRO", "declarationOpen": _window("declarationWindow"), "proofOpen": _window("proofWindow"),
             "windows": {"declaration": payroll_settings().get("declarationWindow"), "proof": payroll_settings().get("proofWindow")}}
 
 
@@ -100,7 +185,27 @@ async def my_declaration(fy: Optional[str] = None, user: dict = Depends(require_
     me = my_employee_id(user)
     if not me:
         raise ApiError(400, "No employee record linked to your login.")
-    return {"declaration": _view(declaration_for(me, fy or fy_of(today_str())))}
+    return {"declaration": _view(_mine(me, fy or fy_of(today_str())))}
+
+
+@router.get("/tax/declarations/me/comparison")
+async def compare_regimes(user: dict = Depends(require_auth)):
+    """Yearly tax under both regimes, from the salary structure and the saved declaration."""
+    from app.utils.fnf_statement import _tax_parts  # local: avoids a cycle
+    me = my_employee_id(user)
+    emp = db_store.employees.get(me or "")
+    if not emp:
+        raise ApiError(400, "No employee record linked to your login.")
+    fy = fy_of(today_str())
+    decl, gross, pf = declaration_for(me, fy), full_year_pay(emp)["gross"], yearly_pf(emp)
+    out = {}
+    for regime in ("NEW", "OLD"):
+        std = min(gross, TAX["stdDeductionOld"] if regime == "OLD" else TAX["stdDeductionNew"])
+        lines = [{"label": COMPARE_LABELS.get(code, SECTIONS[code][0]), "amount": round(amt)} for code, amt in deduction_items(decl, regime, pf)]
+        taxable = round(max(0, gross - std - sum(line["amount"] for line in lines)))
+        t = _tax_parts(taxable, regime)
+        out[regime] = {"standardDeduction": std, "lines": lines, "taxable": taxable, **t, "total": t["tax"] - t["rebate"] + t["surcharge"] + t["cess"]}
+    return {"fy": fy, "gross": gross, "chosen": decl.get("regime") or "NEW", "regimes": out}
 
 
 @router.put("/tax/declarations/me")
@@ -113,9 +218,13 @@ async def save_declaration(request: Request, user: dict = Depends(require_auth))
     b = await read_body(request)
     fy = js_str(b.get("fy") or fy_of(today_str()))
     regime = b.get("regime") if b.get("regime") in ("OLD", "NEW") else "NEW"
+    landlord_pan = js_str(b.get("landlordPan") or "").strip().upper()
+    if landlord_pan and not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", landlord_pan):
+        raise ApiError(400, "Landlord PAN is not in the right format.")
     key = f"{me}:{fy}"
     decl = modules_store.investmentDeclarations.get(key) or {"_id": key, "employeeId": me, "employeeName": employee_name(me), "fy": fy, "items": {}}
     items = decl.setdefault("items", {})
+    amounts = {}
     for code, raw in (b.get("items") or {}).items():
         if code not in SECTIONS:
             raise ApiError(400, f"Unknown section {code}.")
@@ -123,10 +232,14 @@ async def save_declaration(request: Request, user: dict = Depends(require_auth))
             amount = float(raw if not isinstance(raw, dict) else raw.get("declared", 0))
         except (TypeError, ValueError):
             raise ApiError(400, f"{code}: amount must be a number.")
-        if amount < 0 or amount > 10_000_000:
+        if not 0 <= amount <= 10_000_000:
             raise ApiError(400, f"{code}: amount must be between 0 and 1,00,00,000.")
+        amounts[code] = amount
+    for code, amount in amounts.items():
         items.setdefault(code, {})["declared"] = amount
-    decl.update({"regime": regime, "npsOptIn": bool(b.get("npsOptIn")), "updatedAt": now_iso(), "status": "DECLARED"})
+    decl.update({"regime": regime, "npsOptIn": any((items.get(c) or {}).get("declared") for c in ("80CCD1B", "80CCD2")),
+                 "cityType": "NON_METRO" if b.get("cityType") == "NON_METRO" else "METRO", "landlordName": js_str(b.get("landlordName") or "").strip(),
+                 "landlordPan": landlord_pan, "updatedAt": now_iso(), "status": "DECLARED"})
     modules_store.investmentDeclarations[key] = decl
     audit(user, "TAX_DECLARATION_SAVED", "PAYROLL", "InvestmentDeclaration", key, {"regime": regime, "npsOptIn": decl["npsOptIn"]})
     return {"declaration": _view(decl)}

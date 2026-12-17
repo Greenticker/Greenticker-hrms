@@ -108,43 +108,6 @@ export interface Payslip {
 }
 
 // -------------------------------------------------------------
-// TAX DECLARATION TYPES
-// -------------------------------------------------------------
-export interface TaxDeclaration {
-  _id: string;
-  employeeId: string;
-  financialYear: string;
-  regime: 'NEW' | 'OLD';
-  section80C: {
-    epf: number;
-    ppf: number;
-    elss: number;
-    lifeInsurance: number;
-    taxSaverFD: number;
-    total: number;
-    maxLimit: number;
-  };
-  section80D: {
-    selfSpouseChildren: number;
-    parents: number;
-    total: number;
-  };
-  hraExemption: {
-    annualRentPaid: number;
-    landlordPan?: string;
-    landlordName?: string;
-    cityType: 'METRO' | 'NON_METRO';
-    calculatedExemption: number;
-  };
-  section80CCD_1B: number;
-  homeLoanInterest80EE: number;
-  totalDeductionsDeclared: number;
-  estimatedTaxPayable: number;
-  submittedAt: string;
-  status: 'VERIFIED' | 'SUBMITTED' | 'DRAFT';
-}
-
-// -------------------------------------------------------------
 // POLICY TYPES
 // -------------------------------------------------------------
 export type PolicyCategory =
@@ -755,6 +718,12 @@ export interface FullFinalSettlement {
     gratuity: number;
     noticePayShortfallDeduction: number;
     bonusOrIncentive: number;
+    assetRecovery?: number;
+    loanRecovery?: number;
+    pfEmployee?: number;
+    esicEmployee?: number;
+    professionalTax?: number;
+    incomeTax?: number;
     otherDeductions?: number;
     otherDeductionsNote?: string;
     totalPayable: number;
@@ -763,26 +732,35 @@ export interface FullFinalSettlement {
 }
 
 export interface FnfReport {
-  company: { name: string; address: string };
+  company: { name: string; address: string; logoUrl: string; pan: string; tan: string };
   employee: {
     employeeNumber: string; name: string; dateJoined: string; department: string; designation: string;
     paymentMode: string; uan: string; pfNumber: string; pan: string; dateOfLeaving: string; settlementDate: string;
   };
   details: { workingDays: number; lossOfPayDays: number; leaveEncashmentDays: number; lastSalaryProcessed: string; fnfProcessed: string };
   earnings: { label: string; amount: number }[];
+  contributions: { label: string; amount: number }[];
   deductions: { label: string; amount: number }[];
-  totals: { grossEarnings: number; totalDeductions: number; netPayable: number };
-  status: string;
-  paidOn?: string | null;
-  paymentReference?: string | null;
-  preparedBy?: string | null;
-  paidBy?: string | null;
-  monthly: {
+  totals: { earnings: number; contributions: number; deductions: number; netPayable: number };
+  cumulative: {
     fy: string;
-    months: { month: string; label: string; source: string }[];
+    months: { month: string; label: string }[];
     components: { code: string; name: string; total: number; values: Record<string, number> }[];
-  } | null;
-  tax: { regime: string; annualGross: number; standardDeduction: number; taxableIncome: number; totalTax: number } | null;
+    totals: { values: Record<string, number>; total: number };
+    /** Months the employee worked that have no approved payslip */
+    missingMonths: string[];
+    tds: { values: Record<string, number>; total: number };
+  };
+  tax: {
+    regime: string; grossSalary: number; previousEmployerSalary: number;
+    exemptTravel: number; exemptGratuity: number; exemptLeaveEncashment: number; exemptHra: number; exemptTotal: number;
+    currentEmployerSalary: number; standardDeduction: number; professionalTax: number; section16Total: number;
+    salaryIncome: number; houseProperty: number; grossTotalIncome: number;
+    /** [gross, deductible] */
+    chapterVIA: Record<'lic' | 'nps' | 'employerNps' | 'health' | 'educationLoan' | 'donations' | 'savings' | 'other', number[]> & { otherTotal: number };
+    aggregateDeductions: number; taxableIncome: number; tax: number; rebate: number; surcharge: number; cess: number;
+    taxPayable: number; netTaxPayable: number; taxPaid: number; remainingTax: number;
+  };
   generatedOn: string;
 }
 
@@ -843,44 +821,42 @@ export interface InsuranceClaim {
   documents: string[];
 }
 
-export interface Form24QFilingSummary {
-  deductorTAN: string;
-  totalTaxDeposited: number;
-  totalDeductees: number;
-  challanCount: number;
-  amountPaid: number;
-  status: 'Draft' | 'Filed' | 'Acknowledged';
-  acknowledgementNumber?: string;
-  filedDate?: string;
-}
+export interface TaxCompany { name: string; address: string; logoUrl: string; pan: string; tan: string }
+export type FilingStatus = 'Draft' | 'Filed' | 'Acknowledged';
 
-export interface Form24QChallan {
-  date: string;
-  tax: number;
-  cess: number;
-  total: number;
-  bank: string;
-}
-
-export interface Form24QEmployee {
-  name: string;
-  PAN: string;
-  salaryPaid: number;
-  tdsDeducted: number;
-  section80C: number;
-  standardDeduction: number;
+/** Form 16 figures, from approved payslips and any paid Full & Final settlement. */
+export interface Form16Data {
+  fy: string;
+  years: string[];
+  company: TaxCompany;
+  yearComplete: boolean;
+  employee: { name: string; employeeCode?: string; pan?: string; designation?: string };
+  months: number;
+  includesFnf: boolean;
   periodFrom: string;
   periodTo: string;
+  partA: { quarters: { quarter: string; gross: number; tds: number; filingStatus: FilingStatus; acknowledgementNumber: string }[]; totalTds: number };
+  partB: {
+    grossSalary: number; exemptIncome: number; standardDeduction: number; professionalTax: number; regime: 'OLD' | 'NEW'; chapterVIA: number;
+    taxableIncome: number; taxOnIncome: number; tdsDeducted: number; providentFund: number;
+  };
 }
 
-export interface Form24QData {
-  company: {
-    name: string;
-    TAN: string;
-    FY: string;
-    quarter: string;
-  };
-  challans: Form24QChallan[];
-  employees: Form24QEmployee[];
-  filingSummary: Form24QFilingSummary;
+export interface TdsChallan { id: string; date: string; bsrCode: string; challanNumber: string; tax: number; cess: number; interest: number; total: number; addedBy: string }
+
+/** One quarter of the salary TDS statement (Form 27A / 24Q). */
+export interface TdsStatement {
+  fy: string;
+  years: string[];
+  quarter: string;
+  quarterLabel: string;
+  periodFrom: string;
+  periodTo: string;
+  company: TaxCompany;
+  employees: { employeeId: string; name: string; employeeCode?: string; pan: string; salaryPaid: number; tdsDeducted: number; periodFrom: string; periodTo: string }[];
+  challans: TdsChallan[];
+  /** 'block' stops the quarter being marked as filed. */
+  checks: { level: 'block' | 'warn'; message: string }[];
+  totals: { deductees: number; amountPaid: number; tdsDeducted: number; taxDeposited: number; interest: number; challanTotal: number };
+  filing: { status: FilingStatus; acknowledgementNumber: string; filedDate: string; updatedBy: string };
 }

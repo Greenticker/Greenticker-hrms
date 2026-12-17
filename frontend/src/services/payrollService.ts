@@ -1,4 +1,6 @@
 import { request, API_BASE, getAuthToken, ApiError, api } from './api';
+import type { FilingStatus, Form16Data, TdsStatement } from '../types/modules';
+import type { StatutorySheet } from '../utils/statutoryExcel';
 
 export interface PayLine {
   code: string;
@@ -79,8 +81,34 @@ export interface PayrollRun {
   locked?: boolean;
   unlockRequest?: { reason: string; by: string; at: string } | null;
   conflicts?: string[];
+  /** Employees stopped or resumed after the month was prepared: it has to be prepared again. */
+  stopChanges?: string[];
+  heldCount?: number;
+  heldNet?: number;
   canApprove?: boolean;
   history?: { action: string; by: string; at: string; comment?: string; reason?: string }[];
+}
+
+/** HOLD: payslip prepared, payment kept back. STOP: left out of the payroll. */
+export interface SalaryControl {
+  _id: string;
+  employeeId: string;
+  employeeName: string;
+  employeeCode?: string;
+  department?: string;
+  type: 'HOLD' | 'STOP';
+  fromMonth: string;
+  toMonth?: string | null;
+  reason: string;
+  status: 'ACTIVE' | 'RELEASED' | 'CANCELLED';
+  active: boolean;
+  createdBy: string;
+  createdAt: string;
+  endedBy?: string;
+  endedAt?: string;
+  paidAmount?: number;
+  paymentReference?: string | null;
+  held: { month: string; monthName: string; net: number; payOnRelease: boolean }[];
 }
 
 export interface SalaryRevision {
@@ -115,16 +143,35 @@ export interface SalaryStructureDef {
   active: boolean;
 }
 
+export interface RegimeTax {
+  standardDeduction: number;
+  lines: { label: string; amount: number }[];
+  taxable: number;
+  tax: number;
+  rebate: number;
+  surcharge: number;
+  cess: number;
+  total: number;
+}
+export interface RegimeComparison { fy: string; gross: number; chosen: 'OLD' | 'NEW'; regimes: Record<'OLD' | 'NEW', RegimeTax> }
+
 export interface DeclarationView {
   employeeId: string;
   employeeName?: string;
   fy: string;
   regime: 'OLD' | 'NEW';
-  npsOptIn: boolean;
+  cityType: 'METRO' | 'NON_METRO';
+  landlordName?: string;
+  landlordPan?: string;
+  /** Employee PF for a full year; it is added to 80C automatically. */
+  yearlyPf: number;
+  /** Filled in from the earlier Tax & Ledger form and not saved yet. */
+  carriedOver?: boolean;
   sections: {
     section: string;
     label: string;
-    cap: number | null;
+    /** Yearly limit in each regime the section counts in; null = no limit. */
+    caps: Partial<Record<'OLD' | 'NEW', number | null>>;
     applies: boolean;
     declared: number;
     proofs: { _id: string; amount: number; fileName: string; status: string; verifiedAmount?: number; comment?: string }[];
@@ -168,14 +215,21 @@ export const payrollService = {
   reject: (month: string, comment: string) => send('/payroll/reject', 'POST', { month, comment }),
   requestUnlock: (month: string, reason: string) => send('/payroll/unlock-request', 'POST', { month, reason }),
   approveUnlock: (month: string) => send(`/payroll/unlock/${month}/approve`, 'POST', {}),
-  release: (month: string, reference: string) => send('/payroll/release', 'POST', { month, reference }),
+  release: (month: string, reference: string) => send<{ message: string }>('/payroll/release', 'POST', { month, reference }),
   register: (month: string) => request<any>(`/payroll/register?month=${month}`),
   bankAdvice: (month: string) => downloadFile(`/payroll/bank-advice?month=${month}`, `salary_bank_advice_${month}.csv`),
+  statutorySheet: <T>(kind: 'pf' | 'esic', month: string) => request<StatutorySheet<T>>(`/payroll/statutory-sheet/${kind}?month=${month}`),
   statutoryFile: (kind: string, month: string) => downloadFile(`/payroll/statutory/${kind}?month=${month}`, `${kind}_${month}`),
 
   inputs: (month: string) => request<{ inputs: any[]; locked: boolean; manualKinds: string[]; kinds: Record<string, { label: string; earning: boolean }>; categories: { id: string; label: string; kinds: string[] }[] }>(`/payroll/inputs?month=${month}`),
   addInput: (data: { employeeId: string; month: string; kind: string; amount: number; label?: string }) => send('/payroll/inputs', 'POST', data),
   removeInput: (id: string) => send(`/payroll/inputs/${id}`, 'DELETE'),
+
+  salaryControls: () => request<{ controls: SalaryControl[] }>('/payroll/salary-controls'),
+  addSalaryControl: (data: { employeeId: string; type: SalaryControl['type']; fromMonth: string; toMonth: string; reason: string }) =>
+    send<{ control: SalaryControl }>('/payroll/salary-controls', 'POST', data),
+  releaseHold: (id: string, reference: string) => send<{ control: SalaryControl }>(`/payroll/salary-controls/${id}/release`, 'POST', { reference }),
+  resumeSalary: (id: string, fromMonth: string) => send<{ control: SalaryControl }>(`/payroll/salary-controls/${id}/resume`, 'POST', { fromMonth }),
 
   revisions: (status?: string) => request<{ revisions: SalaryRevision[] }>(`/payroll/salary-revisions${status ? `?status=${status}` : ''}`),
   proposeRevision: (data: { employeeId: string; newAnnualSalary: number; effectiveFrom: string; reason: string }) =>
@@ -199,10 +253,18 @@ export const payrollService = {
     request<{ payslip: PayslipFull }>(`/payroll/structures/preview?ctc=${ctc}${structureId ? `&structureId=${structureId}` : ''}`),
 
   form16: (fy?: string, employeeId?: string) =>
-    request<any>(`/payroll/form16?${fy ? `fy=${fy}&` : ''}${employeeId ? `employeeId=${employeeId}` : ''}`),
+    request<Form16Data>(`/payroll/form16?${fy ? `fy=${fy}&` : ''}${employeeId ? `employeeId=${employeeId}` : ''}`),
+
+  tdsStatement: (fy: string, quarter: string) => request<{ statement: TdsStatement }>(`/tax/form24q?fy=${fy}&quarter=${quarter}`),
+  addChallan: (data: { fy: string; quarter: string; date: string; bsrCode: string; challanNumber: string; tax: string; cess: string; interest: string }) =>
+    send<{ statement: TdsStatement }>('/tax/form24q/challans', 'POST', data),
+  removeChallan: (id: string, fy: string, quarter: string) => send<{ statement: TdsStatement }>(`/tax/form24q/challans/${id}?fy=${fy}&quarter=${quarter}`, 'DELETE'),
+  setTdsStatus: (data: { fy: string; quarter: string; status: FilingStatus; acknowledgementNumber?: string }) =>
+    send<{ statement: TdsStatement }>('/tax/form24q/status', 'PUT', data),
 
   myDeclaration: () => request<{ declaration: DeclarationView }>('/tax/declarations/me'),
-  saveDeclaration: (data: { regime: string; npsOptIn: boolean; items: Record<string, number> }) =>
+  compareRegimes: () => request<RegimeComparison>('/tax/declarations/me/comparison'),
+  saveDeclaration: (data: { regime: string; items: Record<string, number>; cityType: string; landlordName?: string; landlordPan?: string }) =>
     send<{ declaration: DeclarationView }>('/tax/declarations/me', 'PUT', data),
   uploadProof: (section: string, amount: number, file: File) => {
     const fd = new FormData();

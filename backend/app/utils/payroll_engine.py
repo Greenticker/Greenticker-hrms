@@ -21,14 +21,20 @@ from typing import Optional
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.income_tax import PARAMETERS as TAX
+from app.utils.salary_controls import HOLD, control_for
 from app.utils.salary_structure import compute_salary_structure
 from app.utils.salary_revisions import salary_for_month
 from app.utils.workflow import PAYROLL_INPUT_KINDS, PAYROLL_OVERRIDE_KINDS, PAYROLL_SPECIAL_KINDS, payroll_inputs_for
 
 DEFAULT_STRUCTURE_ID = "struct_standard"
 
+# The PF wage ceiling went from Rs. 15,000 to Rs. 25,000 on 17 Sep 2026 (S.O. 5109(E)).
+OLD_PF_CEILING = 15000
+PF_CEILING_CHANGE_MONTH = "2026-09"
+PF_OLD_CEILING_SHARE = 16 / 30  # 1 to 16 Sep 2026 stay on the old ceiling
+
 DEFAULT_STATUTORY = {
-    "pf": {"enabled": True, "eeRate": 12.0, "erRate": 12.0, "wageCeiling": 15000, "capAtCeiling": False, "epsRate": 8.33},
+    "pf": {"enabled": True, "eeRate": 12.0, "erRate": 12.0, "wageCeiling": 25000, "capAtCeiling": False, "epsRate": 8.33},
     "esic": {"enabled": True, "eeRate": 0.75, "erRate": 3.25, "grossLimit": 21000},
     # (gross up to, monthly tax); None = above the last limit
     "pt": {
@@ -66,7 +72,44 @@ def payroll_settings() -> dict:
                                                      "payslipTemplate": "CLASSIC"}
     s = modules_store.payrollSettings["settings"]
     s.setdefault("payslipTemplate", "CLASSIC")
+    pf = s["statutory"]["pf"]
+    if not pf.get("ceiling2026Applied"):  # once only, so HR can still change the ceiling afterwards
+        pf["ceiling2026Applied"] = True
+        if pf.get("wageCeiling") == OLD_PF_CEILING:
+            pf["wageCeiling"] = DEFAULT_STATUTORY["pf"]["wageCeiling"]
     return s
+
+
+def pf_capped_wage(wage: float, month: str) -> float:
+    """PF wage limited to the ceiling in force in that month."""
+    new = payroll_settings()["statutory"]["pf"]["wageCeiling"]
+    old = min(new, OLD_PF_CEILING)
+    if month < PF_CEILING_CHANGE_MONTH:
+        return min(wage, old)
+    if month == PF_CEILING_CHANGE_MONTH:
+        return min(wage, old) * PF_OLD_CEILING_SHARE + min(wage, new) * (1 - PF_OLD_CEILING_SHARE)
+    return min(wage, new)
+
+
+def _rupees(x: float) -> int:
+    """Nearest rupee with 50 paise rounded up, as EPFO does (8.33% of 25,000 = 2,082.50 -> 2,083)."""
+    return math.floor(x + 0.5 + 1e-9)
+
+
+def eps_share(pf_wage: float, month: str) -> tuple:
+    """(pension wage, pension contribution) on a month's PF wage."""
+    wage = pf_capped_wage(pf_wage, month)
+    return wage, _rupees(wage * payroll_settings()["statutory"]["pf"]["epsRate"] / 100)
+
+
+def pf_contribution(wage: float, month: str) -> dict:
+    """Employee and employer PF on a month's PF wage, with the employer share split into EPS and EPF."""
+    pf = payroll_settings()["statutory"]["pf"]
+    capped, eps = eps_share(wage, month)
+    pf_wage = capped if pf.get("capAtCeiling") else wage
+    er = _rupees(pf_wage * pf["erRate"] / 100)
+    return {"wage": round(pf_wage, 2), "ee": _rupees(pf_wage * pf["eeRate"] / 100), "er": er,
+            "epsWage": round(capped, 2), "eps": eps, "epf": er - eps}
 
 
 def structure_for(emp: dict) -> Optional[dict]:
@@ -272,14 +315,11 @@ def compute_payslip(emp: dict, month: str, month_name: str, annual_override: Opt
     deductions, employer = [], []
     pf_ee = 0.0
     if st["pf"].get("enabled") and not emp.get("pfOptOut"):
-        wage = basic_earned + arrear_basic
-        pf_wage = min(wage, st["pf"]["wageCeiling"]) if st["pf"].get("capAtCeiling") else wage
-        pf_ee = round(pf_wage * st["pf"]["eeRate"] / 100)
-        pf_er = round(pf_wage * st["pf"]["erRate"] / 100)
-        eps = round(min(wage, st["pf"]["wageCeiling"]) * st["pf"]["epsRate"] / 100)
-        deductions.append({"code": "PF", "name": "Provident Fund (employee)", "amount": pf_ee, "wage": round(pf_wage, 2)})
-        employer.append({"code": "PF_ER", "name": "Provident Fund (employer)", "amount": pf_er, "eps": eps, "epf": pf_er - eps,
-                         "epsWage": round(min(wage, st["pf"]["wageCeiling"]), 2)})
+        c = pf_contribution(basic_earned + arrear_basic, month)
+        pf_ee = c["ee"]
+        deductions.append({"code": "PF", "name": "Provident Fund (employee)", "amount": pf_ee, "wage": c["wage"]})
+        employer.append({"code": "PF_ER", "name": "Provident Fund (employer)", "amount": c["er"], "eps": c["eps"], "epf": c["epf"],
+                         "epsWage": c["epsWage"]})
     if st["esic"].get("enabled") and full_gross <= st["esic"]["grossLimit"]:
         deductions.append({"code": "ESIC", "name": "ESIC (employee)", "amount": math.ceil(gross * st["esic"]["eeRate"] / 100), "wage": gross})
         employer.append({"code": "ESIC_ER", "name": "ESIC (employer)", "amount": math.ceil(gross * st["esic"]["erRate"] / 100)})
@@ -309,7 +349,7 @@ def compute_payslip(emp: dict, month: str, month_name: str, annual_override: Opt
             existing["overridden"] = True
         else:
             deductions.append({"code": code, "name": f"{code} (override)", "amount": amount, "overridden": True, "inputId": i["_id"]})
-    on_hold = any(i["kind"] == "SALARY_HOLD" for i in inputs)
+    on_hold = bool(control_for(emp["_id"], month, HOLD))
     total_ded = round(sum(d["amount"] for d in deductions), 2)
     net = round(gross - total_ded, 2)
 

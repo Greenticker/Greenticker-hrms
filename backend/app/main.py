@@ -36,6 +36,7 @@ from app.routes import (
     organization,
     payroll,
     payroll_calculators,
+    salary_controls,
     performance,
     performance_appraisal,
     performance_feedback,
@@ -118,7 +119,7 @@ app.add_middleware(RequestPathMiddleware)
 # ------------------------------------------------------------------ routes
 
 for module in (auth, employees, exits, organization, onboarding, documents, attendance_mgmt, attendance, leave, finance, benefits, assets, helpdesk, reports, admin,
-               payroll, payroll_calculators, performance, performance_feedback, performance_appraisal, performance_ops, policies, rbac, recruitment, job_portals, operations, tax_declarations, feeds):
+               payroll, payroll_calculators, salary_controls, performance, performance_feedback, performance_appraisal, performance_ops, policies, rbac, recruitment, job_portals, operations, tax_declarations, feeds):
     app.include_router(module.router, prefix="/api")
 
 

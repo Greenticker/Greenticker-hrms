@@ -20,6 +20,7 @@ from app.routes.common import DOCUMENTS, audit, read_body, read_fields_and_files
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36, today_str
+from app.utils.salary_controls import STOP, control_for, slip_held
 from app.utils.workflow import (
     actor_name, add_payroll_input, employee_name, is_in_team, manager_of, my_employee_id,
     notify_employee, notify_roles, payroll_month_locked,
@@ -479,7 +480,7 @@ async def bank_recon(request: Request, user: dict = Depends(require_role(*ACCOUN
                      "status": (row.get("status") or "SUCCESS").upper(), "reference": row.get("reference") or row.get("utr") or ""})
     expected = []
     for p in modules_store.payslips.values():
-        if p.get("month") != month or p.get("status") not in ("APPROVED", "PAID") or (p.get("netSalary") or 0) <= 0:
+        if p.get("month") != month or p.get("status") not in ("APPROVED", "PAID") or (p.get("netSalary") or 0) <= 0 or slip_held(p):
             continue
         bank = (db_store.employees.get(p["employeeId"]) or {}).get("bankInfo") or {}
         if bank.get("accountNumber"):
@@ -758,7 +759,8 @@ def _loan_view(l: dict) -> dict:
     schedule = []
     for row in l["schedule"]:
         run = modules_store.payrollRuns.get(row["month"]) or {}
-        done = run.get("status") in ("APPROVED", "PAID")
+        # no payslip while salary processing is stopped, so that EMI is still owed
+        done = run.get("status") in ("APPROVED", "PAID") and not control_for(l["employeeId"], row["month"], STOP)
         recovered += row["emi"] if done else 0
         schedule.append({**row, "recovered": done})
     outstanding = round(l["principal"] - recovered, 2)

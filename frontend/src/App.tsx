@@ -38,7 +38,6 @@ import { HrRequestsPage } from './pages/HrRequestsPage';
 import { FullFinalPage } from './pages/FullFinalPage';
 import { ExitManagementPage } from './pages/ExitManagementPage';
 import { ResignationPage } from './pages/ResignationPage';
-import { IncomeTaxCalculatorPage } from './pages/IncomeTaxCalculatorPage';
 import { SalaryArrearPage } from './pages/SalaryArrearPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
@@ -58,6 +57,7 @@ const TAB_ALIASES: Record<string, string> = {
   audit: 'audit_logs',
   fnf: 'full_final',
   requests: 'hr_requests',
+  income_tax_calculator: 'tax',
 };
 
 /** Page titles shown in the navbar, keyed by canonical tab ID. */
@@ -74,10 +74,10 @@ const SECTION_TITLES: Record<string, string> = {
   shifts: 'Shifts',
   leave: 'Leave Management',
   expenses: 'Expense Claims',
-  payroll: 'Payroll Management',
+  payroll: 'Payroll',
   finance: 'Finance & Accounting',
   assets: 'Allocated Assets',
-  tax: 'Tax & Deductions',
+  tax: 'Tax',
   policies: 'Company Policies',
   posh: 'POSH Committee & Support',
   holidays: 'Holiday Calendar',
@@ -88,7 +88,6 @@ const SECTION_TITLES: Record<string, string> = {
   full_final: 'Full & Final Settlement',
   exit_management: 'Exit Management',
   resignation: 'My Resignation',
-  income_tax_calculator: 'Income Tax Calculator',
   salary_arrears: 'Salary Arrears',
   reports: 'Structured HR Reports',
   analytics: 'Workforce Analytics & Insights',
@@ -124,7 +123,6 @@ const SIMPLE_PAGES: Record<string, React.ComponentType> = {
   full_final: FullFinalPage,
   exit_management: ExitManagementPage,
   resignation: ResignationPage,
-  income_tax_calculator: IncomeTaxCalculatorPage,
   salary_arrears: SalaryArrearPage,
   reports: ReportsPage,
   analytics: AnalyticsPage,

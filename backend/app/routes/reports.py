@@ -7,10 +7,14 @@ scope and mask sensitive fields for roles that may not see them; every export is
 salary / PII exports are restricted to HR and Finance.
 
 The audit trail (old / new value, user, time, IP) and login history are read-only for everyone;
-Auditors sign off reviews of the log (independent reviewer)."""
+Auditors sign off reviews of the log (independent reviewer).
+
+Custom reports (utils/custom_reports.py) are built by the user and then run, exported and
+scheduled through the same routes as the standard ones, under the key "crep_..."."""
 
 import csv
 import io
+import re
 from datetime import date
 from typing import Optional
 
@@ -23,13 +27,12 @@ from app.routes.common import audit, read_body
 from app.services.mailer import send_mail
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
+from app.utils import custom_reports
+from app.utils.custom_reports import ALL_SCOPE, INACTIVE, PII_ROLES, SALARY_ROLES
 from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36, today_str
 from app.utils.workflow import actor_name, is_in_team, my_employee_id
 
 router = APIRouter()
-
-ALL_SCOPE = ("HR", "AUDITORS", "SUPER_ADMIN", "ADMIN")
-INACTIVE = ("EXITED", "TERMINATED", "INACTIVE")
 
 # report -> roles allowed ("TEAM" = managers see their team)
 REPORTS = {
@@ -49,8 +52,6 @@ REPORTS = {
     "employee-master": {"title": "Employee master (PII)", "roles": ALL_SCOPE + ("ADMIN_1", "ADMIN_2", "FINANCE")},
     "my-statement": {"title": "My statement", "roles": ("*",)},
 }
-SALARY_ROLES = ("HR", "FINANCE", "AUDITORS")
-PII_ROLES = ("HR", "FINANCE", "AUDITORS")
 BULK_SENSITIVE_EXPORT = ("HR", "FINANCE")      # may export unmasked salary / PII in bulk
 
 
@@ -61,18 +62,57 @@ def _mask(v, keep: int = 4) -> str:
 
 def _allowed(user: dict, key: str) -> str:
     """'' if not allowed, else the scope: ALL | TEAM | SELF."""
+    custom = modules_store.customReports.get(key)
+    if custom:
+        return _custom_scope(user, custom)
     conf = REPORTS.get(key)
     if not conf:
         raise ApiError(404, "Unknown report.")
-    role = user.get("role")
-    if "*" in conf["roles"]:
+    return _scope(user, conf["roles"])
+
+
+def _scope(user: dict, roles: tuple) -> str:
+    if "*" in roles:
         return "SELF"
-    if role in conf["roles"]:
+    if user.get("role") in roles:
         return "ALL"
     me = my_employee_id(user)
-    if "TEAM" in conf["roles"] and me and any(is_in_team(me, e["_id"]) for e in db_store.employees.values()):
+    if "TEAM" in roles and me and any(is_in_team(me, e["_id"]) for e in db_store.employees.values()):
         return "TEAM"
     return ""
+
+
+def _custom_scope(user: dict, report: dict) -> str:
+    """A saved report opens for its owner, and for others once it is shared, if they may see every field it uses."""
+    d = report["definition"]
+    if report["ownerUserId"] != user["_id"] and not report.get("shared"):
+        return ""
+    if not custom_reports.used_fields(d) <= set(custom_reports.fields_for(user.get("role"), d["source"])):
+        return ""
+    return _scope(user, custom_reports.SOURCES[d["source"]]["roles"])
+
+
+def _title(key: str) -> str:
+    return (modules_store.customReports.get(key) or {}).get("name") or REPORTS[key]["title"]
+
+
+def _run_custom(user: dict, key: str, title: str, d: dict, scope: str) -> dict:
+    out = custom_reports.run(user.get("role"), d, _people(user, scope, {}), scope == "ALL")
+    period = {"from": out.pop("from"), "to": out.pop("to")}
+    return {"key": key, "title": title, "scope": scope, **out, "masked": [], "filters": period if d["period"] else {}, "generatedAt": now_iso()}
+
+
+def _file_name(key: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]+", "_", _title(key)).strip("_") or "report" if key in modules_store.customReports else key
+
+
+def _csv(data: dict) -> str:
+    labels, out = data.get("labels") or {}, io.StringIO()
+    w = csv.writer(out)
+    w.writerow([labels.get(c, c) for c in data["columns"]])
+    for r in data["rows"]:
+        w.writerow([custom_reports.csv_cell(r.get(c)) for c in data["columns"]])
+    return out.getvalue()
 
 
 def _people(user: dict, scope: str, filters: dict) -> list:
@@ -100,6 +140,15 @@ def build(user: dict, key: str, filters: dict) -> dict:
     scope = _allowed(user, key)
     if not scope:
         raise ApiError(403, "Access denied: this report is not available for your role.")
+    custom = modules_store.customReports.get(key)
+    if custom:
+        d = custom["definition"]
+        if d["period"] and filters.get("preset"):                        # another period picked while viewing
+            errors: list = []
+            d = {**d, "period": custom_reports.clean_period(filters, errors)}
+            if errors:
+                raise ApiError(400, errors[0])
+        return _run_custom(user, key, custom["name"], d, scope)
     people = _people(user, scope, filters)
     frm, to = _period(filters)
     cols: list
@@ -198,13 +247,14 @@ def build(user: dict, key: str, filters: dict) -> dict:
         slips = [p for p in modules_store.payslips.values() if p.get("month") == month and p.get("status") in ("APPROVED", "PAID") and p["employeeId"] in ids]
         slips.sort(key=lambda p: p.get("employeeCode") or "")
         if key == "pf-monthly":
+            from app.utils.payroll_engine import eps_share
             cols = ["employeeCode", "employeeName", "uan", "pfWage", "employeePf", "employerPf", "eps"]
             for p in slips:
                 pf = next((d for d in p.get("deductions") or [] if d.get("code") == "PF"), {})
                 pf_er = next((c for c in p.get("employerContributions") or [] if c.get("code") == "PF_ER"), {})
                 rows.append({"employeeCode": p.get("employeeCode"), "employeeName": p.get("employeeName"), "uan": p.get("pfUan") or "",
                              "pfWage": pf.get("wage") or 0, "employeePf": pf.get("amount") or 0,
-                             "employerPf": pf_er.get("amount") or 0, "eps": pf_er.get("eps") or 0})
+                             "employerPf": pf_er.get("amount") or 0, "eps": eps_share(pf["wage"], month)[1] if pf.get("wage") else 0})
         elif key == "professional-tax":
             cols = ["employeeCode", "employeeName", "state", "professionalTax"]
             rows = [{"employeeCode": p.get("employeeCode"), "employeeName": p.get("employeeName"), "state": p.get("state"),
@@ -297,19 +347,96 @@ async def export_report(key: str, request: Request, user: dict = Depends(require
         audit(user, "BULK_EXPORT_DENIED", "REPORTS", "Report", key, {"filters": filters})
         raise ApiError(403, "Bulk export of salary / personal data is allowed only for HR and Finance.")
     data = build(user, key, filters)
-    out = io.StringIO()
-    w = csv.writer(out)
-    w.writerow(data["columns"])
-    for r in data["rows"]:
-        w.writerow([r.get(c) for c in data["columns"]])
     audit(user, "REPORT_EXPORTED", "REPORTS", "Report", key, {"scope": data["scope"], "rows": len(data["rows"]), "masked": data["masked"], "filters": filters})
-    return Response(out.getvalue(), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{key}_{today_str()}.csv"'})
+    return Response(_csv(data), media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{_file_name(key)}_{today_str()}.csv"'})
+
+
+# ------------------------------------------------------------------ custom reports
+
+def _custom_view(r: dict, user: dict) -> dict:
+    return {**r, "mine": r["ownerUserId"] == user["_id"], "sourceLabel": custom_reports.SOURCES[r["definition"]["source"]]["label"]}
+
+
+def _read_custom(user: dict, b: dict) -> dict:
+    d = custom_reports.clean_definition(user.get("role"), b)
+    if not _scope(user, custom_reports.SOURCES[d["source"]]["roles"]):
+        raise ApiError(403, "Access denied: this data is not available for your role.")
+    return d
+
+
+def _read_name(user: dict, b: dict, own_id: str = "") -> str:
+    name = " ".join(js_str(b.get("name") or "").split())
+    if not name:
+        raise ApiError(400, "Give the report a name.")
+    if len(name) > 80:
+        raise ApiError(400, "The report name can have up to 80 characters.")
+    if any(r["name"].lower() == name.lower() and r["_id"] != own_id and r["ownerUserId"] == user["_id"] for r in modules_store.customReports.values()):
+        raise ApiError(400, f'You already have a report named "{name}".')
+    return name
+
+
+def _own_custom(user: dict, rid: str) -> dict:
+    r = modules_store.customReports.get(rid)
+    if not r or r["ownerUserId"] != user["_id"]:
+        raise ApiError(404, "Report not found. Only the person who made a report can change it.")
+    return r
+
+
+@router.get("/reports-custom")
+async def list_custom(user: dict = Depends(require_auth)):
+    scopes = {k: _scope(user, s["roles"]) for k, s in custom_reports.SOURCES.items()}
+    people = {sc: _people(user, sc, {}) for sc in set(scopes.values()) if sc}
+    rows = [_custom_view(r, user) for r in modules_store.customReports.values() if _custom_scope(user, r)]
+    return {"sources": [custom_reports.source_view(user.get("role"), k, people[sc], sc == "ALL") for k, sc in scopes.items() if sc],
+            "reports": sorted(rows, key=lambda r: (not r["mine"], r["name"].lower()))}
+
+
+@router.post("/reports-custom/preview")
+async def preview_custom(request: Request, user: dict = Depends(require_auth)):
+    d = _read_custom(user, await read_body(request))
+    data = _run_custom(user, "preview", "Preview", d, _scope(user, custom_reports.SOURCES[d["source"]]["roles"]))
+    audit(user, "REPORT_VIEWED", "REPORTS", "Report", "custom-preview", {"source": d["source"], "columns": d["columns"], "scope": data["scope"], "rows": len(data["rows"])})
+    return {**data, "total": len(data["rows"]), "rows": data["rows"][:20]}
+
+
+@router.post("/reports-custom")
+async def create_custom(request: Request, user: dict = Depends(require_auth)):
+    b = await read_body(request)
+    name, d = _read_name(user, b), _read_custom(user, b)
+    rid = f"crep_{now_ms()}_{rand_base36(4)}"
+    doc = {"_id": rid, "name": name, "definition": d, "shared": bool(b.get("shared")), "ownerUserId": user["_id"], "owner": actor_name(user),
+           "createdAt": now_iso(), "updatedAt": now_iso()}
+    modules_store.customReports[rid] = doc
+    audit(user, "CUSTOM_REPORT_CREATED", "REPORTS", "CustomReport", rid, {"name": name, "shared": doc["shared"], "definition": d})
+    return JSONResponse({"report": _custom_view(doc, user)}, status_code=201)
+
+
+@router.put("/reports-custom/{rid}")
+async def update_custom(rid: str, request: Request, user: dict = Depends(require_auth)):
+    r, b = _own_custom(user, rid), await read_body(request)
+    name, d = _read_name(user, b, rid), _read_custom(user, b)
+    r.update({"name": name, "definition": d, "shared": bool(b.get("shared")), "updatedAt": now_iso()})
+    for s in modules_store.reportSchedules.values():
+        if s["reportKey"] == rid:
+            s["title"] = name
+    audit(user, "CUSTOM_REPORT_UPDATED", "REPORTS", "CustomReport", rid, {"name": name, "shared": r["shared"], "definition": d})
+    return {"report": _custom_view(r, user)}
+
+
+@router.delete("/reports-custom/{rid}")
+async def delete_custom(rid: str, user: dict = Depends(require_auth)):
+    r = _own_custom(user, rid)
+    for sid in [k for k, s in modules_store.reportSchedules.items() if s["reportKey"] == rid]:
+        del modules_store.reportSchedules[sid]
+    del modules_store.customReports[rid]
+    audit(user, "CUSTOM_REPORT_DELETED", "REPORTS", "CustomReport", rid, {"name": r["name"]})
+    return {"message": "Report deleted."}
 
 
 # ------------------------------------------------------------------ scheduled reports
 
 def _user_can_receive(u: dict, key: str) -> bool:
-    return bool(u.get("isActive", True)) and bool(_allowed(u, key)) and REPORTS[key]["roles"] != ("*",)
+    return bool(u.get("isActive", True)) and bool(_allowed(u, key)) and key != "my-statement"
 
 
 @router.get("/reports-schedules")
@@ -333,7 +460,8 @@ async def create_schedule(request: Request, user: dict = Depends(require_auth)):
         if not u:
             rejected.append(f"{r}: not a user of the HRMS (reports are never sent outside)")
         elif not _user_can_receive(u, key):
-            rejected.append(f"{u.get('email')}: not authorised to see this report")
+            share = key in modules_store.customReports and not modules_store.customReports[key].get("shared")
+            rejected.append(f"{u.get('email')}: " + ("share the report first, so others can receive it" if share else "not authorised to see this report"))
         else:
             recipients.append(u["_id"])
     if rejected:
@@ -341,7 +469,7 @@ async def create_schedule(request: Request, user: dict = Depends(require_auth)):
     if not recipients:
         raise ApiError(400, "Add at least one recipient.")
     sid = f"rsch_{now_ms()}_{rand_base36(4)}"
-    doc = {"_id": sid, "reportKey": key, "title": REPORTS[key]["title"], "frequency": freq, "filters": b.get("filters") or {},
+    doc = {"_id": sid, "reportKey": key, "title": _title(key), "frequency": freq, "filters": b.get("filters") or {},
            "recipientUserIds": recipients, "recipients": [db_store.users[r].get("email") for r in recipients], "ownerUserId": user["_id"],
            "owner": actor_name(user), "createdAt": now_iso(), "lastRunAt": None, "active": True}
     modules_store.reportSchedules[sid] = doc
@@ -360,14 +488,9 @@ async def _run_schedule(s: dict) -> list:
             results.append({"userId": uid, "sent": False, "reason": "no longer authorised"})
             continue
         data = build(u, s["reportKey"], s.get("filters") or {})   # each recipient gets their own scope / masking
-        out = io.StringIO()
-        w = csv.writer(out)
-        w.writerow(data["columns"])
-        for r in data["rows"]:
-            w.writerow([r.get(c) for c in data["columns"]])
         res = await send_mail({"to": u.get("email"), "subject": f"Scheduled report: {s['title']}",
                                "html": f"<p>Attached: {s['title']} ({len(data['rows'])} rows, {data['scope'].lower()} scope).</p>",
-                               "text": f"Attached: {s['title']}", "attachments": [{"filename": f"{s['reportKey']}_{today_str()}.csv", "content": out.getvalue().encode("utf-8"), "contentType": "text/csv"}]})
+                               "text": f"Attached: {s['title']}", "attachments": [{"filename": f"{_file_name(s['reportKey'])}_{today_str()}.csv", "content": _csv(data).encode("utf-8"), "contentType": "text/csv"}]})
         results.append({"userId": uid, "email": u.get("email"), "sent": bool(res.get("delivered") or res.get("simulated")), "rows": len(data["rows"])})
     s["lastRunAt"] = now_iso()
     return results

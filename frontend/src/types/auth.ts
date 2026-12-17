@@ -76,4 +76,6 @@ export interface Organization {
   contactEmail: string;
   phone: string;
   taxIdentificationNumber: string;
+  pan?: string;
+  tan?: string;
 }

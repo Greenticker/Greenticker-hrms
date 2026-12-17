@@ -29,7 +29,7 @@ PAYROLL_INPUT_KINDS = {
     "NOTICE_BUYOUT": ("Notice period buyout", False),
     "INSURANCE_PREMIUM": ("Insurance premium (employee share)", False),
     "OTHER_DEDUCTION": ("Other deduction", False),
-    # Salary hold flags the payslip; payout is withheld (figures are still computed).
+    # Only on older records: holds are now kept in utils/salary_controls.py.
     "SALARY_HOLD": ("Salary on hold", False),
     # Statutory overrides replace the computed value for that deduction.
     "PT_OVERRIDE": ("PT override", False),

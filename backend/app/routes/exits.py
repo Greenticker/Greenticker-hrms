@@ -26,7 +26,10 @@ from app.services.mailer import _shell, esc, send_mail
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, now_iso, now_ms, num, rand_base36, today_str
-from app.utils.salary_structure import compute_salary_structure
+from app.utils.fnf_statement import (approved_slip, cumulative, final_month, final_salary_rows, fnf_statutory, gratuity_due,
+                                     month_label, salary_lines, tax_computation)
+from app.utils.salary_controls import slip_held
+from app.utils.tds_statement import company_identity
 
 router = APIRouter()
 
@@ -46,14 +49,6 @@ INACTIVE = ("INACTIVE", "TERMINATED", "EXITED", "ABSCONDED")
 
 
 # ------------------------------------------------------------------ helpers
-
-_MONTH_NAMES = ["", "January", "February", "March", "April", "May", "June",
-                "July", "August", "September", "October", "November", "December"]
-
-
-def _month_label_full(d: date) -> str:
-    return f"{_MONTH_NAMES[d.month]} {d.year}"
-
 
 def _name(person: Optional[dict]) -> str:
     person = person or {}
@@ -153,12 +148,7 @@ def _permissions(sep: dict, user: dict) -> dict:
 
 # ------------------------------------------------------------- F&F figures
 
-def _days_in_month(d: date) -> int:
-    nxt = date(d.year + (d.month == 12), d.month % 12 + 1, 1)
-    return (nxt - date(d.year, d.month, 1)).days
-
-
-def suggest_settlement(sep: dict) -> dict:
+def suggest_settlement(sep: dict, bonus: float = 0) -> dict:
     """Suggested F&F figures from salary, leave balance and service, with how each was worked out.
     They are a starting point; Finance can change every figure before saving."""
     emp = db_store.employees.get(sep.get("employeeId") or "") or {}
@@ -166,33 +156,37 @@ def suggest_settlement(sep: dict) -> dict:
     lwd = date.fromisoformat(sep["lastWorkingDay"])
     if ctc <= 0:
         return {"components": None, "basis": ["No annual salary on the employee record, so figures can't be suggested."]}
-    s = compute_salary_structure(ctc)
-    gross_m = float(s["totalGross"]["monthly"])
-    basic_m = float(next(w["monthly"] for w in s["wages"] if w["key"] == "basic"))
-    dim = _days_in_month(lwd)
+    lines = salary_lines(emp)
+    gross_m = sum(v for _, _, v in lines)
+    basic_m = next((v for c, _, v in lines if c == "BASIC"), 0)
+    fm = final_month(emp, sep)
 
-    unpaid = gross_m / dim * lwd.day
+    unpaid = gross_m * fm["ratio"]
     el = modules_store.get_leave_balance(emp["_id"]).get("earned", {}) if emp else {}
-    el_days = max(0, int(num(el.get("remaining")) or 0))
+    el_days = max(0, round(num(el.get("remaining")) or 0, 2))
     encash = el_days * basic_m / 26
 
-    basis = [
-        f"Unpaid salary: monthly gross ₹{gross_m:,.0f} ÷ {dim} days × {lwd.day} days worked in {lwd.strftime('%B %Y')}.",
-        f"Leave encashment: {el_days} earned-leave days × monthly basic ₹{basic_m:,.0f} ÷ 26.",
-    ]
+    if approved_slip(emp["_id"], fm["month"]):
+        unpaid = 0
+        basis = [f"Unpaid salary: none. {lwd.strftime('%B %Y')} salary is already in an approved payroll."]
+    else:
+        lop_note = f" ({fm['lopDays']:g} loss-of-pay days taken off)" if fm["lopDays"] else ""
+        basis = [f"Unpaid salary: monthly gross ₹{gross_m:,.0f} ÷ {fm['daysInMonth']} days × {fm['workedDays'] - fm['lopDays']:g} days "
+                 f"worked in {lwd.strftime('%B %Y')}{lop_note}."]
+    held = [p for p in modules_store.payslips.values() if p.get("employeeId") == emp["_id"] and slip_held(p) and p.get("status") == "APPROVED"]
+    if held:
+        basis.append(f"On hold: ₹{sum(p['netSalary'] for p in held):,.0f} net salary for {', '.join(p.get('monthName') or p['month'] for p in held)} "
+                     "is still on hold and is not part of this settlement. Release it from Payroll, Hold or stop salary.")
+    basis.append(f"Leave encashment: {el_days:g} earned-leave days × monthly basic ₹{basic_m:,.0f} ÷ 26.")
     gratuity = 0.0
-    try:
-        joined = date.fromisoformat(js_str(emp.get("joiningDate") or "")[:10])
-        service_days = (lwd - joined).days
-        years = service_days / 365.25
-        completed = int(years) + (1 if years - int(years) >= 0.5 else 0)
-        if service_days >= 4 * 365 + 240:  # 5 years; courts accept 4 years 240 days
-            gratuity = min(15 * basic_m * completed / 26, 2_000_000)
-            basis.append(f"Gratuity: 15 × monthly basic ₹{basic_m:,.0f} × {completed} years ÷ 26 (capped at ₹20,00,000).")
-        else:
-            basis.append(f"Gratuity: not payable — {years:.1f} years of service, under the 5-year minimum.")
-    except ValueError:
+    service_days, completed, amount = gratuity_due(emp, lwd)
+    if service_days is None:
         basis.append("Gratuity: not worked out — no joining date on the employee record.")
+    elif service_days >= 4 * 365 + 240:  # 5 years; courts accept 4 years 240 days
+        gratuity = amount
+        basis.append(f"Gratuity: 15 × monthly basic ₹{basic_m:,.0f} × {completed} years ÷ 26 (capped at ₹20,00,000).")
+    else:
+        basis.append(f"Gratuity: not payable — {service_days / 365.25:.1f} years of service, under the 5-year minimum.")
 
     shortfall = max(0, int(sep.get("noticePeriodDays") or 0) - int(sep.get("noticeServedDays") or 0))
     notice = shortfall * gross_m / 30
@@ -210,16 +204,28 @@ def suggest_settlement(sep: dict) -> dict:
         basis.append(f"Loan / advance outstanding: ₹{loan_due:,.0f} recovered in full.")
     comps = {
         "unpaidSalary": round(unpaid), "leaveEncashmentDays": el_days, "leaveEncashmentAmount": round(encash),
-        "gratuity": round(gratuity), "bonusOrIncentive": 0, "noticePayShortfallDeduction": round(notice),
+        "gratuity": round(gratuity), "bonusOrIncentive": round(bonus), "noticePayShortfallDeduction": round(notice),
         "assetRecovery": round(recovery), "loanRecovery": round(loan_due), "otherDeductions": 0,
+        **fnf_statutory(emp, fm, round(unpaid)), "incomeTax": 0,
     }
+    if unpaid:
+        basis.append(f"PF (employee) ₹{comps['pfEmployee']:,}, ESIC ₹{comps['esicEmployee']:,} and professional tax "
+                     f"₹{comps['professionalTax']:,}: payroll rules applied to the final salary.")
+    cum = cumulative(emp, fm, comps)
+    tax = tax_computation(emp, fm, comps, cum)
+    comps["incomeTax"] = max(0, tax["remainingTax"])
+    basis.append(f"Income tax: ₹{tax['netTaxPayable']:,} for the year on taxable income of ₹{tax['taxableIncome']:,}, "
+                 f"less ₹{tax['taxPaid']:,} already deducted.")
+    if cum["missingMonths"]:
+        basis.append(f"Income tax leaves out {', '.join(cum['missingMonths'])}: no approved payslip for those months. Check it before saving.")
     comps["totalPayable"] = _total(comps)
     return {"components": comps, "basis": basis}
 
 
 def _total(c: dict) -> int:
     earnings = c["unpaidSalary"] + c["leaveEncashmentAmount"] + c["gratuity"] + c["bonusOrIncentive"]
-    return round(earnings - c["noticePayShortfallDeduction"] - c.get("otherDeductions", 0) - c.get("assetRecovery", 0) - c.get("loanRecovery", 0))
+    return round(earnings - c["noticePayShortfallDeduction"] - sum(c.get(k) or 0 for k in (
+        "otherDeductions", "assetRecovery", "loanRecovery", "pfEmployee", "esicEmployee", "professionalTax", "incomeTax")))
 
 
 def _lifecycle(record: dict, effective: str, previous: str, new: str, reason: str, by: dict, source_id: str) -> None:
@@ -570,8 +576,8 @@ def _settling(sep_id: str, user: dict) -> dict:
 
 
 @router.get("/full-final/{sep_id}/settlement-suggestion")
-async def settlement_suggestion(sep_id: str, user: dict = Depends(require_role(*SETTLEMENT_ROLES, "AUDITORS"))):
-    return suggest_settlement(_settling(sep_id, user))
+async def settlement_suggestion(sep_id: str, bonus: float = 0, user: dict = Depends(require_role(*SETTLEMENT_ROLES, "AUDITORS"))):
+    return suggest_settlement(_settling(sep_id, user), max(0, bonus))
 
 
 @router.put("/full-final/{sep_id}/settlement")
@@ -583,12 +589,13 @@ async def save_settlement(sep_id: str, request: Request, user: dict = Depends(re
     body = await read_body(request)
     comps = {}
     for key in ("unpaidSalary", "leaveEncashmentDays", "leaveEncashmentAmount", "gratuity", "bonusOrIncentive",
-                "noticePayShortfallDeduction", "assetRecovery", "loanRecovery", "otherDeductions"):
+                "noticePayShortfallDeduction", "assetRecovery", "loanRecovery", "otherDeductions",
+                "pfEmployee", "esicEmployee", "professionalTax", "incomeTax"):
         raw = body.get(key)
         value = 0 if raw in (None, "") else num(raw)
         if value is None or value < 0:
             raise ApiError(400, "Every amount must be a number of 0 or more.")
-        comps[key] = round(value) if key != "leaveEncashmentDays" else int(value)
+        comps[key] = round(value) if key != "leaveEncashmentDays" else round(value, 2)
     comps["totalPayable"] = _total(comps)
     note = js_str(body.get("otherDeductionsNote") or "").strip()
     if comps["otherDeductions"] and not note:
@@ -652,9 +659,8 @@ async def disburse_settlement(sep_id: str, request: Request, user: dict = Depend
 
 @router.get("/full-final/{sep_id}/report")
 async def fnf_report(sep_id: str, user: dict = Depends(require_role(*EXIT_VIEW_ROLES, *SETTLEMENT_ROLES, "AUDITORS"))):
-    """Assemble the Provisional Full & Final Settlement report: the employee header, the
-    settlement statement (earnings / deductions / net), the cumulative FY salary and a
-    provisional income-tax summary. Available once the exit has final approval."""
+    """The Provisional Full & Final Settlement statement: header, settlement details, the financial
+    year's month-wise salary and the income tax computation. Available once the exit has final approval."""
     sep = modules_store.fullFinalSettlements.get(sep_id)
     if not sep:
         raise ApiError(404, "Exit record not found.")
@@ -666,68 +672,46 @@ async def fnf_report(sep_id: str, user: dict = Depends(require_role(*EXIT_VIEW_R
     bank = emp.get("bankInfo") or {}
     comps = dict(sep.get("settlementComponents") or {})
     fnf = sep.get("fnf") or {}
+    fm = final_month(emp, sep)
 
-    try:
-        lwd = date.fromisoformat(sep["lastWorkingDay"])
-        working_days = lwd.day
-        fnf_month = _month_label_full(lwd)
-        prev_month = _month_label_full(date(lwd.year if lwd.month > 1 else lwd.year - 1, lwd.month - 1 or 12, 1))
-    except (ValueError, KeyError):
-        working_days, fnf_month, prev_month = 0, "", ""
+    def rows(*pairs) -> list:
+        """Rows with an amount; the template's fixed rows are added separately."""
+        return [{"label": label, "amount": round(comps[key])} for label, key in pairs if comps.get(key)]
 
-    earnings = [
-        {"label": "Salary for worked days (final month)", "amount": round(comps.get("unpaidSalary") or 0)},
-        {"label": f"Leave encashment ({comps.get('leaveEncashmentDays') or 0} days)", "amount": round(comps.get("leaveEncashmentAmount") or 0)},
-        {"label": "Gratuity", "amount": round(comps.get("gratuity") or 0)},
-        {"label": "Bonus / incentive", "amount": round(comps.get("bonusOrIncentive") or 0)},
-    ]
-    deductions = [
-        {"label": f"Notice pay shortfall ({max(0, int(sep.get('noticePeriodDays') or 0) - int(sep.get('noticeServedDays') or 0))} days)",
-         "amount": round(comps.get("noticePayShortfallDeduction") or 0)},
-        {"label": "Asset recovery", "amount": round(comps.get("assetRecovery") or 0)},
-        {"label": "Loan / advance recovery", "amount": round(comps.get("loanRecovery") or 0)},
-        {"label": comps.get("otherDeductionsNote") or "Other deductions", "amount": round(comps.get("otherDeductions") or 0)},
-    ]
-    gross_earnings = sum(e["amount"] for e in earnings)
-    total_deductions = sum(d["amount"] for d in deductions)
-    net_payable = round(comps.get("totalPayable") if comps.get("totalPayable") is not None else gross_earnings - total_deductions)
+    def total(items: list) -> float:
+        return round(sum(r["amount"] for r in items), 2)
 
-    # Cumulative FY salary + provisional income-tax summary (reuse the payroll preview)
-    monthly, tax = None, None
-    try:
-        from app.routes.payroll import income_tax_preview
-        from app.utils.payroll_engine import annual_tax, TAX
-        preview = await income_tax_preview(sep.get("employeeId") or "", user)
-        monthly = {"fy": preview["fy"], "months": preview["months"], "components": preview["components"]}
-        regime = preview.get("regime") or "NEW"
-        annual_gross = round(sum((c.get("total") or 0) for c in preview["components"]) + (preview.get("previousEmployerGross") or 0))
-        std = TAX["stdDeductionNew"] if regime != "OLD" else TAX["stdDeductionOld"]
-        taxable = max(0, round(annual_gross - std))
-        tax = {"regime": regime, "annualGross": annual_gross, "standardDeduction": std,
-               "taxableIncome": taxable, "totalTax": round(annual_tax(taxable, regime))}
-    except Exception:  # noqa: BLE001 - the report must still render if payroll data is incomplete
-        monthly, tax = None, None
+    shortfall = max(0, int(sep.get("noticePeriodDays") or 0) - int(sep.get("noticeServedDays") or 0))
+    earnings = [{"label": r["name"], "amount": r["amount"]} for r in final_salary_rows(emp, fm, round(comps.get("unpaidSalary") or 0))]
+    earnings += rows(("Final Settlement", "bonusOrIncentive"), ("Gratuity", "gratuity"), ("Leave Encashment", "leaveEncashmentAmount"))
+    contributions = [{"label": "PF Employee", "amount": round(comps.get("pfEmployee") or 0)}] + rows(("ESIC Employee", "esicEmployee"))
+    deductions = [{"label": "Professional Tax", "amount": round(comps.get("professionalTax") or 0)}] + rows(
+        ("Income Tax", "incomeTax"), (f"Notice Pay Recovery ({shortfall} days)", "noticePayShortfallDeduction"),
+        ("Asset Recovery", "assetRecovery"), ("Loan / Advance Recovery", "loanRecovery"),
+        (comps.get("otherDeductionsNote") or "Other Deductions", "otherDeductions"))
 
-    org = db_store.organizations.get(next(iter(db_store.organizations), None) or "") or {}
+    cum = cumulative(emp, fm, comps)
+    last_paid = max((p["month"] for p in modules_store.payslips.values() if p.get("employeeId") == emp.get("_id")
+                     and p.get("status") in ("APPROVED", "PAID") and p["month"] <= fm["month"]), default="")
+
     return {
-        "company": {"name": org.get("name") or "Greenticker", "address": org.get("address") or ""},
+        "company": company_identity(user),
         "employee": {
             "employeeNumber": sep.get("employeeCode") or "", "name": sep.get("employeeName") or _name(emp),
             "dateJoined": emp.get("joiningDate") or "", "department": sep.get("department") or "",
-            "designation": emp.get("designation") or "", "paymentMode": "Bank Transfer" if bank.get("accountNumber") else "—",
+            "designation": emp.get("designation") or "", "paymentMode": "Bank Transfer" if bank.get("accountNumber") else "",
             "uan": stat.get("uanNumber") or stat.get("uanMasked") or "", "pfNumber": stat.get("pfAccountNumber") or "",
             "pan": stat.get("panNumber") or stat.get("panMasked") or "", "dateOfLeaving": sep.get("lastWorkingDay") or "",
             "settlementDate": fnf.get("paidOn") or today_str(),
         },
         "details": {
-            "workingDays": working_days, "lossOfPayDays": 0, "leaveEncashmentDays": comps.get("leaveEncashmentDays") or 0,
-            "lastSalaryProcessed": prev_month, "fnfProcessed": fnf_month,
+            "workingDays": fm["workedDays"], "lossOfPayDays": fm["lopDays"], "leaveEncashmentDays": comps.get("leaveEncashmentDays") or 0,
+            "lastSalaryProcessed": month_label(last_paid, "-", True), "fnfProcessed": month_label(fm["month"], "-", True),
         },
-        "earnings": earnings, "deductions": deductions,
-        "totals": {"grossEarnings": gross_earnings, "totalDeductions": total_deductions, "netPayable": net_payable},
-        "status": sep.get("status"), "paidOn": fnf.get("paidOn"), "paymentReference": fnf.get("paymentReference"),
-        "preparedBy": fnf.get("preparedBy"), "paidBy": fnf.get("paidBy"),
-        "monthly": monthly, "tax": tax, "generatedOn": now_iso(),
+        "earnings": earnings, "contributions": contributions, "deductions": deductions,
+        "totals": {"earnings": total(earnings), "contributions": total(contributions), "deductions": total(deductions),
+                   "netPayable": round(total(earnings) - total(contributions) - total(deductions))},
+        "cumulative": cum, "tax": tax_computation(emp, fm, comps, cum), "generatedOn": now_iso(),
     }
 
 

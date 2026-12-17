@@ -12,7 +12,6 @@ from app.utils.jsutil import (
     clean_num,
     date_ms,
     format_en_in,
-    js_round,
     js_str,
     letter_date,
     now_iso,
@@ -68,7 +67,7 @@ class ModulesStore:
             "policies", "policyAcknowledgements", "poshCases", "holidays", "announcements",
             "performanceReviews", "jobOpenings", "jobCandidates", "requirements", "referrals",
             "assets", "hrRequests", "fullFinalSettlements", "letterTemplates", "insurancePolicy",
-            "insuranceEnrollments", "insuranceClaims", "form24QData", "form24QDataQ1",
+            "insuranceEnrollments", "insuranceClaims",
         ]
         for name in names:
             setattr(self, name, seed_container("modules", name))
@@ -80,6 +79,7 @@ class ModulesStore:
         self.leaveAdjustments: dict = {}
         self.payrollInputs: dict = {}
         self.payrollLocks: dict = {}
+        self.salaryControls: dict = {}  # salary on hold / processing stopped
         # Attendance workflow
         self.attendanceSettings: dict = {}
         self.attendanceRequests: dict = {}
@@ -91,6 +91,7 @@ class ModulesStore:
         self.salaryStructures: dict = {}
         self.payrollRuns: dict = {}
         self.investmentDeclarations: dict = {}
+        self.tdsFilings: dict = {}
         # Finance, benefits, assets, help desk, reports, admin
         self.glMappings: dict = {}
         self.glMappingChanges: dict = {}
@@ -109,6 +110,7 @@ class ModulesStore:
         self.tickets: dict = {}
         self.helpdeskSettings: dict = {}
         self.reportSchedules: dict = {}
+        self.customReports: dict = {}
         self.portalConnections: dict = {}
         self.jobPostings: dict = {}
         self.systemSettings: dict = {}
@@ -303,31 +305,6 @@ class ModulesStore:
         return generated
 
     # -------------------------------------------------------------------- tax
-
-    def get_tax_declaration(self, employee_id: str) -> Optional[dict]:
-        return self.taxDeclarations.get(employee_id)
-
-    def save_tax_declaration(self, employee_id: str, data: dict) -> dict:
-        existing = self.taxDeclarations.get(employee_id)
-        updated = {
-            "_id": (existing or {}).get("_id") or f"tax_{employee_id}_{now_ms()}",
-            "employeeId": employee_id,
-            "financialYear": data.get("financialYear") or "2026-2027",
-            "regime": data.get("regime") or "NEW",
-            "section80C": data.get("section80C") or {
-                "epf": 9360, "ppf": 0, "elss": 0, "lifeInsurance": 0, "taxSaverFD": 0, "total": 9360, "maxLimit": 150000,
-            },
-            "section80D": data.get("section80D") or {"selfSpouseChildren": 0, "parents": 0, "total": 0},
-            "hraExemption": data.get("hraExemption") or {"annualRentPaid": 0, "cityType": "METRO", "calculatedExemption": 0},
-            "section80CCD_1B": data.get("section80CCD_1B") or 0,
-            "homeLoanInterest80EE": data.get("homeLoanInterest80EE") or 0,
-            "totalDeductionsDeclared": data.get("totalDeductionsDeclared") or 9360,
-            "estimatedTaxPayable": data.get("estimatedTaxPayable") or 15000,
-            "submittedAt": now_iso(),
-            "status": "SUBMITTED",
-        }
-        self.taxDeclarations[employee_id] = updated
-        return updated
 
     # --------------------------------------------------------------- policies
 
@@ -915,136 +892,6 @@ class ModulesStore:
         return content
 
     # ---------------------------------------------------------------- Form 24Q
-
-    def get_form24q_data(self) -> dict:
-        return self.form24QData
-
-    def update_form24q_status(self, status: str, acknowledgement_number: Optional[str] = None) -> dict:
-        summary = self.form24QData["filingSummary"]
-        summary["status"] = status
-        if acknowledgement_number is not None:
-            summary["acknowledgementNumber"] = acknowledgement_number
-        if status == "Filed" and not summary.get("filedDate"):
-            summary["filedDate"] = today_str()
-        return self.form24QData
-
-    def update_form24q_summary(self, summary: dict) -> dict:
-        self.form24QData["filingSummary"] = merge(self.form24QData["filingSummary"], summary)
-        return self.form24QData
-
-    def validate_form24q(self) -> dict:
-        data = self.form24QData
-        total_employee_tds = clean_num(sum(e.get("tdsDeducted") or 0 for e in data["employees"]))
-        target_tax = data["filingSummary"].get("totalTaxDeposited")
-        total_deductees = data["filingSummary"].get("totalDeductees")
-        challan_count = len(data["challans"])
-        discrepancy = clean_num(abs(total_employee_tds - (target_tax or 0)))
-        is_valid = discrepancy == 0
-
-        if is_valid:
-            messages = [f"Employee-level TDS deductions perfectly match total tax deposited in challans (₹{js_str(target_tax)})."]
-        else:
-            messages = [
-                f"Discrepancy detected: Employee total TDS (₹{js_str(total_employee_tds)}) differs from deposited tax "
-                f"(₹{js_str(target_tax)}) by ₹{js_str(discrepancy)}."
-            ]
-        return {
-            "isValid": is_valid,
-            "totalEmployeeTds": total_employee_tds,
-            "totalChallanDeposited": target_tax,
-            "totalDeductees": total_deductees,
-            "challanCount": challan_count,
-            "discrepancy": discrepancy,
-            "messages": messages,
-        }
-
-    def get_form24q_data_q1(self) -> dict:
-        return self.form24QDataQ1
-
-    def get_cross_quarter_analysis(self) -> dict:
-        q4 = self.form24QData["employees"]
-        q1 = self.form24QDataQ1["employees"]
-        q4_pans = {e["PAN"].upper().strip() for e in q4}
-        new_employees = [e for e in q1 if e["PAN"].upper().strip() not in q4_pans]
-
-        anomalies = []
-        q4_map = {e["PAN"].upper(): e for e in q4}
-        for q1_emp in q1:
-            pan = q1_emp["PAN"].upper()
-            q4_emp = q4_map.get(pan)
-            if q4_emp:
-                q4_monthly = q4_emp["salaryPaid"] / 3
-                q1_monthly = q1_emp["salaryPaid"] / 3
-                if q1_monthly > q4_monthly * 1.35 or q1_emp["tdsDeducted"] > q4_emp["tdsDeducted"] * 1.5:
-                    anomalies.append({
-                        "pan": pan,
-                        "name": q1_emp["name"],
-                        "type": "TDS_SPIKE_OR_BONUS",
-                        "description": f"Significant increase in TDS/salary for {q1_emp['name']} in Q1.",
-                    })
-        return {
-            "newEmployees": new_employees,
-            "anomalies": anomalies,
-            "q4TotalTds": self.form24QData["filingSummary"].get("totalTaxDeposited"),
-            "q1TotalTds": self.form24QDataQ1["filingSummary"].get("totalTaxDeposited"),
-        }
-
-    def get_employee_full_year_history(self, pan: str) -> dict:
-        clean_pan = pan.upper().strip()
-        q4_emp = next((e for e in self.form24QData["employees"] if e["PAN"].upper() == clean_pan), None)
-        q1_emp = next((e for e in self.form24QDataQ1["employees"] if e["PAN"].upper() == clean_pan), None)
-        q4s = (q4_emp or {}).get("salaryPaid") or 0
-        q4t = (q4_emp or {}).get("tdsDeducted") or 0
-        q1s = (q1_emp or {}).get("salaryPaid") or 0
-        q1t = (q1_emp or {}).get("tdsDeducted") or 0
-        return {
-            "pan": clean_pan,
-            "name": (q1_emp or {}).get("name") or (q4_emp or {}).get("name") or "Unknown",
-            "records": [
-                {"quarter": "Q4 FY 2025-26", "salaryPaid": q4s, "tdsDeducted": q4t},
-                {"quarter": "Q1 FY 2026-27", "salaryPaid": q1s, "tdsDeducted": q1t},
-            ],
-            "totalSalaryYtd": q4s + q1s,
-            "totalTdsYtd": q4t + q1t,
-        }
-
-    def calculate_employee_projection(self, pan: str) -> dict:
-        clean_pan = pan.upper().strip()
-        history = self.get_employee_full_year_history(clean_pan)
-        ytd_salary = history["totalSalaryYtd"]
-        ytd_tds = history["totalTdsYtd"]
-        months_completed = 6
-        months_remaining = 6
-        monthly_run_rate = ytd_salary / months_completed if months_completed > 0 else 380000
-        annualized_salary = ytd_salary + monthly_run_rate * months_remaining
-        standard_deduction = 75000
-        taxable_income = max(0, annualized_salary - standard_deduction - 150000)
-
-        tax = 0.0
-        if taxable_income > 700000:
-            if taxable_income <= 1000000:
-                tax = (taxable_income - 700000) * 0.10 + 20000
-            elif taxable_income <= 1200000:
-                tax = (taxable_income - 1000000) * 0.15 + 50000
-            elif taxable_income <= 1500000:
-                tax = (taxable_income - 1200000) * 0.20 + 80000
-            else:
-                tax = (taxable_income - 1500000) * 0.30 + 140000
-        projected_annual_tax = js_round(tax * 1.04)
-        remaining_tds = max(0, projected_annual_tax - ytd_tds)
-        monthly_recommended = js_round(remaining_tds / months_remaining)
-
-        return {
-            "pan": clean_pan,
-            "name": history["name"],
-            "annualizedSalary": js_round(annualized_salary),
-            "taxableIncome": js_round(taxable_income),
-            "projectedAnnualTax": projected_annual_tax,
-            "tdsAlreadyDeducted": ytd_tds,
-            "remainingTdsToBeDeducted": remaining_tds,
-            "monthsRemaining": months_remaining,
-            "monthlyTdsRecommended": monthly_recommended,
-        }
 
     # --------------------------------------------------------------- insurance
 

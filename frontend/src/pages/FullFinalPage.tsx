@@ -1,199 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
 import { modulesService } from '../services/modulesService';
-import { FullFinalSettlement, FnfReport } from '../types/modules';
-import { CheckCircle2, Clock, Wallet, Banknote, Landmark, AlertCircle, Calculator, Sparkles, X, UserX, FileDown } from 'lucide-react';
+import { FullFinalSettlement } from '../types/modules';
+import { fnfReportPdf } from '../utils/fnfReportPdf';
+import { Banknote, Calculator, FileDown, Sparkles, UserX } from 'lucide-react';
+import { Btn, Dialog, Empty, Field, field, Note, PageHead, Panel, Pill, StatRow } from '../components/payroll/ui';
 
 const inr = (n: number | undefined) => `${(n || 0) < 0 ? '−' : ''}₹${Math.abs(n || 0).toLocaleString('en-IN')}`;
 
-// ----------------------------------------------------------- F&F report (PDF)
-const rupee = (n: number | undefined) => (n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const dmy = (iso?: string | null) =>
-  iso ? new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
-
-function amountInWords(num: number): string {
-  const n = Math.round(Math.abs(num));
-  if (n === 0) return 'Rupees Zero Only';
-  const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve',
-    'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
-  const tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-  const two = (x: number): string => (x < 20 ? ones[x] : `${tens[Math.floor(x / 10)]}${x % 10 ? ' ' + ones[x % 10] : ''}`);
-  const three = (x: number): string => (x >= 100 ? `${ones[Math.floor(x / 100)]} Hundred${x % 100 ? ' ' + two(x % 100) : ''}` : two(x));
-  const parts: string[] = [];
-  const crore = Math.floor(n / 10000000);
-  const lakh = Math.floor((n % 10000000) / 100000);
-  const thousand = Math.floor((n % 100000) / 1000);
-  const rest = n % 1000;
-  if (crore) parts.push(`${three(crore)} Crore`);
-  if (lakh) parts.push(`${two(lakh)} Lakh`);
-  if (thousand) parts.push(`${two(thousand)} Thousand`);
-  if (rest) parts.push(three(rest));
-  return `Rupees ${parts.join(' ').trim()} Only`;
-}
-
-function fnfReportPdf(r: FnfReport): jsPDF {
-  const doc = new jsPDF();
-  const W = doc.internal.pageSize.getWidth();
-  const net = r.totals.netPayable;
-
-  // --- Page 1 header
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
-  doc.text(r.company.name || 'Company', W / 2, 16, { align: 'center' });
-  if (r.company.address) {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.text(r.company.address, W / 2, 21, { align: 'center' });
-  }
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.text('PROVISIONAL FULL & FINAL SETTLEMENT', W / 2, 28, { align: 'center' });
-
-  const e = r.employee;
-  autoTable(doc, {
-    startY: 33,
-    theme: 'grid',
-    styles: { fontSize: 8, cellPadding: 1.4 },
-    body: [
-      [`Employee Number: ${e.employeeNumber}`, `Date Joined: ${dmy(e.dateJoined)}`],
-      [`Name: ${e.name}`, `Date Of Leaving: ${dmy(e.dateOfLeaving)}`],
-      [`Department: ${e.department || '—'}`, `Settlement Date: ${dmy(e.settlementDate)}`],
-      [`Designation: ${e.designation || '—'}`, `Payment Mode: ${e.paymentMode || '—'}`],
-      [`UAN: ${e.uan || '—'}`, `PF Number: ${e.pfNumber || '—'}`],
-      [`PAN Number: ${e.pan || '—'}`, ''],
-    ],
-  });
-
-  const d = r.details;
-  autoTable(doc, {
-    startY: (doc as any).lastAutoTable.finalY + 3,
-    head: [['SETTLEMENT DETAILS', '']],
-    theme: 'grid',
-    styles: { fontSize: 8, cellPadding: 1.4 },
-    headStyles: { fillColor: [241, 245, 249], textColor: 20, fontStyle: 'bold' },
-    body: [
-      [`Working Days: ${d.workingDays}`, `Loss of Pay Days: ${d.lossOfPayDays}`],
-      [`Leave Encashment Days: ${d.leaveEncashmentDays}`, `Last Salary Processed: ${d.lastSalaryProcessed || '—'}`],
-      [`F&F Processed: ${d.fnfProcessed || '—'}`, ''],
-    ],
-  });
-
-  const earnRows = r.earnings.filter((x) => x.amount).map((x) => [x.label, rupee(x.amount)]);
-  if (!earnRows.length) earnRows.push(['—', rupee(0)]);
-  autoTable(doc, {
-    startY: (doc as any).lastAutoTable.finalY + 3,
-    head: [['EARNINGS', 'Amount (INR)']],
-    body: [...earnRows, [{ content: 'Total Earnings (A)', styles: { fontStyle: 'bold' } }, { content: rupee(r.totals.grossEarnings), styles: { fontStyle: 'bold' } }]],
-    theme: 'grid',
-    styles: { fontSize: 8, cellPadding: 1.6 },
-    columnStyles: { 1: { halign: 'right' } },
-    headStyles: { fillColor: [241, 245, 249], textColor: 20, fontStyle: 'bold' },
-  });
-
-  const dedRows = r.deductions.filter((x) => x.amount).map((x) => [x.label, rupee(x.amount)]);
-  if (!dedRows.length) dedRows.push(['None', rupee(0)]);
-  autoTable(doc, {
-    startY: (doc as any).lastAutoTable.finalY + 3,
-    head: [['DEDUCTIONS & RECOVERIES', 'Amount (INR)']],
-    body: [...dedRows, [{ content: 'Total Deductions (B)', styles: { fontStyle: 'bold' } }, { content: rupee(r.totals.totalDeductions), styles: { fontStyle: 'bold' } }]],
-    theme: 'grid',
-    styles: { fontSize: 8, cellPadding: 1.6 },
-    columnStyles: { 1: { halign: 'right' } },
-    headStyles: { fillColor: [241, 245, 249], textColor: 20, fontStyle: 'bold' },
-  });
-
-  let y = (doc as any).lastAutoTable.finalY + 8;
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(10);
-  doc.text(`${net < 0 ? 'Net Recoverable from Employee (B − A)' : 'Net Salary Payable (A − B)'} : INR ${rupee(Math.abs(net))}`, 14, y);
-  doc.setFont('helvetica', 'italic');
-  doc.setFontSize(9);
-  doc.text(`(${amountInWords(net)})`, 14, y + 6);
-
-  y += 14;
-  if (r.paymentReference) {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.text(`Paid on ${dmy(r.paidOn)}  ·  Reference: ${r.paymentReference}`, 14, y);
-    y += 6;
-  }
-  doc.setFont('helvetica', 'italic');
-  doc.setFontSize(7.5);
-  doc.setTextColor(120);
-  doc.text(
-    doc.splitTextToSize(
-      'Note: This is a provisional Full & Final settlement statement. Figures are subject to final verification against payroll, statutory dues and company policy. This is a computer-generated document and does not require a signature.',
-      W - 28,
-    ),
-    14,
-    y,
-  );
-  doc.setTextColor(0);
-
-  // --- Page 2: cumulative monthly salary
-  if (r.monthly && r.monthly.components.length) {
-    doc.addPage();
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
-    doc.text(`Cumulative Monthly Salary — FY ${r.monthly.fy}`, 14, 16);
-    const months = r.monthly.months;
-    autoTable(doc, {
-      startY: 22,
-      head: [['Particulars', ...months.map((m) => m.label), 'Total']],
-      body: r.monthly.components.map((c) => [
-        c.name,
-        ...months.map((m) => rupee(c.values[m.month] || 0)),
-        rupee(c.total),
-      ]),
-      theme: 'grid',
-      styles: { fontSize: 6.5, cellPadding: 1 },
-      columnStyles: { 0: { halign: 'left', cellWidth: 28 } },
-      headStyles: { fillColor: [241, 245, 249], textColor: 20, fontStyle: 'bold', fontSize: 6.5 },
-      didParseCell: (data) => {
-        if (data.column.index > 0) data.cell.styles.halign = 'right';
-      },
-    });
-  }
-
-  // --- Page 3: provisional income tax
-  if (r.tax) {
-    doc.addPage();
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(11);
-    doc.text('Provisional Income Tax Computation', 14, 16);
-    autoTable(doc, {
-      startY: 22,
-      head: [['Particulars', 'Amount (INR)']],
-      body: [
-        [`Tax regime`, r.tax.regime === 'OLD' ? 'Old regime' : 'New regime'],
-        ['Projected annual gross salary', rupee(r.tax.annualGross)],
-        ['Less: Standard deduction', rupee(r.tax.standardDeduction)],
-        [{ content: 'Taxable income', styles: { fontStyle: 'bold' } }, { content: rupee(r.tax.taxableIncome), styles: { fontStyle: 'bold' } }],
-        [{ content: 'Total tax payable (incl. cess)', styles: { fontStyle: 'bold' } }, { content: rupee(r.tax.totalTax), styles: { fontStyle: 'bold' } }],
-      ],
-      theme: 'grid',
-      styles: { fontSize: 8, cellPadding: 1.6 },
-      columnStyles: { 1: { halign: 'right' } },
-      headStyles: { fillColor: [241, 245, 249], textColor: 20, fontStyle: 'bold' },
-    });
-    const ty = (doc as any).lastAutoTable.finalY + 8;
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(7.5);
-    doc.setTextColor(120);
-    doc.text(
-      doc.splitTextToSize(
-        'Provisional tax, projected on the full-year salary with the standard deduction only. Chapter VI-A and other declared deductions, exemptions and prior-employer income are not applied here and may change the final liability.',
-        W - 28,
-      ),
-      14,
-      ty,
-    );
-    doc.setTextColor(0);
-  }
-
-  return doc;
-}
 const fmt = (iso?: string) =>
   iso ? new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
 
@@ -207,16 +20,28 @@ const payoutState = (f: FullFinalSettlement): PayoutState => {
   return 'BLOCKED';
 };
 
-const PAYOUT_BADGE: Record<PayoutState, { label: string; className: string }> = {
-  PAID: { label: 'Paid', className: 'bg-emerald-50 text-emerald-800' },
-  PREPARED: { label: 'Ready to pay', className: 'bg-sky-50 text-sky-800' },
-  READY: { label: 'Settlement to prepare', className: 'bg-indigo-50 text-indigo-800' },
-  BLOCKED: { label: 'Exit in progress', className: 'bg-amber-50 text-amber-800' },
+const PAYOUT: Record<PayoutState, { label: string; tone: 'green' | 'blue' | 'amber' | 'grey' }> = {
+  PAID: { label: 'Paid', tone: 'green' },
+  PREPARED: { label: 'Ready to pay', tone: 'blue' },
+  READY: { label: 'Figures to prepare', tone: 'amber' },
+  BLOCKED: { label: 'Exit in progress', tone: 'grey' },
 };
 
+const DEDUCTIONS: { key: keyof Components; label: string }[] = [
+  { key: 'pfEmployee', label: 'PF (employee)' },
+  { key: 'esicEmployee', label: 'ESIC (employee)' },
+  { key: 'professionalTax', label: 'Professional tax' },
+  { key: 'incomeTax', label: 'Income tax (TDS)' },
+  { key: 'noticePayShortfallDeduction', label: 'Notice shortfall recovery' },
+  { key: 'assetRecovery', label: 'Asset recovery' },
+  { key: 'loanRecovery', label: 'Loan / advance recovery' },
+  { key: 'otherDeductions', label: 'Other deductions' },
+];
+
+const totalDeductions = (c: Components) => DEDUCTIONS.reduce((sum, d) => sum + ((c[d.key] as number) || 0), 0);
+
 const total = (c: Components) =>
-  (c.unpaidSalary || 0) + (c.leaveEncashmentAmount || 0) + (c.gratuity || 0) + (c.bonusOrIncentive || 0) -
-  (c.noticePayShortfallDeduction || 0) - (c.otherDeductions || 0);
+  (c.unpaidSalary || 0) + (c.leaveEncashmentAmount || 0) + (c.gratuity || 0) + (c.bonusOrIncentive || 0) - totalDeductions(c);
 
 const FIELDS: { key: keyof Components; label: string; kind: 'earning' | 'deduction' | 'days' }[] = [
   { key: 'unpaidSalary', label: 'Unpaid salary (final month)', kind: 'earning' },
@@ -224,23 +49,8 @@ const FIELDS: { key: keyof Components; label: string; kind: 'earning' | 'deducti
   { key: 'leaveEncashmentAmount', label: 'Leave encashment amount', kind: 'earning' },
   { key: 'gratuity', label: 'Gratuity', kind: 'earning' },
   { key: 'bonusOrIncentive', label: 'Bonus / incentive', kind: 'earning' },
-  { key: 'noticePayShortfallDeduction', label: 'Notice shortfall recovery', kind: 'deduction' },
-  { key: 'otherDeductions', label: 'Other deductions', kind: 'deduction' },
+  ...DEDUCTIONS.map((d) => ({ ...d, kind: 'deduction' as const })),
 ];
-
-const Modal: React.FC<{ title: string; onClose: () => void; children: React.ReactNode }> = ({ title, onClose, children }) => (
-  <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-    <div className="bg-white rounded-2xl max-w-xl w-full shadow-2xl flex flex-col max-h-[90vh]">
-      <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100">
-        <h3 className="text-sm font-bold text-slate-900">{title}</h3>
-        <button type="button" onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer" aria-label="Close">
-          <X className="w-5 h-5" />
-        </button>
-      </div>
-      <div className="overflow-y-auto">{children}</div>
-    </div>
-  </div>
-);
 
 const SettlementForm: React.FC<{ fnf: FullFinalSettlement; onClose: () => void; onSaved: (s: FullFinalSettlement) => void }> = ({ fnf, onClose, onSaved }) => {
   const [values, setValues] = useState<Components>({ ...fnf.settlementComponents, otherDeductions: fnf.settlementComponents.otherDeductions || 0 });
@@ -253,82 +63,78 @@ const SettlementForm: React.FC<{ fnf: FullFinalSettlement; onClose: () => void; 
   const suggest = async () => {
     setError(null);
     try {
-      const res = await modulesService.getSettlementSuggestion(fnf._id);
+      const res = await modulesService.getSettlementSuggestion(fnf._id, values.bonusOrIncentive || 0);
       setBasis(res.basis);
-      if (res.components) setValues({ ...res.components, bonusOrIncentive: values.bonusOrIncentive || 0, otherDeductions: values.otherDeductions || 0 });
+      if (res.components) setValues({ ...res.components, otherDeductions: values.otherDeductions || 0 });
     } catch (err: any) {
       setError(err?.message || 'Could not work out suggested figures.');
     }
   };
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await modulesService.saveSettlement(fnf._id, { ...values, otherDeductionsNote: note.trim() });
+      onSaved(res.settlement);
+    } catch (err: any) {
+      setError(err?.message || 'Could not save the settlement.');
+      setBusy(false);
+    }
+  };
+  const group = (title: string, deduction: boolean) => (
+    <fieldset className="min-w-0 space-y-4">
+      <legend className="text-xs font-semibold text-slate-900 mb-3">{title}</legend>
+      {FIELDS.filter((f) => (f.kind === 'deduction') === deduction).map((f) => (
+        <Field key={f.key} label={f.kind === 'days' ? f.label : `${f.label} (₹)`}>
+          <input
+            type="number"
+            min={0}
+            step="any"
+            className={field}
+            value={(values[f.key] as number) ?? 0}
+            onChange={(e) => setValues((v) => ({ ...v, [f.key]: Math.max(0, Number(e.target.value) || 0) }))}
+          />
+        </Field>
+      ))}
+      {deduction && (values.otherDeductions || 0) > 0 && (
+        <Field label="What are the other deductions for?"><input required className={field} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Unreturned charger" /></Field>
+      )}
+    </fieldset>
+  );
 
   return (
-    <Modal title={`Settlement — ${fnf.employeeName}`} onClose={onClose}>
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setBusy(true);
-          setError(null);
-          try {
-            const res = await modulesService.saveSettlement(fnf._id, { ...values, otherDeductionsNote: note.trim() });
-            onSaved(res.settlement);
-          } catch (err: any) {
-            setError(err?.message || 'Could not save the settlement.');
-            setBusy(false);
-          }
-        }}
-        className="p-6 space-y-4"
-      >
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-xs text-slate-600">
-            Last working day {fmt(fnf.lastWorkingDay)} · notice {fnf.noticeServedDays} of {fnf.noticePeriodDays} days
+    <Dialog
+      title={`Settlement for ${fnf.employeeName}`}
+      subtitle={`Last working day ${fmt(fnf.lastWorkingDay)}, served ${fnf.noticeServedDays} of ${fnf.noticePeriodDays} notice days`}
+      onClose={onClose}
+      wide
+      footer={(
+        <>
+          <p className="mr-auto self-center text-xs text-slate-600">
+            {net < 0 ? 'To recover from employee' : 'Net payable'}
+            <span className={`ml-2 text-base font-semibold tabular-nums ${net < 0 ? 'text-rose-700' : 'text-slate-900'}`}>{inr(net)}</span>
           </p>
-          <button type="button" onClick={suggest} className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg border border-primary/30 text-primary hover:bg-primary-hover/5 cursor-pointer">
-            <Sparkles className="w-3.5 h-3.5" /> Suggest figures
-          </button>
+          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn type="submit" form="fnf-form" tone="primary" disabled={busy}>{busy ? 'Saving…' : 'Save settlement'}</Btn>
+        </>
+      )}
+    >
+      <form id="fnf-form" onSubmit={save} className="space-y-5">
+        {error && <Note tone="bad">{error}</Note>}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-slate-600">Enter the figures, or start from the suggested ones and check them.</p>
+          <Btn small icon={Sparkles} onClick={suggest}>Suggest figures</Btn>
         </div>
         {basis.length > 0 && (
-          <ul className="text-[11px] text-slate-600 bg-slate-50 rounded-lg p-3 space-y-1 list-disc pl-5">
-            {basis.map((b) => <li key={b}>{b}</li>)}
-            <li className="list-none -ml-5 text-slate-400">Suggestions only. Check against payroll and your policies before saving.</li>
-          </ul>
+          <Note>
+            <ul className="space-y-1 list-disc pl-4">{basis.map((b) => <li key={b}>{b}</li>)}</ul>
+            <p className="mt-2">These are suggestions. Check them against payroll and your policies before saving.</p>
+          </Note>
         )}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {FIELDS.map((f) => (
-            <div key={f.key}>
-              <label htmlFor={`fnf-${f.key}`} className="block text-xs font-semibold text-slate-700">
-                {f.label} {f.kind === 'deduction' && <span className="text-rose-600">(−)</span>}
-              </label>
-              <input
-                id={`fnf-${f.key}`}
-                type="number"
-                min={0}
-                step={f.kind === 'days' ? 1 : 'any'}
-                value={(values[f.key] as number) ?? 0}
-                onChange={(e) => setValues((v) => ({ ...v, [f.key]: Math.max(0, Number(e.target.value) || 0) }))}
-                className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
-              />
-            </div>
-          ))}
-        </div>
-        {(values.otherDeductions || 0) > 0 && (
-          <div>
-            <label htmlFor="fnf-note" className="block text-xs font-semibold text-slate-700">What are the other deductions for? *</label>
-            <input id="fnf-note" required value={note} onChange={(e) => setNote(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" placeholder="e.g. Unreturned charger" />
-          </div>
-        )}
-        <div className={`p-3 rounded-xl flex justify-between items-center ${net < 0 ? 'bg-rose-50 border border-rose-200' : 'bg-emerald-50 border border-emerald-200'}`}>
-          <span className="text-xs font-bold text-slate-800">{net < 0 ? 'Net recoverable from employee' : 'Net payable'}</span>
-          <span className={`text-lg font-black font-mono ${net < 0 ? 'text-rose-700' : 'text-emerald-700'}`}>{inr(net)}</span>
-        </div>
-        {error && <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">{error}</div>}
-        <div className="flex justify-end gap-3">
-          <button type="button" onClick={onClose} className="px-4 py-2 text-xs font-semibold text-slate-600 bg-slate-100 rounded-lg cursor-pointer">Cancel</button>
-          <button type="submit" disabled={busy} className="px-4 py-2 text-xs font-bold text-white bg-primary hover:bg-navy rounded-lg cursor-pointer disabled:opacity-50">
-            {busy ? 'Saving...' : 'Save settlement'}
-          </button>
-        </div>
+        <div className="grid sm:grid-cols-2 gap-x-8 gap-y-6">{group('Earnings', false)}{group('Deductions', true)}</div>
       </form>
-    </Modal>
+    </Dialog>
   );
 };
 
@@ -338,46 +144,49 @@ const PaidForm: React.FC<{ fnf: FullFinalSettlement; onClose: () => void; onPaid
   const [paidOn, setPaidOn] = useState(`${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await modulesService.disburseSettlement(fnf._id, reference.trim(), paidOn);
+      onPaid(res.settlement, res.emails.map((m) => m.email));
+    } catch (err: any) {
+      setError(err?.message || 'Could not mark as paid.');
+      setBusy(false);
+    }
+  };
   return (
-    <Modal title={`Mark as paid — ${fnf.employeeName}`} onClose={onClose}>
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setBusy(true);
-          setError(null);
-          try {
-            const res = await modulesService.disburseSettlement(fnf._id, reference.trim(), paidOn);
-            onPaid(res.settlement, res.emails.map((m) => m.email));
-          } catch (err: any) {
-            setError(err?.message || 'Could not mark as paid.');
-            setBusy(false);
-          }
-        }}
-        className="p-6 space-y-4"
-      >
-        <p className="text-xs text-slate-600">
-          Net amount <strong className="text-slate-900">{inr(fnf.settlementComponents.totalPayable)}</strong>. The employee is emailed and the
-          settlement is locked.
+    <Dialog title={`Mark ${fnf.employeeName}'s settlement as paid`} onClose={onClose}>
+      <form onSubmit={save} className="space-y-4">
+        <p className="text-slate-600">
+          Net amount <strong className="text-slate-900">{inr(fnf.settlementComponents.totalPayable)}</strong>. The employee is emailed and the settlement is locked.
         </p>
-        <div>
-          <label htmlFor="fnf-ref" className="block text-xs font-semibold text-slate-700">Payment reference *</label>
-          <input id="fnf-ref" required value={reference} onChange={(e) => setReference(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono" placeholder="Bank UTR / transaction ID" />
-        </div>
-        <div>
-          <label htmlFor="fnf-paid-on" className="block text-xs font-semibold text-slate-700">Paid on *</label>
-          <input id="fnf-paid-on" type="date" required value={paidOn} onChange={(e) => setPaidOn(e.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
-        </div>
-        {error && <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">{error}</div>}
-        <div className="flex justify-end gap-3">
-          <button type="button" onClick={onClose} className="px-4 py-2 text-xs font-semibold text-slate-600 bg-slate-100 rounded-lg cursor-pointer">Cancel</button>
-          <button type="submit" disabled={busy || !reference.trim()} className="px-4 py-2 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg cursor-pointer disabled:opacity-50">
-            {busy ? 'Saving...' : 'Mark as paid'}
-          </button>
+        {error && <Note tone="bad">{error}</Note>}
+        <Field label="Payment reference"><input required data-autofocus className={field} value={reference} onChange={(e) => setReference(e.target.value)} placeholder="Bank UTR or transaction ID" /></Field>
+        <Field label="Paid on"><input type="date" required className={field} value={paidOn} onChange={(e) => setPaidOn(e.target.value)} /></Field>
+        <div className="flex justify-end gap-2">
+          <Btn onClick={onClose}>Cancel</Btn>
+          <Btn type="submit" tone="success" disabled={busy || !reference.trim()}>{busy ? 'Saving…' : 'Mark as paid'}</Btn>
         </div>
       </form>
-    </Modal>
+    </Dialog>
   );
 };
+
+const Amounts: React.FC<{ title: string; rows: { label: string; value: number }[]; totalLabel: string; total: number }> = ({ title, rows, totalLabel, total: sum }) => (
+  <div className="min-w-0">
+    <h3 className="text-xs font-semibold text-slate-900 pb-2 border-b border-slate-200">{title}</h3>
+    <dl className="text-xs tabular-nums">
+      {rows.map((r) => (
+        <div key={r.label} className="flex justify-between gap-4 py-2 border-b border-slate-100">
+          <dt className="text-slate-600 min-w-0 break-words">{r.label}</dt><dd className="text-slate-900 whitespace-nowrap">{inr(r.value)}</dd>
+        </div>
+      ))}
+      <div className="flex justify-between gap-4 py-2 font-semibold text-slate-900"><dt>{totalLabel}</dt><dd>{inr(sum)}</dd></div>
+    </dl>
+  </div>
+);
 
 export const FullFinalPage: React.FC = () => {
   const [settlements, setSettlements] = useState<FullFinalSettlement[]>([]);
@@ -393,7 +202,7 @@ export const FullFinalPage: React.FC = () => {
     setError(null);
     try {
       const report = await modulesService.getFnfReport(fnf._id);
-      fnfReportPdf(report).save(`FnF-${fnf.employeeCode || fnf.employeeName}.pdf`);
+      (await fnfReportPdf(report)).save(`FnF-${fnf.employeeCode || fnf.employeeName}.pdf`);
     } catch (err: any) {
       setNotice(null);
       setError(err?.message || 'Could not generate the F&F report.');
@@ -432,159 +241,84 @@ export const FullFinalPage: React.FC = () => {
     };
   }, [settlements]);
 
-  const summaryTiles = [
-    { label: 'Total Net Settlements', value: inr(totals.netPayable), icon: Wallet, tone: 'text-primary' },
-    { label: `Pending Payout (${totals.pendingCount})`, value: inr(totals.pendingPayout), icon: Clock, tone: 'text-amber-600' },
-    { label: 'Gratuity Liability', value: inr(totals.gratuity), icon: Landmark, tone: 'text-indigo-600' },
-    { label: 'Settlements Paid', value: String(totals.disbursed), icon: Banknote, tone: 'text-emerald-600' },
-  ];
-
   return (
-    <div className="space-y-6">
-      <div className="bg-primary text-white p-6 rounded-2xl border border-accent/30 shadow-xs">
-        <h1 className="text-2xl font-bold tracking-tight text-white">Full and Final Settlement</h1>
-        <p className="text-xs text-slate-200 mt-1">Settlements start when an exit gets final approval. Finance prepares the figures and records the payout.</p>
-      </div>
+    <div className="space-y-5">
+      <PageHead title="Full and final settlement" subtitle="A settlement starts when an exit gets final approval. HR prepares the figures, then Finance records the payment." />
 
-      {notice && (
-        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs flex items-center justify-between gap-3">
-          <span>{notice}</span>
-          <button type="button" onClick={() => setNotice(null)} className="cursor-pointer" aria-label="Dismiss"><X className="w-4 h-4" /></button>
-        </div>
+      {notice && <Note tone="good" onClose={() => setNotice(null)}>{notice}</Note>}
+      {error && <Note tone="bad" onClose={() => setError(null)}>{error}</Note>}
+
+      {settlements.length > 0 && (
+        <StatRow items={[
+          { label: 'Still to pay', value: inr(totals.pendingPayout), note: `${totals.pendingCount} ${totals.pendingCount === 1 ? 'settlement' : 'settlements'}`, strong: true },
+          { label: 'Settlements paid', value: totals.disbursed },
+          { label: 'Gratuity, all settlements', value: inr(totals.gratuity) },
+          { label: 'Net, all settlements', value: inr(totals.netPayable) },
+        ]} />
       )}
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {summaryTiles.map((t) => {
-          const Icon = t.icon;
-          return (
-            <div key={t.label} className="bg-white p-4 rounded-xl border border-slate-200 shadow-xs">
-              <div className="flex items-center justify-between text-slate-500">
-                <span className="text-xs font-semibold">{t.label}</span>
-                <Icon className={`w-4 h-4 ${t.tone}`} />
-              </div>
-              <p className="text-xl font-black text-slate-900 mt-2 font-mono tabular-nums">{t.value}</p>
-            </div>
-          );
-        })}
-      </div>
-
       {loading ? (
-        <div className="py-12 text-center text-xs text-slate-400">Loading settlements...</div>
-      ) : error ? (
-        <div className="p-12 text-center text-xs text-rose-600 bg-white rounded-2xl border border-rose-200">{error}</div>
+        <Panel><Empty title="Loading settlements…" /></Panel>
       ) : settlements.length === 0 ? (
-        <div className="p-12 text-center text-xs text-slate-400 bg-white rounded-2xl border border-slate-200">No settlements yet.</div>
+        !error && <Panel><Empty title="No settlements yet">They appear here when an employee's exit is recorded in Exit Management.</Empty></Panel>
       ) : (
         settlements.map((fnf) => {
           const c = fnf.settlementComponents;
           const state = payoutState(fnf);
-          const badge = PAYOUT_BADGE[state];
           const earnings = [
-            { label: 'Unpaid Days Salary', value: c.unpaidSalary },
-            { label: `Leave Encashment (${c.leaveEncashmentDays} days)`, value: c.leaveEncashmentAmount },
-            { label: 'Gratuity Payout', value: c.gratuity },
-            { label: 'Bonus / Incentive', value: c.bonusOrIncentive },
+            { label: 'Unpaid salary', value: c.unpaidSalary || 0 },
+            { label: `Leave encashment (${c.leaveEncashmentDays} days)`, value: c.leaveEncashmentAmount || 0 },
+            { label: 'Gratuity', value: c.gratuity || 0 },
+            { label: 'Bonus or incentive', value: c.bonusOrIncentive || 0 },
           ];
-          const grossEarnings = earnings.reduce((acc, e) => acc + (e.value || 0), 0);
-          const deductions = (c.noticePayShortfallDeduction || 0) + (c.otherDeductions || 0);
+          const deductions = DEDUCTIONS.filter((d) => c[d.key] || d.key === 'noticePayShortfallDeduction').map((d) => ({
+            label: d.key === 'noticePayShortfallDeduction'
+              ? `Notice shortfall (${Math.max(0, fnf.noticePeriodDays - fnf.noticeServedDays)} days)`
+              : d.key === 'otherDeductions' ? `Other: ${c.otherDeductionsNote}` : d.label,
+            value: (c[d.key] as number) || 0,
+          }));
+          const trail = state === 'PAID' && fnf.fnf
+            ? `Paid on ${fmt(fnf.fnf.paidOn)} by ${fnf.fnf.paidBy}, reference ${fnf.fnf.paymentReference}`
+            : state === 'PREPARED' && fnf.fnf?.preparedBy ? `Prepared by ${fnf.fnf.preparedBy} on ${fmt(fnf.fnf.preparedOn)}` : '';
 
           return (
-            <div key={fnf._id} className="bg-white rounded-2xl border border-slate-200 shadow-xs p-6 space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-slate-100 pb-4 gap-4">
-                <div>
-                  <span className="text-[10px] font-bold font-mono uppercase bg-slate-100 text-slate-700 px-2 py-0.5 rounded">F&F • {fnf.employeeCode}</span>
-                  <h2 className="text-lg font-bold text-slate-900 mt-1">Settlement Statement: {fnf.employeeName}</h2>
-                  <p className="text-xs text-slate-500 font-mono">{fnf.department} • Last Working Day: {fnf.lastWorkingDay}</p>
-                  {fnf.employeeDeactivatedOn && (
-                    <p className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-1">
-                      <UserX className="w-3.5 h-3.5" /> Marked exited and login disabled on {fmt(fnf.employeeDeactivatedOn)}
-                    </p>
-                  )}
-                </div>
-                <div className={`px-3 py-1.5 rounded-xl font-bold text-xs uppercase flex items-center gap-1.5 ${badge.className}`}>
-                  {state === 'BLOCKED' ? <AlertCircle className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
-                  {badge.label}
-                </div>
-              </div>
-
+            <Panel
+              key={fnf._id}
+              title={`${fnf.employeeName} (${fnf.employeeCode})`}
+              subtitle={(
+                <>
+                  {fnf.department}, last working day {fmt(fnf.lastWorkingDay)}
+                  {fnf.employeeDeactivatedOn && <span className="flex items-center gap-1 mt-1"><UserX className="w-3.5 h-3.5" /> Login disabled on {fmt(fnf.employeeDeactivatedOn)}</span>}
+                </>
+              )}
+              action={<Pill label={PAYOUT[state].label} tone={PAYOUT[state].tone} />}
+              flush
+            >
               {state === 'BLOCKED' ? (
-                <p className="text-xs text-slate-500">The settlement starts once the exit gets final approval in Exit Management.</p>
+                <p className="px-5 py-4 text-xs text-slate-600">The settlement starts once the exit gets final approval in Exit Management.</p>
               ) : (
                 <>
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                      <h3 className="font-bold uppercase tracking-wider text-slate-500 text-[11px] mb-3">Earnings</h3>
-                      <dl className="space-y-2 font-mono">
-                        {earnings.map((e) => (
-                          <div key={e.label} className="flex justify-between gap-3">
-                            <dt className="text-slate-600 font-sans">{e.label}</dt>
-                            <dd className="font-semibold text-slate-900">{inr(e.value)}</dd>
-                          </div>
-                        ))}
-                        <div className="flex justify-between gap-3 pt-2 border-t border-slate-200">
-                          <dt className="font-bold text-slate-800 font-sans">Gross Earnings</dt>
-                          <dd className="font-bold text-slate-900">{inr(grossEarnings)}</dd>
-                        </div>
-                      </dl>
-                    </div>
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-100">
-                      <h3 className="font-bold uppercase tracking-wider text-slate-500 text-[11px] mb-3">Deductions</h3>
-                      <dl className="space-y-2 font-mono">
-                        <div className="flex justify-between gap-3">
-                          <dt className="text-slate-600 font-sans">Notice Pay Shortfall ({Math.max(0, fnf.noticePeriodDays - fnf.noticeServedDays)} days)</dt>
-                          <dd className="font-semibold text-rose-700">− {inr(c.noticePayShortfallDeduction)}</dd>
-                        </div>
-                        {(c.otherDeductions || 0) > 0 && (
-                          <div className="flex justify-between gap-3">
-                            <dt className="text-slate-600 font-sans">Other: {c.otherDeductionsNote}</dt>
-                            <dd className="font-semibold text-rose-700">− {inr(c.otherDeductions)}</dd>
-                          </div>
-                        )}
-                        <div className="flex justify-between gap-3 pt-2 border-t border-slate-200">
-                          <dt className="font-bold text-slate-800 font-sans">Total Deductions</dt>
-                          <dd className="font-bold text-rose-700">− {inr(deductions)}</dd>
-                        </div>
-                      </dl>
-                    </div>
+                  <div className="grid md:grid-cols-2 gap-x-10 gap-y-5 p-5">
+                    <Amounts title="Earnings" rows={earnings} totalLabel="Gross earnings" total={earnings.reduce((sum, e) => sum + e.value, 0)} />
+                    <Amounts title="Deductions" rows={deductions} totalLabel="Total deductions" total={totalDeductions(c)} />
                   </div>
-
-                  <div className="p-4 rounded-xl border border-emerald-200 bg-emerald-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 bg-slate-50 border-t border-slate-200 rounded-b-xl">
                     <div>
-                      <span className="text-xs font-bold uppercase text-slate-900">{state === 'PAID' ? 'Net Settlement Paid' : 'Net Settlement Payable'}</span>
-                      {state === 'PAID' && fnf.fnf && (
-                        <p className="text-[11px] text-slate-600 mt-0.5">
-                          Paid {fmt(fnf.fnf.paidOn)} · ref <span className="font-mono">{fnf.fnf.paymentReference}</span> · by {fnf.fnf.paidBy}
-                        </p>
-                      )}
-                      {state === 'PREPARED' && fnf.fnf?.preparedBy && (
-                        <p className="text-[11px] text-slate-600 mt-0.5">Prepared by {fnf.fnf.preparedBy} on {fmt(fnf.fnf.preparedOn)}</p>
-                      )}
+                      <p className="text-xs text-slate-600">{state === 'PAID' ? 'Net paid' : (c.totalPayable || 0) < 0 ? 'To recover from employee' : 'Net payable'}</p>
+                      <p className="text-lg font-semibold text-slate-900 tabular-nums">{inr(c.totalPayable)}</p>
+                      {trail && <p className="text-[11px] text-slate-500 mt-0.5">{trail}</p>}
                     </div>
-                    <div className="flex items-center gap-3">
-                      <span className="text-xl font-black text-emerald-600 font-mono">{inr(c.totalPayable)}</span>
-                      <button
-                        type="button"
-                        onClick={() => downloadReport(fnf)}
-                        disabled={downloadingId === fnf._id}
-                        className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50"
-                      >
-                        <FileDown className="w-3.5 h-3.5" /> {downloadingId === fnf._id ? 'Preparing…' : 'Download F&F report'}
-                      </button>
+                    <div className="flex flex-wrap gap-2">
+                      <Btn icon={FileDown} onClick={() => downloadReport(fnf)} disabled={downloadingId === fnf._id}>{downloadingId === fnf._id ? 'Preparing…' : 'F&F report'}</Btn>
                       {fnf.permissions?.canSettle && (
-                        <button type="button" onClick={() => setEditing(fnf)} className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer">
-                          <Calculator className="w-3.5 h-3.5" /> {state === 'PREPARED' ? 'Edit figures' : 'Prepare settlement'}
-                        </button>
+                        <Btn tone={state === 'PREPARED' ? 'secondary' : 'primary'} icon={Calculator} onClick={() => setEditing(fnf)}>{state === 'PREPARED' ? 'Edit figures' : 'Prepare settlement'}</Btn>
                       )}
-                      {fnf.permissions?.canDisburse && (
-                        <button type="button" onClick={() => setPaying(fnf)} className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer">
-                          <Banknote className="w-3.5 h-3.5" /> Mark as paid
-                        </button>
-                      )}
+                      {fnf.permissions?.canDisburse && <Btn tone="success" icon={Banknote} onClick={() => setPaying(fnf)}>Mark as paid</Btn>}
                     </div>
                   </div>
                 </>
               )}
-            </div>
+            </Panel>
           );
         })
       )}

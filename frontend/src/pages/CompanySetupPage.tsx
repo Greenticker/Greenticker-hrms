@@ -22,6 +22,8 @@ export const CompanySetupPage: React.FC<CompanySetupPageProps> = ({ onComplete }
     contactEmail: '',
     phone: '',
     taxIdentificationNumber: '',
+    pan: '',
+    tan: '',
     address: {
       street: '',
       city: '',
@@ -69,6 +71,8 @@ export const CompanySetupPage: React.FC<CompanySetupPageProps> = ({ onComplete }
           contactEmail: res.organization.contactEmail || '',
           phone: res.organization.phone || '',
           taxIdentificationNumber: res.organization.taxIdentificationNumber || '',
+          pan: res.organization.pan || '',
+          tan: res.organization.tan || '',
           address: res.organization.address || { street: '', city: '', state: '', country: '', zipCode: '' },
         });
         if (res.organization.logoUrl) {
@@ -352,15 +356,46 @@ export const CompanySetupPage: React.FC<CompanySetupPageProps> = ({ onComplete }
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Tax ID / Employer TAN</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">GSTIN / Tax ID</label>
                 <input
                   type="text"
                   value={profile.taxIdentificationNumber}
                   onChange={e => setProfile({ ...profile, taxIdentificationNumber: e.target.value })}
-                  placeholder="e.g. SFZ98412B"
+                  placeholder="e.g. 27ABCDE1234F1Z5"
                   className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-accent"
                 />
               </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Company PAN</label>
+                  <input
+                    type="text"
+                    maxLength={10}
+                    pattern="[A-Z]{5}[0-9]{4}[A-Z]"
+                    title="5 letters, 4 digits, 1 letter, for example ABCDE1234F"
+                    value={profile.pan}
+                    onChange={e => setProfile({ ...profile, pan: e.target.value.toUpperCase() })}
+                    placeholder="e.g. ABCDE1234F"
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-accent"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Company TAN</label>
+                  <input
+                    type="text"
+                    maxLength={10}
+                    pattern="[A-Z]{4}[0-9]{5}[A-Z]"
+                    title="4 letters, 5 digits, 1 letter, for example PNEA12345B"
+                    value={profile.tan}
+                    onChange={e => setProfile({ ...profile, tan: e.target.value.toUpperCase() })}
+                    placeholder="e.g. PNEA12345B"
+                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-accent"
+                  />
+                </div>
+              </div>
+
+              <p className="text-xs text-slate-500">PAN and TAN are printed on Form 16, Form 27A and the Full and Final statement.</p>
 
               <div className="border-t border-slate-100 pt-3">
                 <label className="block text-xs font-semibold text-slate-700 mb-2">Registered Address</label>

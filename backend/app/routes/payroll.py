@@ -14,6 +14,7 @@ logged; once payment is released corrections go into a later month.
 
 import csv
 import io
+import re
 from datetime import date, timedelta
 from typing import Optional
 
@@ -26,12 +27,15 @@ from app.errors import ApiError
 from app.routes.common import audit, read_body
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
-from app.utils.jsutil import clean_num, js_str, now_iso, now_ms, rand_base36, today_str
+from app.utils.jsutil import clean_num, js_str, now_iso, now_ms, num, rand_base36, today_str
 from app.utils.payroll_engine import (
     DEFAULT_STATUTORY, compute_payslip, employment_window, fy_of, payroll_settings, state_of, validate_structure,
 )
+from app.utils.salary_controls import HOLD, STOP, adopt_hold_inputs, control_for, slip_held, stopped_ids
 from app.utils.salary_revisions import apply_due_revisions, salary_for_month
 from app.utils.salary_structure import compute_salary_structure
+from app.utils.statutory_files import esic_rows, pf_rows
+from app.utils.tds_statement import check_fy, check_quarter, company_identity, filing, form16_data, quarter_data, quarter_months
 from app.utils.workflow import (
     PAYROLL_INPUT_KINDS, actor_name, add_payroll_input, employee_name, my_employee_id, notify_employee, notify_roles,
     payroll_inputs_for, payroll_month_locked,
@@ -47,7 +51,7 @@ MANUAL_INPUT_KINDS = (
     "LEAVE_ENCASHMENT", "PAYABLE_UNITS",
     "ARREARS", "VARIABLE_PAY", "ADHOC_PAYMENT",
     "REIMBURSEMENT", "LOAN_EMI", "OTHER_DEDUCTION", "RECOVERY", "NOTICE_BUYOUT",
-    "SALARY_HOLD", "PT_OVERRIDE", "ESI_OVERRIDE", "TDS_OVERRIDE", "LWF_OVERRIDE",
+    "PT_OVERRIDE", "ESI_OVERRIDE", "TDS_OVERRIDE", "LWF_OVERRIDE",
 )
 
 # Standard earning / deduction component catalog (from the HR components sheet), offered as
@@ -82,19 +86,18 @@ PAYROLL_COMPONENT_CATALOG = {
     ],
 }
 
-# Payroll-input categories for the six-card inputs interface. Each card lists its kinds;
+# Payroll-input categories for the inputs interface (holds and stops are in routes/salary_controls.py). Each card lists its kinds;
 # only kinds also in MANUAL_INPUT_KINDS can be added by hand (others come from attendance,
 # salary revisions, etc.). Mirrored in frontend PayrollPage InputsPanel.
 PAYROLL_INPUT_CATEGORIES = [
     {"id": "leave_attendance", "label": "Leave, Attendance & Payable Units",
      "kinds": ["LOP_DAYS", "LEAVE_ENCASHMENT", "PAYABLE_UNITS"]},
     {"id": "joinees_exits", "label": "New Joinees & Exits", "kinds": []},
-    {"id": "bonus_ot", "label": "Bonus, Salary Revisions & Overtime",
+    {"id": "bonus_ot", "label": "Bonus & Overtime",
      "kinds": ["VARIABLE_PAY", "OVERTIME"]},
     {"id": "reimbursement_adhoc", "label": "Reimbursement, Adhoc Payment, Deduction",
      "kinds": ["REIMBURSEMENT", "ADHOC_PAYMENT", "OTHER_DEDUCTION", "LOAN_EMI", "RECOVERY", "NOTICE_BUYOUT", "INSURANCE_PREMIUM"]},
-    {"id": "hold_arrears", "label": "Salaries on Hold & Arrears",
-     "kinds": ["SALARY_HOLD", "ARREARS"]},
+    {"id": "arrears", "label": "Arrears", "kinds": ["ARREARS"]},
     {"id": "override", "label": "Override (PT, ESI, TDS, LWF)",
      "kinds": ["PT_OVERRIDE", "ESI_OVERRIDE", "TDS_OVERRIDE", "LWF_OVERRIDE"]},
 ]
@@ -459,7 +462,7 @@ async def add_input(request: Request, user: dict = Depends(require_role(*MAKER))
         amount = float(b.get("amount") or 0)
     except (TypeError, ValueError):
         raise ApiError(400, "Amount must be a number.")
-    # Salary hold is a flag, and a statutory override may legitimately be 0 (to waive it);
+    # A statutory override may legitimately be 0 (to waive it);
     # every other kind needs a positive amount.
     from app.utils.workflow import PAYROLL_SPECIAL_KINDS
     if amount < 0 or (amount == 0 and kind not in PAYROLL_SPECIAL_KINDS):
@@ -528,11 +531,18 @@ def _eligible(emp: dict, month: str) -> bool:
 
 def _build(month: str, user: dict) -> tuple:
     apply_due_revisions()
+    adopt_hold_inputs()
     settings = payroll_settings()
     prev = f"{int(month[:4]) - (month[5:7] == '01')}-{12 if month[5:7] == '01' else int(month[5:7]) - 1:02d}"
     rows, exceptions = [], []
     for emp in db_store.employees.values():
         if not _eligible(emp, month):
+            continue
+        stop = control_for(emp["_id"], month, STOP)
+        if stop:
+            left = [f"{i.get('label') or PAYROLL_INPUT_KINDS[i['kind']][0]} ₹{i['amount']:,.0f}" for i in payroll_inputs_for(emp["_id"], month) if i.get("amount")]
+            exceptions.append({"employeeId": emp["_id"], "employeeName": employee_name(emp["_id"]), "type": "STOPPED", "blocking": False,
+                               "message": f"Salary processing is stopped ({stop['reason']}); no payslip." + (f" Not processed: {', '.join(left)}." if left else "")})
             continue
         _arrears(emp, month, user)
         slip = compute_payslip(emp, month, _month_name(month))
@@ -543,6 +553,8 @@ def _build(month: str, user: dict) -> tuple:
         rows.append(slip)
         add = lambda t, msg, blocking=False: exceptions.append({"employeeId": emp["_id"], "employeeName": slip["employeeName"],  # noqa: E731
                                                                  "type": t, "blocking": blocking, "message": msg})
+        if slip["onHold"]:
+            add("ON_HOLD", f"Payslip is prepared but ₹{slip['netSalary']:,.0f} will not be paid ({control_for(emp['_id'], month, HOLD)['reason']}).")
         if slip["netSalary"] < 0:
             add("NEGATIVE_NET", f"Net pay is negative (₹{slip['netSalary']:,.0f}).", True)
         elif slip["netSalary"] == 0:
@@ -601,11 +613,18 @@ async def run_payroll(request: Request, user: dict = Depends(require_role(*MAKER
         modules_store.payslips[slip["_id"]] = slip
     modules_store.payrollRuns[month] = {"_id": month, "monthName": _month_name(month), "status": "PENDING_APPROVAL", "totals": totals,
                                         "exceptions": len(exceptions), "preparedBy": actor_name(user), "preparedByUserId": user["_id"],
-                                        "preparedAt": now_iso(), "history": run.get("history", []) + [{"action": "PREPARED", "by": actor_name(user), "at": now_iso()}]}
+                                        "preparedAt": now_iso(), "stopped": stopped_ids(month), "history": run.get("history", []) + [{"action": "PREPARED", "by": actor_name(user), "at": now_iso()}]}
     notify_roles(CHECKER, "Payroll waiting for approval", f"{_month_name(month)} payroll ({len(rows)} employees, net ₹{totals['netSalary']:,.0f}) is ready.", "PAYROLL")
     audit(user, "PAYROLL_RUN_PREPARED", "PAYROLL", "PayrollRun", month, {"payslips": len(rows), "net": totals["netSalary"], "exceptions": len(exceptions)})
     return {"success": True, "generatedCount": len(rows), "totals": totals, "exceptions": exceptions,
             "message": f"Payroll for {_month_name(month)} prepared: {len(rows)} payslips waiting for Finance approval."}
+
+
+def _stop_changes(run: dict) -> list:
+    """Employees whose salary was stopped or resumed after this month was prepared."""
+    if run.get("status") != "PENDING_APPROVAL":
+        return []
+    return sorted(employee_name(e) or e for e in set(run.get("stopped") or []) ^ set(stopped_ids(run["_id"])))
 
 
 @router.get("/payroll/runs")
@@ -615,7 +634,7 @@ async def list_runs(user: dict = Depends(require_auth)):
     out = []
     for run in sorted(modules_store.payrollRuns.values(), key=lambda r: r["_id"], reverse=True):
         lock = modules_store.payrollLocks.get(run["_id"]) or {}
-        out.append({**run, "locked": bool(lock.get("locked")), "unlockRequest": lock.get("unlockRequest"), "conflicts": [],
+        out.append({**run, "locked": bool(lock.get("locked")), "unlockRequest": lock.get("unlockRequest"), "conflicts": [], "stopChanges": _stop_changes(run),
                     "canApprove": user.get("role") in CHECKER and run.get("status") == "PENDING_APPROVAL"})
     return {"runs": out}
 
@@ -629,6 +648,9 @@ async def approve_payroll(request: Request, user: dict = Depends(require_role(*C
     pending = [p for p in modules_store.payslips.values() if p.get("month") == month and p.get("status") == "PENDING_APPROVAL"]
     if run.get("status") != "PENDING_APPROVAL" or not pending:
         raise ApiError(400, "There is no payroll waiting for approval for this month.")
+    changed = _stop_changes(run)
+    if changed:
+        raise ApiError(409, f"Salary processing was stopped or resumed for {', '.join(changed)} after this payroll was prepared. Prepare it again first.")
     # HR and Finance share full payroll access, so the person who processed payroll may also lock it.
     for p in pending:
         p.update({"status": "APPROVED", "approvedBy": actor_name(user), "approvedByUserId": user["_id"], "approvedAt": now_iso()})
@@ -746,9 +768,13 @@ async def bank_advice(month: str, user: dict = Depends(require_role(*CHECKER))):
     w = csv.writer(out)
     w.writerow(["Sr No", "Employee Code", "Beneficiary Name", "Account Number", "IFSC", "Amount", "Payment Mode", "Narration"])
     total, held, n, skipped = 0.0, 0.0, 0, []
+    kept_back = []  # on hold, or paid on its own after a hold: never in this file
     payroll_net = 0.0
     for p in _approved(month):
         payroll_net += max(0.0, p["netSalary"])
+        if slip_held(p) or p.get("paidAfterHold"):
+            kept_back.append(p)
+            continue
         emp = db_store.employees.get(p["employeeId"]) or {}
         bank = emp.get("bankInfo") or {}
         if not bank.get("accountNumber") or not bank.get("ifsc") or p["netSalary"] <= 0:
@@ -764,9 +790,16 @@ async def bank_advice(month: str, user: dict = Depends(require_role(*CHECKER))):
     w.writerow(["TOTAL", "", "", "", "", f"{total:.2f}", f"{n} transfers", ""])
     if skipped:
         w.writerow(["HELD - no verified bank account", "", "", "", "", f"{held:.2f}", f"{len(skipped)} employees", " ".join(s for s in skipped if s)])
+    for label, rows in (("SALARY ON HOLD - do not pay", [p for p in kept_back if slip_held(p)]),
+                        ("PAID SEPARATELY after a hold", [p for p in kept_back if not slip_held(p)])):
+        if rows:
+            amount = sum(max(0.0, p["netSalary"]) for p in rows)
+            held += amount
+            w.writerow([label, "", "", "", "", f"{amount:.2f}", f"{len(rows)} employees", " ".join(p.get("employeeCode") or "" for p in rows)])
     w.writerow(["PAYROLL NET (transfers + held)", "", "", "", "", f"{total + held:.2f}", "", "matches payroll register" if abs(total + held - payroll_net) < 0.01 else "MISMATCH"])
     audit(user, "PAYROLL_BANK_ADVICE_GENERATED", "PAYROLL", "PayrollRun", month,
-          {"transfers": n, "total": round(total, 2), "held": round(held, 2), "skipped": skipped})
+          {"transfers": n, "total": round(total, 2), "held": round(held, 2), "skipped": skipped,
+           "onHold": [p.get("employeeCode") for p in kept_back if slip_held(p)]})
     return Response(out.getvalue().encode("utf-8"), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="salary_bank_advice_{month}.csv"'})
 
@@ -781,13 +814,21 @@ async def release_payment(request: Request, user: dict = Depends(require_role(*C
     reference = js_str(b.get("reference") or "").strip()
     if not reference:
         raise ApiError(400, "Give the bank batch / UTR reference.")
-    for p in _approved(month):
+    slips = _approved(month)
+    held = [p for p in slips if slip_held(p)]
+    paying = [p for p in slips if not slip_held(p)]
+    if not paying:
+        raise ApiError(400, "Every salary in this month is on hold, so there is nothing to release.")
+    held_net = round(sum(max(0.0, p["netSalary"]) for p in held), 2)
+    for p in paying:
         p.update({"status": "PAID", "payDate": today_str(), "transactionId": reference, "releasedBy": actor_name(user)})
         notify_employee(p["employeeId"], "Salary credited", f"Your salary for {_month_name(month)} has been released.", "PAYROLL")
-    run.update({"status": "PAID", "releasedBy": actor_name(user), "releasedAt": now_iso(), "paymentReference": reference})
+    run.update({"status": "PAID", "releasedBy": actor_name(user), "releasedAt": now_iso(), "paymentReference": reference,
+                "heldCount": len(held), "heldNet": held_net})
     run.setdefault("history", []).append({"action": "PAYMENT_RELEASED", "by": actor_name(user), "at": now_iso(), "reference": reference})
-    audit(user, "PAYROLL_PAYMENT_RELEASED", "PAYROLL", "PayrollRun", month, {"reference": reference})
-    return {"success": True, "run": run}
+    audit(user, "PAYROLL_PAYMENT_RELEASED", "PAYROLL", "PayrollRun", month, {"reference": reference, "paid": len(paying), "onHold": len(held), "onHoldNet": held_net})
+    return {"success": True, "run": run,
+            "message": f"{len(paying)} salaries released." + (f" {len(held)} on hold (₹{held_net:,.0f}) not paid." if held else "")}
 
 
 @router.get("/payroll/statutory/{kind}")
@@ -799,25 +840,12 @@ async def statutory_file(kind: str, month: str, user: dict = Depends(require_rol
     out = io.StringIO()
     if kind == "pf-ecr":
         # EPFO ECR text format: UAN#~#Name#~#Gross#~#EPF wages#~#EPS wages#~#EDLI wages#~#EE share#~#EPS#~#ER (EPF-EPS) diff#~#NCP days#~#Refund
-        for p in slips:
-            pf = next((d for d in p.get("deductions") or [] if d["code"] == "PF"), None)
-            er = next((c for c in p.get("employerContributions") or [] if c["code"] == "PF_ER"), None)
-            if not pf or not er:
-                continue
-            out.write("#~#".join(str(x) for x in [p.get("pfUan") or "", p.get("employeeName"), round(p["grossSalary"]), round(pf["wage"]),
-                                                  round(er["epsWage"]), round(er["epsWage"]), round(pf["amount"]), er["eps"], er["epf"],
-                                                  round(p.get("lopDays") or 0), 0]) + "\n")
+        for r in pf_rows(month, slips)[0]:
+            out.write("#~#".join(str(r[k]) for k in ("uan", "name", "gross", "pfWage", "epsWage", "edliWage", "employee", "eps", "employerEpf", "ncpDays", "refund")) + "\n")
         name, mime = f"PF_ECR_{month}.txt", "text/plain"
     else:
         w = csv.writer(out)
-        if kind == "esic":
-            w.writerow(["IP Number", "Name", "Days paid", "Wages", "Employee contribution", "Employer contribution"])
-            for p in slips:
-                ee = next((d for d in p.get("deductions") or [] if d["code"] == "ESIC"), None)
-                if ee:
-                    er = next((c for c in p.get("employerContributions") or [] if c["code"] == "ESIC_ER"), {"amount": 0})
-                    w.writerow([p.get("esicNumber") or "", p.get("employeeName"), p.get("workedDays"), round(ee["wage"], 2), ee["amount"], er["amount"]])
-        elif kind == "pt":
+        if kind == "pt":
             w.writerow(["State", "Employee Code", "Name", "Gross", "Professional Tax"])
             for p in slips:
                 w.writerow([p.get("state"), p.get("employeeCode"), p.get("employeeName"), round(p["grossSalary"], 2), p.get("professionalTax") or 0])
@@ -828,47 +856,37 @@ async def statutory_file(kind: str, month: str, user: dict = Depends(require_rol
                     er = next((c for c in p.get("employerContributions") or [] if c["code"] == "LWF_ER"), {"amount": 0})
                     w.writerow([p.get("state"), p.get("employeeCode"), p.get("employeeName"), p["lwf"], er["amount"]])
         else:
-            raise ApiError(400, "File type must be pf-ecr, esic, pt or lwf.")
+            raise ApiError(400, "File type must be pf-ecr, pt or lwf.")
         name, mime = f"{kind.upper()}_{month}.csv", "text/csv"
     audit(user, "PAYROLL_STATUTORY_FILE", "PAYROLL", "PayrollRun", month, {"file": kind})
     return Response(out.getvalue().encode("utf-8"), media_type=mime, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+@router.get("/payroll/statutory-sheet/{kind}")
+async def statutory_sheet(kind: str, month: str, user: dict = Depends(require_role(*READ_ALL))):
+    """Rows for the PF (EPFO ECR) and ESIC (MC_Template) Excel files; the browser writes the workbook."""
+    month = _month(month)
+    if kind not in ("pf", "esic"):
+        raise ApiError(400, "Sheet must be pf or esic.")
+    slips = _approved(month)
+    if not slips:
+        raise ApiError(400, "No approved payroll for this month.")
+    rows, warnings = (pf_rows if kind == "pf" else esic_rows)(month, slips)
+    if not rows:
+        raise ApiError(400, f"Nobody has {'PF' if kind == 'pf' else 'ESIC'} in this month's payroll.")
+    audit(user, "PAYROLL_STATUTORY_FILE", "PAYROLL", "PayrollRun", month, {"file": f"{kind}-excel"})
+    return {"month": month, "fy": fy_of(month), "rows": rows, "warnings": warnings}
+
+
 @router.get("/payroll/form16")
 async def form16(fy: Optional[str] = None, employeeId: Optional[str] = None, user: dict = Depends(require_auth)):
-    from app.routes.tax_declarations import declaration_for, deduction_total
-    from app.utils.payroll_engine import annual_tax
     target = employeeId or my_employee_id(user)
     if target != my_employee_id(user) and user.get("role") not in READ_ALL:
         raise ApiError(403, "Access denied: you can only view your own Form 16.")
     emp = db_store.employees.get(target or "")
     if not emp:
         raise ApiError(404, "Employee not found.")
-    fy = fy or fy_of(today_str())
-    start = int(fy[:4])
-    months = [f"{start + (1 if m < 4 else 0)}-{m:02d}" for m in list(range(4, 13)) + [1, 2, 3]]
-    slips = [p for p in modules_store.payslips.values() if p.get("employeeId") == target and p.get("month") in months and p.get("status") in ("APPROVED", "PAID")]
-    gross = sum(p.get("grossSalary") or 0 for p in slips)
-    pf = sum(p.get("providentFund") or 0 for p in slips)
-    pt = sum(p.get("professionalTax") or 0 for p in slips)
-    tds = sum(p.get("tds") or 0 for p in slips)
-    decl = declaration_for(target, fy)
-    regime = decl.get("regime") or "NEW"
-    from app.utils.income_tax import PARAMETERS as TAXP
-    std = TAXP["stdDeductionOld"] if regime == "OLD" else TAXP["stdDeductionNew"]
-    chapter6 = deduction_total(decl, regime, pf)
-    taxable = max(0.0, gross - std - (pt if regime == "OLD" else 0) - chapter6)
-    quarters = []
-    for q, ms in (("Q1 (Apr-Jun)", months[0:3]), ("Q2 (Jul-Sep)", months[3:6]), ("Q3 (Oct-Dec)", months[6:9]), ("Q4 (Jan-Mar)", months[9:12])):
-        qs = [p for p in slips if p["month"] in ms]
-        quarters.append({"quarter": q, "gross": round(sum(p["grossSalary"] for p in qs), 2), "tds": round(sum(p.get("tds") or 0 for p in qs), 2)})
-    return {"fy": fy, "employee": {"name": employee_name(target), "employeeCode": emp.get("employeeCode"),
-                                   "pan": (emp.get("statutory") or {}).get("panNumber") or (emp.get("statutory") or {}).get("panMasked"),
-                                   "designation": emp.get("designation")},
-            "months": len(slips), "partA": {"quarters": quarters, "totalTds": round(tds, 2)},
-            "partB": {"grossSalary": round(gross, 2), "standardDeduction": std, "professionalTax": round(pt, 2), "regime": regime,
-                      "chapterVIA": round(chapter6, 2), "taxableIncome": round(taxable), "taxOnIncome": annual_tax(taxable, regime),
-                      "tdsDeducted": round(tds, 2), "providentFund": round(pf, 2)}}
+    return form16_data(emp, check_fy(fy), company_identity(user))
 
 
 @router.get("/payroll/salary-structure")
@@ -895,105 +913,87 @@ async def salary_structure(employeeId: Optional[str] = None, user: dict = Depend
 
 # -------------------------------------------------------------------- tax
 
-@router.get("/tax/declaration")
-async def get_tax_declaration(employeeId: Optional[str] = None, user: dict = Depends(require_auth)):
-    target = employeeId if user.get("role") == "ADMIN" and employeeId else (user.get("employeeId") or "emp_admin_01")
-    return {"declaration": modules_store.get_tax_declaration(target)}
-
-
-@router.post("/tax/declaration")
-async def save_tax_declaration(request: Request, user: dict = Depends(require_auth)):
-    body = await read_body(request)
-    declaration = modules_store.save_tax_declaration(user.get("employeeId") or "emp_admin_01", body)
-    return {"success": True, "declaration": declaration}
-
-
-def _require_finance_admin(user: dict, message: str) -> None:
-    if user.get("role") not in ("ADMIN", "FINANCE"):
-        raise ApiError(403, message)
-
-
-def _own_rows(user: dict, data: dict) -> dict:
-    emp = db_store.employees.get(user.get("employeeId") or "") or {}
-    pan = ((emp.get("statutory") or {}).get("panNumber") or "").upper()
-    full = f"{emp.get('firstName') or ''} {emp.get('lastName') or ''}".strip().lower()
-    rows = [e for e in data.get("employees") or []
-            if (pan and (e.get("PAN") or "").upper() == pan) or (full and (e.get("name") or "").strip().lower() == full)]
-    return {**data, "employees": rows}
-
-
-def _require_payroll_read(user: dict) -> None:
-    if not can_read(user, "payroll"):
-        raise ApiError(403, "Access denied: company tax filings are only available to payroll roles.")
-
+# Quarterly salary TDS statement (Form 27A / 24Q), built from approved payroll. It lists every
+# employee's salary, so only READ_ALL roles see it; Finance records challans and the filing.
 
 @router.get("/tax/form24q")
-async def form24q(user: dict = Depends(require_auth)):
-    data = modules_store.get_form24q_data()
-    return {"success": True, "data": data if can_read(user, "payroll") else _own_rows(user, data)}
+async def form24q(fy: Optional[str] = None, quarter: str = "Q1", user: dict = Depends(require_role(*READ_ALL))):
+    return {"statement": quarter_data(check_fy(fy), check_quarter(quarter), company_identity(user))}
+
+
+def _open_filing(fy: str, quarter: str) -> dict:
+    """The quarter's stored record, created on first use. Challans are fixed once the quarter is filed."""
+    f = filing(fy, quarter)
+    if f["status"] != "Draft":
+        raise ApiError(409, "This quarter is already filed. Set the status back to Draft to change its challans.")
+    modules_store.tdsFilings[f["_id"]] = f
+    return f
+
+
+@router.post("/tax/form24q/challans")
+async def add_challan(request: Request, user: dict = Depends(require_role("FINANCE"))):
+    b = await read_body(request)
+    fy, quarter = check_fy(js_str(b.get("fy") or "")), check_quarter(b.get("quarter"))
+    try:
+        paid_on = date.fromisoformat(js_str(b.get("date") or "")).isoformat()
+    except ValueError:
+        raise ApiError(400, "Enter the challan date.")
+    if paid_on > today_str():
+        raise ApiError(400, "The challan date cannot be in the future.")
+    if paid_on < f"{quarter_months(fy, quarter)[0]}-01":
+        raise ApiError(400, "The challan date is before this quarter started.")
+    bsr, number = js_str(b.get("bsrCode") or "").strip(), js_str(b.get("challanNumber") or "").strip()
+    if not re.fullmatch(r"[0-9]{7}", bsr):
+        raise ApiError(400, "The BSR code is 7 digits.")
+    if not re.fullmatch(r"[0-9]{1,5}", number):
+        raise ApiError(400, "The challan serial number is up to 5 digits.")
+    number = number.zfill(5)
+    amounts = {}
+    for key, label in (("tax", "Income tax"), ("cess", "Cess"), ("interest", "Interest and late fee")):
+        value = num(b.get(key) or 0)
+        if value is None or not 0 <= value <= 10_000_000_000:
+            raise ApiError(400, f"{label} must be 0 or more.")
+        amounts[key] = round(value, 2)
+    if amounts["tax"] <= 0:
+        raise ApiError(400, "Enter the income tax paid.")
+    if any((c["date"], c["bsrCode"], c["challanNumber"]) == (paid_on, bsr, number) for f in modules_store.tdsFilings.values() for c in f["challans"]):
+        raise ApiError(409, "This challan is already recorded.")
+    f = _open_filing(fy, quarter)
+    challan = {"id": f"chl_{now_ms()}_{rand_base36(4)}", "date": paid_on, "bsrCode": bsr, "challanNumber": number, **amounts,
+               "total": round(sum(amounts.values()), 2), "addedBy": actor_name(user), "addedAt": now_iso()}
+    f["challans"].append(challan)
+    audit(user, "TDS_CHALLAN_ADDED", "PAYROLL", "TdsFiling", f["_id"], {"challanNumber": number, "date": paid_on, "total": challan["total"]})
+    return {"statement": quarter_data(fy, quarter, company_identity(user))}
+
+
+@router.delete("/tax/form24q/challans/{challan_id}")
+async def remove_challan(challan_id: str, fy: str, quarter: str, user: dict = Depends(require_role("FINANCE"))):
+    f = _open_filing(check_fy(fy), check_quarter(quarter))
+    challan = next((c for c in f["challans"] if c["id"] == challan_id), None)
+    if not challan:
+        raise ApiError(404, "Challan not found.")
+    f["challans"].remove(challan)
+    audit(user, "TDS_CHALLAN_REMOVED", "PAYROLL", "TdsFiling", f["_id"], {"challanNumber": challan["challanNumber"], "total": challan["total"]})
+    return {"statement": quarter_data(fy, quarter, company_identity(user))}
 
 
 @router.put("/tax/form24q/status")
-async def form24q_status(request: Request, user: dict = Depends(require_auth)):
-    _require_finance_admin(user, "Unauthorized to modify TDS filing status")
-    body = await read_body(request)
-    status = body.get("status")
+async def form24q_status(request: Request, user: dict = Depends(require_role("FINANCE"))):
+    b = await read_body(request)
+    fy, quarter, status = check_fy(js_str(b.get("fy") or "")), check_quarter(b.get("quarter")), b.get("status")
     if status not in ("Draft", "Filed", "Acknowledged"):
-        raise ApiError(400, "Invalid status. Must be Draft, Filed, or Acknowledged.")
-    return {"success": True, "form24q": modules_store.update_form24q_status(status, body.get("acknowledgementNumber"))}
-
-
-@router.put("/tax/form24q/summary")
-async def form24q_summary(request: Request, user: dict = Depends(require_auth)):
-    _require_finance_admin(user, "Unauthorized to update TDS filing summary")
-    body = await read_body(request)
-    return {"success": True, "form24q": modules_store.update_form24q_summary(body)}
-
-
-@router.post("/tax/form24q/validate")
-async def form24q_validate(user: dict = Depends(require_auth)):
-    _require_payroll_read(user)
-    try:
-        return {"success": True, "validation": modules_store.validate_form24q()}
-    except Exception as err:  # noqa: BLE001
-        raise ApiError(500, "Failed to validate TDS Form 24Q", details=str(err))
-
-
-@router.get("/tax/form24q/q1")
-async def form24q_q1(user: dict = Depends(require_auth)):
-    data = modules_store.get_form24q_data_q1()
-    return {"success": True, "data": data if can_read(user, "payroll") else _own_rows(user, data)}
-
-
-@router.get("/tax/cross-quarter-analysis")
-async def cross_quarter(user: dict = Depends(require_auth)):
-    _require_payroll_read(user)
-    try:
-        return {"success": True, "analysis": modules_store.get_cross_quarter_analysis()}
-    except Exception as err:  # noqa: BLE001
-        raise ApiError(500, "Failed to analyze cross-quarter TDS", details=str(err))
-
-
-def _require_own_pan_or_payroll(user: dict, pan: str) -> None:
-    if can_read(user, "payroll"):
-        return
-    if not _own_rows(user, {"employees": [{"PAN": pan, "name": ""}]})["employees"]:
-        raise ApiError(403, "Access denied: you can only view your own tax history.")
-
-
-@router.get("/tax/employee/{pan}/history")
-async def employee_tax_history(pan: str, user: dict = Depends(require_auth)):
-    _require_own_pan_or_payroll(user, pan)
-    try:
-        return {"success": True, "history": modules_store.get_employee_full_year_history(pan)}
-    except Exception as err:  # noqa: BLE001
-        raise ApiError(500, "Failed to fetch employee TDS history", details=str(err))
-
-
-@router.get("/tax/employee/{pan}/projection")
-async def employee_tax_projection(pan: str, user: dict = Depends(require_auth)):
-    _require_own_pan_or_payroll(user, pan)
-    try:
-        return {"success": True, "projection": modules_store.calculate_employee_projection(pan)}
-    except Exception as err:  # noqa: BLE001
-        raise ApiError(500, "Failed to calculate TDS projection", details=str(err))
+        raise ApiError(400, "Status must be Draft, Filed or Acknowledged.")
+    company, ack = company_identity(user), js_str(b.get("acknowledgementNumber") or "").strip()
+    if status != "Draft":
+        blocks = [c["message"] for c in quarter_data(fy, quarter, company)["checks"] if c["level"] == "block"]
+        if blocks:
+            raise ApiError(400, "This quarter cannot be marked as filed. " + " ".join(blocks))
+    if status == "Acknowledged" and not re.fullmatch(r"[A-Za-z0-9]{6,20}", ack):
+        raise ApiError(400, "Enter the acknowledgement number from the filing receipt.")
+    f = filing(fy, quarter)
+    old = f["status"]
+    f.update({"status": status, "acknowledgementNumber": ack if status == "Acknowledged" else "",
+              "filedDate": "" if status == "Draft" else f.get("filedDate") or today_str(), "updatedBy": actor_name(user), "updatedAt": now_iso()})
+    modules_store.tdsFilings[f["_id"]] = f
+    audit(user, "TDS_FILING_STATUS", "PAYROLL", "TdsFiling", f["_id"], {"field": "status", "old": old, "new": status, "acknowledgementNumber": ack})
+    return {"statement": quarter_data(fy, quarter, company)}
