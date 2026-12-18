@@ -107,6 +107,12 @@
 }
 
 @layer base {
+  /* A scrolling box must contain its absolutely positioned children (screen-reader labels, badges),
+     or they stretch the whole page sideways on phones. Utilities such as `sticky` still win. */
+  .overflow-x-auto, .overflow-auto, .overflow-x-scroll {
+    position: relative;
+  }
+
   html {
     font-size: 112.5%;
   }

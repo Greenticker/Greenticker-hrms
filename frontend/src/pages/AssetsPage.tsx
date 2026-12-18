@@ -139,7 +139,7 @@ export const AssetsPage: React.FC = () => {
       )}
       {create && (
         <Modal title="Record a new asset" onClose={() => setCreate(null)}>
-          <div className="grid grid-cols-2 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <label>Type<select className={inputCls} value={create.type} onChange={(e) => setCreate({ ...create, type: e.target.value })}>{['LAPTOP', 'DESKTOP', 'MONITOR', 'PHONE', 'SIM', 'TABLET', 'HEADSET', 'CHAIR', 'SOFTWARE_LICENSE', 'CAR', 'OTHER'].map((t) => <option key={t}>{t}</option>)}</select></label>
             {[['name', 'Make / model'], ['assetTag', 'Asset tag'], ['serialNumber', 'Serial number'], ['vendor', 'Vendor'], ['invoiceNumber', 'Invoice no.'], ['cost', 'Cost'], ['purchaseDate', 'Purchase date']].map(([k, l]) => (
               <label key={k}>{l}<input className={inputCls} type={k === 'cost' ? 'number' : k === 'purchaseDate' ? 'date' : 'text'} value={create[k]} onChange={(e) => setCreate({ ...create, [k]: e.target.value })} /></label>

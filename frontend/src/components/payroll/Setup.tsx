@@ -124,7 +124,7 @@ export const SetupPanel: React.FC<{ isMaker: boolean; employees: Employee[] }> =
               <legend className="text-xs font-semibold text-slate-900 mb-3">Provident fund</legend>
               <div className="space-y-4">
                 {toggle('PF is deducted', 'pf', 'enabled')}
-                <div className="grid grid-cols-2 gap-3">{number('Employee rate (%)', 'pf', 'eeRate')}{number('Employer rate (%)', 'pf', 'erRate')}</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{number('Employee rate (%)', 'pf', 'eeRate')}{number('Employer rate (%)', 'pf', 'erRate')}</div>
                 {number('Wage ceiling (₹)', 'pf', 'wageCeiling')}
                 {toggle('Limit PF to the wage ceiling', 'pf', 'capAtCeiling')}
               </div>
@@ -133,7 +133,7 @@ export const SetupPanel: React.FC<{ isMaker: boolean; employees: Employee[] }> =
               <legend className="text-xs font-semibold text-slate-900 mb-3">ESIC</legend>
               <div className="space-y-4">
                 {toggle('ESIC is deducted', 'esic', 'enabled')}
-                <div className="grid grid-cols-2 gap-3">{number('Employee rate (%)', 'esic', 'eeRate')}{number('Employer rate (%)', 'esic', 'erRate')}</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">{number('Employee rate (%)', 'esic', 'eeRate')}{number('Employer rate (%)', 'esic', 'erRate')}</div>
                 {number('Gross salary limit (₹)', 'esic', 'grossLimit')}
               </div>
             </fieldset>
@@ -145,7 +145,7 @@ export const SetupPanel: React.FC<{ isMaker: boolean; employees: Employee[] }> =
                     {Object.keys(st.pt || {}).map((s) => <option key={s}>{s}</option>)}
                   </select>
                 </Field>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <Field label="Minimum wage (₹/month)"><input className={field} type="number" value={st.minimumMonthlyWage || 0} onChange={(e) => setStat({ minimumMonthlyWage: e.target.value })} /></Field>
                   <Field label="Net pay alert (%)"><input className={field} type="number" title="Warn when net pay changes by more than this" value={settings.variancePct} onChange={(e) => setSettings({ ...settings, variancePct: e.target.value })} /></Field>
                 </div>

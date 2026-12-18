@@ -115,7 +115,7 @@ const MyBenefits: React.FC<SetMsg & { readOnly: boolean }> = ({ setMsg, readOnly
       )}
       {dep && (
         <Modal title="Add dependent" onClose={() => setDep(null)}>
-          <div className="grid grid-cols-2 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <label className="col-span-2">Name<input className={inputCls} value={dep.name} onChange={(e) => setDep({ ...dep, name: e.target.value })} /></label>
             <label>Relation<select className={inputCls} value={dep.relation} onChange={(e) => setDep({ ...dep, relation: e.target.value })}>{RELATIONS.map((r) => <option key={r}>{r}</option>)}</select></label>
             <label>Date of birth<input type="date" className={inputCls} value={dep.dob} onChange={(e) => setDep({ ...dep, dob: e.target.value })} /></label>
@@ -161,7 +161,7 @@ const Claims: React.FC<SetMsg & { isHr: boolean }> = ({ setMsg, isHr }) => {
       ]} />
       {f && (
         <Modal title="Intimate an insurance claim" onClose={() => setF(null)}>
-          <div className="grid grid-cols-2 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             {[['patientName', 'Patient name'], ['relation', 'Relation'], ['hospitalName', 'Hospital'], ['admissionDate', 'Admission date'], ['amountRequested', 'Estimated amount'], ['diagnosis', 'Diagnosis']].map(([k, l]) => (
               <label key={k}>{l}<input className={inputCls} type={k === 'admissionDate' ? 'date' : k === 'amountRequested' ? 'number' : 'text'} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>
             ))}
@@ -215,7 +215,7 @@ const Policies: React.FC<SetMsg & { canManage: boolean }> = ({ setMsg, canManage
       </div>
       {edit && (
         <Modal title={edit._id ? `Edit ${edit.name}` : 'New insurance policy'} onClose={() => setEdit(null)}>
-          <div className="grid grid-cols-2 gap-3 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             {[['name', 'Name'], ['insurer', 'Insurer'], ['policyNumber', 'Policy number'], ['sumInsured', 'Sum insured'], ['premiumAnnual', 'Annual premium per life'],
               ['validFrom', 'Valid from'], ['validTo', 'Valid to'], ['eligibleGrades', 'Eligible grades (comma separated, blank = all)'], ['maxDependents', 'Max dependents']].map(([k, l]) => (
               <label key={k}>{l}<input className={inputCls} type={k.startsWith('valid') ? 'date' : ['sumInsured', 'premiumAnnual', 'maxDependents'].includes(k) ? 'number' : 'text'} value={edit[k] ?? ''} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} /></label>

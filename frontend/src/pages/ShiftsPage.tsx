@@ -381,7 +381,7 @@ export const ShiftsPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <ExportButtons
             onExportExcel={() => exportToExcel(exportRows(), 'work-shifts', 'Shifts')}
             onExportPdf={() =>
@@ -949,7 +949,7 @@ export const ShiftsPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleFormSubmit} className="space-y-4 text-xs">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Shift Name *</label>
                   <input

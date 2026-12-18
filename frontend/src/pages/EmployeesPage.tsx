@@ -303,9 +303,9 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {isManager && (
-            <div className="flex items-center bg-white/10 rounded-xl p-1 border border-white/20">
+            <div className="flex flex-wrap items-center bg-white/10 rounded-xl p-1 border border-white/20">
               {(['team', 'peers', 'directory'] as const).map((v) => (
                 <button
                   key={v}
@@ -448,7 +448,7 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
         </div>
 
         <div className="w-full md:w-auto flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1.5 text-xs text-slate-500">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 min-w-0">
             <Filter className="w-3.5 h-3.5 text-slate-400" />
             <span className="font-semibold">Department:</span>
             <select

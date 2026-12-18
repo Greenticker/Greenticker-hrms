@@ -156,7 +156,7 @@ const ClaimForm: React.FC<{ limits: Record<string, number>; onClose: () => void;
   return (
     <Modal title="New expense claim" onClose={onClose}>
       <Msg msg={msg} />
-      <div className="grid grid-cols-2 gap-3 text-xs">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
         <label className="col-span-2">Title<input className={inputCls} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>
         <label>Category
           <select className={inputCls} value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>

@@ -97,7 +97,7 @@ export const MonthPicker: React.FC<{ value: string; onChange: (m: string) => voi
 
 export function Segmented<T extends string>({ options, value, onChange, label }: { options: { id: T; label: string }[]; value: T; onChange: (v: T) => void; label: string }) {
   return (
-    <div className="inline-flex p-1 bg-slate-100 rounded-lg" role="group" aria-label={label}>
+    <div className="inline-flex flex-wrap max-w-full p-1 bg-slate-100 rounded-lg" role="group" aria-label={label}>
       {options.map((o) => (
         <button
           key={o.id}

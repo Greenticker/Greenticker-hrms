@@ -1000,7 +1000,7 @@ export const OrganizationPage: React.FC = () => {
                   {gradeError}
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700">Code *</label>
                   <input
@@ -1051,7 +1051,7 @@ export const OrganizationPage: React.FC = () => {
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700">Minimum CTC (₹ / year)</label>
                   <input
@@ -1307,7 +1307,7 @@ export const OrganizationPage: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700">Role Code</label>
                   <input
@@ -1517,7 +1517,7 @@ export const OrganizationPage: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700">City</label>
                   <input
@@ -1540,7 +1540,7 @@ export const OrganizationPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700">PIN / Postal Code</label>
                   <input

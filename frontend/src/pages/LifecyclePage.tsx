@@ -574,7 +574,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
               </div>
               )}
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Lifecycle Action Type *</label>
                   <select
@@ -615,7 +615,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
                 />
               ) : (
               <>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Previous Baseline</label>
                   <input
@@ -805,7 +805,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
               <>
               {/* Action Specific Fields */}
               {bulkType === 'TRANSFER' && (
-                <div className="grid grid-cols-2 gap-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">Target Department *</label>
                     <select
@@ -851,7 +851,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
               )}
 
               {bulkType === 'INCREMENT' && (
-                <div className="grid grid-cols-2 gap-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">Increment Mode</label>
                     <select
@@ -980,7 +980,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
               </div>
 
               {/* Effective Date & Justification */}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Effective Date *</label>
                   <input

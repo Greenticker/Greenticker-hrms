@@ -50,7 +50,7 @@ export const EmployeeFormFields: React.FC<Props> = ({
   onAddDept, onAddSubdept, onAddDesignation,
 }) => (
   <div className="space-y-3">
-    <div className="grid grid-cols-2 gap-3">
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <div>
         <label className="block text-xs font-semibold text-slate-700">First Name *</label>
         <input type="text" required value={value.firstName} onChange={(e) => onChange({ firstName: e.target.value })} className={inp} placeholder="Liam" />
@@ -61,7 +61,7 @@ export const EmployeeFormFields: React.FC<Props> = ({
       </div>
     </div>
 
-    <div className="grid grid-cols-2 gap-3">
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <div>
         <label className="block text-xs font-semibold text-slate-700">Work Email</label>
         <input type="email" value={value.workEmail} onChange={(e) => onChange({ workEmail: e.target.value })} className={inp} placeholder="Optional (login ID is the employee code)" />
@@ -72,7 +72,7 @@ export const EmployeeFormFields: React.FC<Props> = ({
       </div>
     </div>
 
-    <div className="grid grid-cols-2 gap-3">
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <div>
         <label className="block text-xs font-semibold text-slate-700">Mobile Number *</label>
         <input type="tel" required value={value.phone} onChange={(e) => onChange({ phone: e.target.value })} className={inp} placeholder="+91 98452 01948" />
@@ -142,7 +142,7 @@ export const EmployeeFormFields: React.FC<Props> = ({
       </div>
     </div>
 
-    <div className="grid grid-cols-2 gap-3">
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <div>
         <label className="block text-xs font-semibold text-slate-700">Reporting Manager</label>
         <select value={value.reportingManagerId} onChange={(e) => onChange({ reportingManagerId: e.target.value })} className={inp}>
@@ -159,7 +159,7 @@ export const EmployeeFormFields: React.FC<Props> = ({
       </div>
     </div>
 
-    <div className="grid grid-cols-2 gap-3">
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <div>
         <label className="block text-xs font-semibold text-slate-700">Work Shift *</label>
         <select value={value.shift} onChange={(e) => onChange({ shift: e.target.value })} className={`${inp} font-medium bg-white`}>
@@ -178,7 +178,7 @@ export const EmployeeFormFields: React.FC<Props> = ({
       </div>
     </div>
 
-    <div className="grid grid-cols-2 gap-3">
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <div>
         <label className="block text-xs font-semibold text-slate-700">Initial Employee Status *</label>
         <select value={value.status} onChange={(e) => onChange({ status: e.target.value })} className={`${inp} font-bold`}>
@@ -195,7 +195,7 @@ export const EmployeeFormFields: React.FC<Props> = ({
       )}
     </div>
 
-    <div className="grid grid-cols-2 gap-3">
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <div>
         <label className="block text-xs font-semibold text-slate-700">Grade</label>
         <select value={value.grade} onChange={(e) => onChange({ grade: e.target.value })} className={`${inp} bg-white`}>

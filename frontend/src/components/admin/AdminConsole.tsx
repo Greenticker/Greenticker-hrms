@@ -191,7 +191,7 @@ const Security: React.FC<{ s: any; canEdit: boolean; save: (section: string, bod
       </div>
       <div className={card}>
         <h3 className="font-bold text-sm">Session</h3>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <NumField label="Log out after idle (minutes)" value={se.idleTimeoutMinutes} disabled={d} onChange={(v) => setSe({ ...se, idleTimeoutMinutes: v })} />
           <NumField label="Maximum session (hours)" value={se.maxSessionHours} disabled={d} onChange={(v) => setSe({ ...se, maxSessionHours: v })} />
         </div>

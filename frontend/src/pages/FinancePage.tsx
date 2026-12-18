@@ -263,7 +263,7 @@ const Loans: React.FC<{ isFinance: boolean } & SetMsg> = ({ isFinance, setMsg })
         title="Loans and advances"
         subtitle="Instalments are deducted through payroll."
         action={isFinance && (
-          <span className="inline-flex gap-2">
+          <span className="inline-flex flex-wrap gap-2">
             <BulkUploadButton small kind="loans" title="Loans and salary advances"
               description="Sanction loans or advances for many employees. EMIs are added to payroll for each month of the tenure, exactly as with the form."
               onDone={load} />

@@ -1510,7 +1510,7 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
               <Field label="Date *">
                 <input required type="date" min={dayOffset(0)} value={schedForm.date} onChange={(e) => setSchedForm({ ...schedForm, date: e.target.value })} className={inputCls} />
               </Field>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <Field label="Time (IST) *">
                   <input required type="time" value={schedForm.time} onChange={(e) => setSchedForm({ ...schedForm, time: e.target.value })} className={inputCls} />
                 </Field>

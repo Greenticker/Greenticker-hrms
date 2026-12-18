@@ -617,7 +617,7 @@ const KpiForm: React.FC<{ kpi?: KpiLibraryItem; departments: string[]; onClose: 
           <input id="kp-dept" list="kp-depts" required value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} className={inputCls} placeholder="e.g. Sales, or All" />
           <datalist id="kp-depts">{departments.map((d) => <option key={d} value={d} />)}</datalist>
         </div>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label htmlFor="kp-kra" className={labelCls}>KRA *</label>
             <input id="kp-kra" required value={form.kra} onChange={(e) => setForm({ ...form, kra: e.target.value })} className={inputCls} />

@@ -201,7 +201,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({ isOpen, onToggle, 
       {/* Floating Circular Button at Bottom Right */}
       <button
         onClick={onToggle}
-        className="fixed bottom-6 right-6 z-45 w-14 h-14 rounded-full bg-brand-gradient text-white flex items-center justify-center shadow-2xl hover:scale-105 active:scale-95 transition-all cursor-pointer group"
+        className="fixed bottom-6 left-6 z-45 w-14 h-14 rounded-full bg-brand-gradient text-white flex items-center justify-center shadow-2xl hover:scale-105 active:scale-95 transition-all cursor-pointer group"
         title="Open AI Policy & HR Assistant"
       >
         <Bot className="w-6 h-6 text-white group-hover:rotate-12 transition-transform" />
@@ -209,7 +209,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({ isOpen, onToggle, 
 
       {/* Popup Window */}
       {isOpen && (
-        <div className="fixed bottom-22 right-6 z-50 w-80 sm:w-96 h-[480px] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+        <div className="fixed bottom-22 left-6 z-50 w-[calc(100vw-3rem)] max-w-96 h-[480px] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-200">
           {/* Header */}
           <div className="p-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
             <div className="flex items-center gap-2.5">

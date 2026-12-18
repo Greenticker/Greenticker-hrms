@@ -323,7 +323,7 @@ export const LeavePage: React.FC = () => {
                 <input type="checkbox" checked={!!form.isHalfDay} onChange={(e) => setForm({ ...form, isHalfDay: e.target.checked })} /> Half day
               </label>
             )}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block">
                 <span className="font-semibold text-slate-700">{form.isHalfDay ? 'Date *' : 'From *'}</span>
                 <input type="date" required value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value, endDate: e.target.value > form.endDate ? e.target.value : form.endDate })} className={inputCls} />
@@ -588,7 +588,7 @@ const LeaveSettingsPanel: React.FC<{
               <option value="">Select employee...</option>
               {employees.map((e) => <option key={e._id} value={e._id}>{e.firstName} {e.lastName} ({e.employeeCode})</option>)}
             </select>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <select value={adjust.leaveType} onChange={(e) => setAdjust({ ...adjust, leaveType: e.target.value })} aria-label="Leave type" className={inputCls}>
                 {types.filter((t) => t.paid).map((t) => <option key={t.code} value={t.code}>{t.name}</option>)}
               </select>

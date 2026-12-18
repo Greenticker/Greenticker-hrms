@@ -174,7 +174,7 @@ export const AttendanceWorkflow: React.FC = () => {
             </select>
             <input type="date" required max={new Date().toISOString().slice(0, 10)} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} aria-label="Date" className={inputCls} />
             {form.kind === 'REGULARIZATION' && (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input type="time" required value={form.checkInTime} onChange={(e) => setForm({ ...form, checkInTime: e.target.value })} aria-label="Check-in" className={inputCls} />
                 <input type="time" required value={form.checkOutTime} onChange={(e) => setForm({ ...form, checkOutTime: e.target.value })} aria-label="Check-out" className={inputCls} />
               </div>

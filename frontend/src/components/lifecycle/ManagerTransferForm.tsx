@@ -199,7 +199,7 @@ export const ManagerTransferForm: React.FC<{
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label className={label} htmlFor="mt-date">Effective date *</label>
           <input id="mt-date" type="date" value={effectiveDate} onChange={(e) => setEffectiveDate(e.target.value)} className={field} />

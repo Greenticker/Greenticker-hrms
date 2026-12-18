@@ -43,6 +43,8 @@ interface SidebarProps {
   activeTab: string;
   onSelectTab: (tabId: string) => void;
   isOpen?: boolean;
+  /** Small screens: slide over the page instead of taking room beside it. */
+  isDrawer?: boolean;
 }
 
 interface NavItem {
@@ -76,7 +78,7 @@ const ALL_ENTERPRISE_ROLES: Role[] = [
 const STAFF_AND_EMPLOYEES: Role[] = ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'AUDITORS', 'IT', 'ADMIN', 'MANAGER', 'EMPLOYEE'];
 const REPORTING_ROLES: Role[] = ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'ADMIN'];
 
-export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen = true }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen = true, isDrawer = false }) => {
   const { user } = useAuth();
   const role: Role = user?.role || 'EMPLOYEE';
   const isEmployee = role === 'EMPLOYEE';
@@ -318,11 +320,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
   return (
     <aside
       aria-hidden={!isOpen}
-      className={`relative bg-navy text-slate-200 h-[calc(100vh-4rem)] sticky top-16 self-start select-none overflow-y-auto overflow-x-hidden shrink-0 transition-[width] duration-200 ease-in-out ${
-        isOpen ? 'w-56 border-r border-white/10' : 'w-0 border-r-0 invisible'
-      }`}
+      className={isDrawer
+        ? `fixed right-0 top-16 z-40 bg-navy text-slate-200 h-[calc(100dvh-4rem)] w-64 max-w-[85vw] select-none overflow-y-auto overflow-x-hidden shadow-2xl transition-transform duration-200 ease-in-out ${
+          isOpen ? 'translate-x-0' : 'translate-x-full invisible'
+        }`
+        : `relative bg-navy text-slate-200 h-[calc(100vh-4rem)] sticky top-16 self-start select-none overflow-y-auto overflow-x-hidden shrink-0 transition-[width] duration-200 ease-in-out ${
+          isOpen ? 'w-56 border-l border-white/10' : 'w-0 border-l-0 invisible'
+        }`}
     >
-      <div className="w-56 min-h-full flex flex-col pb-8">
+      <div className={`${isDrawer ? 'w-full' : 'w-56'} min-h-full flex flex-col pb-8`}>
         <div className="px-4 pt-5 pb-4">
           <p className="mb-2.5 px-1 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
             Workspace

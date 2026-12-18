@@ -931,7 +931,7 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
               <p className="text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
                 HR verifies the new account before it is used. Until then salary keeps going to the current account.
               </p>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {(
                   [
                     ['bankName', 'Bank name *', 'text'],
@@ -1012,7 +1012,7 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
                   </ul>
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700">Personal Phone</label>
                   <input
@@ -1100,7 +1100,7 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
 
               {/* HR / admin only editable fields */}
               {isMaster && (
-                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-100">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-100">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700">Department</label>
                     <select

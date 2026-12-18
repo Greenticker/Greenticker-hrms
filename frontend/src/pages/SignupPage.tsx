@@ -56,7 +56,7 @@ export const SignupPage: React.FC<SignupPageProps> = ({ onSuccess, onNavigateToL
           )}
 
           <form className="space-y-4" onSubmit={handleSubmit}>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-slate-700">First Name</label>
                 <input
