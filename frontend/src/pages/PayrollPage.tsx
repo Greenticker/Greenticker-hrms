@@ -23,7 +23,7 @@ const SUBTITLE = {
   full: 'Prepare, approve and release the monthly payroll.',
   ACCOUNTS: 'Payroll totals by department.',
   AUDITORS: 'Read-only view of payroll.',
-  mine: 'Your monthly payslips. Your tax declaration and Form 16 are on the Tax page.',
+  mine: 'Your monthly payslips. Download one month, or a whole quarter or year.',
 };
 
 export const PayrollPage: React.FC = () => {

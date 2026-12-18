@@ -3,7 +3,7 @@ import { Download, Eye } from 'lucide-react';
 import { payrollService, PayslipFull } from '../../services/payrollService';
 import { deductionsOf, earningsOf, fyPeriodOf, payslipPdf, periodPayslipPdf } from '../../utils/payslipPdf';
 import { errMsg, fmtMoney, MsgState, okMsg } from '../common/ui';
-import { Btn, DataTable, Dialog, Empty, field, Message, Panel, Pill, StatRow } from './ui';
+import { Btn, DataTable, Dialog, Empty, field, Message, Panel, Pill } from './ui';
 
 // ------------------------------------------------------------------ payslip
 
@@ -106,18 +106,9 @@ export const MyPayslips: React.FC = () => {
       setBusy(false);
     }
   };
-  const latest = slips?.reduce<PayslipFull | null>((a, b) => (!a || b.month > a.month ? b : a), null);
   return (
     <div className="space-y-4">
       <Message msg={msg} onClose={() => setMsg(null)} />
-      {latest && (
-        <StatRow items={[
-          { label: `Net pay, ${latest.monthName}`, value: `₹${fmtMoney(latest.netSalary)}`, strong: true },
-          { label: 'Gross pay', value: `₹${fmtMoney(latest.grossSalary)}` },
-          { label: 'Deductions', value: `₹${fmtMoney(latest.totalDeductions)}` },
-          { label: 'Paid days', value: `${latest.workedDays} of ${latest.daysInMonth ?? '–'}` },
-        ]} />
-      )}
       <Panel
         title="Payslips"
         subtitle="PDFs are password-protected; the hint shows when you download one."
