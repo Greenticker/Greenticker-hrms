@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, BellRing, CalendarRange, Edit2, Layers, ListChecks, MessageCircleQuestion, Plus, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import { BulkUpload, RemindersPanel } from './PmsTools';
+import { BulkUploadButton } from '../common/BulkUpload';
 import { pmsService, CompetencyInput, CycleInput, KpiInput, TemplateInput } from '../../services/pmsService';
 import { Competency, CycleEligibility, KpiLibraryItem, PmsCycle, PmsTemplate, Question360 } from '../../types/pms';
 import { employeeService } from '../../services/employeeService';
@@ -20,7 +21,8 @@ const DEFAULT_ELIGIBILITY: CycleEligibility = {
 };
 import { ReasonDialog } from './GoalSheetView';
 
-const GRADE_OPTIONS = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8'];
+/** Used only until grades are set up in Departments & Org. */
+const FALLBACK_GRADES = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8'].map((code) => ({ code, name: '' }));
 
 const inputCls = 'mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white focus:outline-none focus:ring-1 focus:ring-primary/25';
 const labelCls = 'block text-xs font-semibold text-slate-700';
@@ -454,6 +456,13 @@ const TemplateForm: React.FC<{ template?: PmsTemplate; onClose: () => void; onSa
   );
   const [error, setError] = useState<string | null>(null);
   const total = form.kpiWeight + form.competencyWeight + form.feedback360Weight;
+  const [gradeOptions, setGradeOptions] = useState<{ code: string; name: string }[]>(FALLBACK_GRADES);
+  useEffect(() => {
+    employeeService
+      .getGrades()
+      .then((r) => r.grades.length && setGradeOptions(r.grades.map((g) => ({ code: g.code, name: g.name }))))
+      .catch(() => undefined);
+  }, []);
   const toggleGrade = (g: string) =>
     setForm({ ...form, grades: form.grades.includes(g) ? form.grades.filter((x) => x !== g) : [...form.grades, g].sort() });
 
@@ -476,16 +485,18 @@ const TemplateForm: React.FC<{ template?: PmsTemplate; onClose: () => void; onSa
           <input id="tp-name" required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={inputCls} placeholder="e.g. Senior leadership" />
         </div>
         <div>
-          <p className={labelCls}>Grades (designation bands)</p>
+          <p className={labelCls}>Grades</p>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {GRADE_OPTIONS.map((g) => (
+            {gradeOptions.map((g) => (
               <button
-                key={g}
+                key={g.code}
                 type="button"
-                onClick={() => toggleGrade(g)}
-                className={`px-3 py-1 rounded-lg text-xs font-bold border cursor-pointer ${form.grades.includes(g) ? 'bg-primary text-white border-primary' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+                title={g.name}
+                onClick={() => toggleGrade(g.code)}
+                className={`px-3 py-1 rounded-lg text-xs font-bold border cursor-pointer ${form.grades.includes(g.code) ? 'bg-primary text-white border-primary' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}
               >
-                {g}
+                {g.code}
+                {g.name && <span className="font-normal opacity-80"> · {g.name}</span>}
               </button>
             ))}
           </div>
@@ -653,7 +664,7 @@ const KpiLibraryPanel: React.FC = () => {
   const shown = items.filter((k) => dept === 'ALL' || k.department === dept);
   return (
     <div className="space-y-4">
-      <SectionHeader title="KPI library" hint="Master list of KRAs and KPIs that managers and employees pick from." action={<AddButton label="Add KPI" onClick={() => setForm({})} />} />
+      <SectionHeader title="KPI library" hint="Master list of KRAs and KPIs that managers and employees pick from." action={<span className="inline-flex gap-2"><BulkUploadButton small kind="kpi-library" title="KPI library" description="Add many KRAs and KPIs at once. A KPI already in the library for the same department is refused." onDone={load} /><AddButton label="Add KPI" onClick={() => setForm({})} /></span>} />
       <div className="flex flex-wrap gap-1.5">
         {['ALL', ...departments].map((d) => (
           <button key={d} type="button" onClick={() => setDept(d)} className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${dept === d ? 'bg-primary text-white border-primary' : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'}`}>
@@ -771,7 +782,7 @@ const CompetenciesPanel: React.FC = () => {
   }, []);
   return (
     <div className="space-y-4">
-      <SectionHeader title="Competencies" hint="Rated 1–5 by the manager at year end and in 360° feedback." action={<AddButton label="Add competency" onClick={() => setForm({})} />} />
+      <SectionHeader title="Competencies" hint="Rated 1–5 by the manager at year end and in 360° feedback." action={<span className="inline-flex gap-2"><BulkUploadButton small kind="competencies" title="Competencies" description="Add many competencies at once. Names must be unique." onDone={load} /><AddButton label="Add competency" onClick={() => setForm({})} /></span>} />
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {items.map((c, i) => (
           <div key={c._id} className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 flex items-start justify-between gap-2">

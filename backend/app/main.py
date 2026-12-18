@@ -22,6 +22,9 @@ from app.routes import (
     attendance_mgmt,
     auth,
     benefits,
+    bulk_upload,
+    manager_transfer,
+    pay_schedules,
     common,
     documents,
     employees,
@@ -49,6 +52,21 @@ from app.routes import (
 )
 
 
+async def policy_review_loop() -> None:
+    """Long-running servers only, every 6 hours: policy review reminders and scheduled reports that are due."""
+    from app.routes.reports import run_due_schedules
+    from app.utils.policy_reviews import run_review_reminders
+    while True:
+        await asyncio.sleep(90)
+        for name, job in (("policy review reminders", run_review_reminders), ("scheduled reports", run_due_schedules)):
+            try:
+                async with persistence.request_scope():
+                    await job()
+            except Exception as err:  # noqa: BLE001 - never kill the loop
+                print(f"[jobs] {name} run failed:", err)
+        await asyncio.sleep(6 * 3600 - 90)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     # On Vercel this may not run at all; persistence also connects lazily on the first request.
@@ -57,9 +75,11 @@ async def lifespan(_: FastAPI):
     # calls /api/performance/reminders/cron instead (see vercel.json).
     reminders = None if IS_VERCEL else asyncio.get_running_loop().create_task(performance_ops.reminder_loop())
     portal_work = None if IS_VERCEL else asyncio.get_running_loop().create_task(job_portal_worker.loop())
+    # Yearly policy review reminders to HR (a week and a day before); Vercel Cron on Vercel.
+    policy_reviews = None if IS_VERCEL else asyncio.get_running_loop().create_task(policy_review_loop())
     print(f"[RHYA HRMS] Server running on http://0.0.0.0:{PORT}")
     yield
-    for task in (reminders, portal_work):
+    for task in (reminders, portal_work, policy_reviews):
         if task:
             task.cancel()
     print("[RHYA HRMS] Shutting down, saving data...")
@@ -119,7 +139,7 @@ app.add_middleware(RequestPathMiddleware)
 # ------------------------------------------------------------------ routes
 
 for module in (auth, employees, exits, organization, onboarding, documents, attendance_mgmt, attendance, leave, finance, benefits, assets, helpdesk, reports, admin,
-               payroll, payroll_calculators, salary_controls, performance, performance_feedback, performance_appraisal, performance_ops, policies, rbac, recruitment, job_portals, operations, tax_declarations, feeds):
+               payroll, payroll_calculators, salary_controls, bulk_upload, manager_transfer, pay_schedules, performance, performance_feedback, performance_appraisal, performance_ops, policies, rbac, recruitment, job_portals, operations, tax_declarations, feeds):
     app.include_router(module.router, prefix="/api")
 
 

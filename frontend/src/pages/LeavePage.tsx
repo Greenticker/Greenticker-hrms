@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { leaveService, BalanceRow, LeaveRequestItem, LeaveSettings, LeaveType, YearEndRow, ApplyInput } from '../services/leaveService';
 import { employeeService } from '../services/employeeService';
+import { BulkUploadButton } from '../components/common/BulkUpload';
 import { Employee } from '../types/employee';
 import { apiErrorMessages, canWriteMaster, isReadOnlyRole } from '../utils/access';
 import { ChevronLeft, ChevronRight, Lock, Plus, Settings2, Users, X } from 'lucide-react';
@@ -238,7 +239,26 @@ export const LeavePage: React.FC = () => {
 
       {tab === 'mine' && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+            {(() => {
+              // Days brought into this year by the last year-end run; already part of each type's total below
+              const carried = balances.filter((b) => b.paid && b.carriedForward > 0);
+              const days = carried.reduce((sum, b) => sum + b.carriedForward, 0);
+              return (
+                <div className="bg-primary/5 p-4 rounded-xl border border-primary/20">
+                  <p className="text-[11px] font-semibold text-primary">Opening Balance</p>
+                  <p className="text-2xl font-black text-slate-900 font-mono mt-1">{days}</p>
+                  <p className="text-[10px] text-slate-500">
+                    {days ? 'days carried forward from last year' : 'no days carried forward from last year'}
+                  </p>
+                  {carried.length > 0 && (
+                    <p className="text-[10px] text-slate-500 font-semibold mt-0.5">
+                      {carried.map((b) => `${b.name} ${b.carriedForward}`).join(' · ')}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
             {balances.map((b) => (
               <div key={b.code} className="bg-white p-4 rounded-xl border border-slate-200">
                 <p className="text-[11px] font-semibold text-slate-500">{b.name}</p>
@@ -557,7 +577,12 @@ const LeaveSettingsPanel: React.FC<{
       {canEdit && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">
-            <h3 className="text-sm font-bold text-slate-900">Adjust an employee's balance</h3>
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <h3 className="text-sm font-bold text-slate-900">Adjust an employee's balance</h3>
+              <BulkUploadButton small kind="leave-balances" title="Leave balance adjustments"
+                description="Opening balances or corrections for many employees at once. Each row adds (or with a minus sign, removes) days from one leave type and notifies the employee."
+                onDone={onSaved} />
+            </div>
             <p className="text-slate-500">Logged with your name and reason. You cannot adjust your own balance.</p>
             <select value={adjust.employeeId} onChange={(e) => setAdjust({ ...adjust, employeeId: e.target.value })} aria-label="Employee" className={inputCls}>
               <option value="">Select employee...</option>

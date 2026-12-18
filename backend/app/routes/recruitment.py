@@ -608,15 +608,7 @@ async def _check_resume(upload) -> None:
         raise ApiError(400, "Resume must be 4 MB or smaller.")
 
 
-@router.post("/recruitment/candidates")
-async def add_candidate(request: Request, user: dict = Depends(require_auth)):
-    if not _is_recruiter(user):
-        raise ApiError(403, "Only HR can add candidates.")
-    body, files = await read_fields_and_files(request)
-    upload = (files.get("resume") or [None])[0]
-    if upload is not None:
-        await _check_resume(upload)
-
+def check_candidate(body: dict) -> dict:
     errors = []
     job = modules_store.jobOpenings.get(js_str(body.get("jobId") or ""))
     full_name = s(body.get("fullName") or "").strip()
@@ -640,9 +632,7 @@ async def add_candidate(request: Request, user: dict = Depends(require_auth)):
     if dup:
         raise _duplicate_error(dup)
 
-    cand_id = f"cand_{now_ms()}_{rand_int(1000)}"
-    cand = {
-        "_id": cand_id,
+    return {
         "jobId": job["_id"],
         "jobTitle": job.get("title"),
         "fullName": full_name,
@@ -653,19 +643,32 @@ async def add_candidate(request: Request, user: dict = Depends(require_auth)):
         "currentCtc": num(body.get("currentCtc")) if truthy(body.get("currentCtc")) else None,
         "noticePeriodDays": num(body.get("noticePeriodDays")) if truthy(body.get("noticePeriodDays")) else None,
         "notes": _opt_trim(body.get("notes")),
-        "source": "RESUME_UPLOAD" if upload is not None else "MANUAL",
-        "stage": "APPLIED",
-        "rating": 0,
-        "appliedDate": today_str(),
-        "addedBy": _name(user),
     }
+
+
+def save_candidate(user: dict, fields: dict, source: str = "MANUAL") -> dict:
+    cand_id = f"cand_{now_ms()}_{rand_int(1000000)}"
+    cand = {"_id": cand_id, **{k: v for k, v in fields.items() if v is not None}, "source": source, "stage": "APPLIED",
+            "rating": 0, "appliedDate": today_str(), "addedBy": _name(user)}
+    modules_store.jobCandidates[cand_id] = cand
+    audit(user, "CANDIDATE_ADDED", "RECRUITMENT", "Candidate", cand_id,
+          {"candidate": cand["fullName"], "job": cand.get("jobTitle"), "source": source})
+    return cand
+
+
+@router.post("/recruitment/candidates")
+async def add_candidate(request: Request, user: dict = Depends(require_auth)):
+    if not _is_recruiter(user):
+        raise ApiError(403, "Only HR can add candidates.")
+    body, files = await read_fields_and_files(request)
+    upload = (files.get("resume") or [None])[0]
+    if upload is not None:
+        await _check_resume(upload)
+    fields = check_candidate(body)
     if upload is not None:
         saved = await save_upload(upload, RESUMES, MAX_RESUME_BYTES, lower_ext=True)
-        cand["resumeStoredFileName"] = saved["storedFileName"]
-        cand["resumeFileName"] = upload.filename
-    cand = {k: v for k, v in cand.items() if v is not None}
-    modules_store.jobCandidates[cand_id] = cand
-    audit(user, "CANDIDATE_ADDED", "RECRUITMENT", "Candidate", cand_id, {"candidate": full_name, "job": job.get("title"), "source": cand["source"]})
+        fields.update(resumeStoredFileName=saved["storedFileName"], resumeFileName=upload.filename)
+    cand = save_candidate(user, fields, "RESUME_UPLOAD" if upload is not None else "MANUAL")
     return JSONResponse({"success": True, "candidate": _present_candidate(user, cand)}, status_code=201)
 
 

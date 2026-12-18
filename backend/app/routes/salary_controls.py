@@ -9,7 +9,7 @@ from app.routes.payroll import CHECKER, MAKER, READ_ALL, _month, _month_name, _r
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, now_iso, today_str
-from app.utils.salary_controls import HOLD, STOP, add_control, adopt_hold_inputs, held_slips
+from app.utils.salary_controls import HOLD, NO_BANK, STOP, add_control, adopt_hold_inputs, bank_ready, held_slips
 from app.utils.workflow import actor_name, employee_name, my_employee_id, notify_employee, payroll_month_locked
 
 router = APIRouter()
@@ -98,18 +98,24 @@ async def release_hold(control_id: str, request: Request, user: dict = Depends(r
     reference = js_str((await read_body(request)).get("reference") or "").strip()
     slips = held_slips(c)
     late = [p for p in slips if _run(p["month"]).get("status") == "PAID"]
+    # Without a verified bank account the salary is not marked as paid: it waits in the payroll run like any unpaid salary
+    no_bank = [p for p in late if (p.get("netSalary") or 0) > 0 and not bank_ready(db_store.employees.get(c["employeeId"]))]
+    late = [p for p in late if p not in no_bank]
     amount = round(sum(max(0, p.get("netSalary") or 0) for p in late), 2)
     if amount and not reference:
         raise ApiError(400, "Give the bank payment or UTR reference for the salary that was held back.")
     for p in slips:
         p["onHold"] = False
+    for p in no_bank:
+        p["unpaidReason"] = NO_BANK
     for p in late:
         p.update({"status": "PAID", "payDate": today_str(), "transactionId": reference, "releasedBy": actor_name(user), "paidAfterHold": True})
         notify_employee(p["employeeId"], "Salary credited", f"Your salary for {_month_name(p['month'])} has been released.", "PAYROLL")
     c.update({"status": "RELEASED", "endedBy": actor_name(user), "endedAt": now_iso(), "paymentReference": reference or None, "paidAmount": amount,
-              "paidMonths": [p["month"] for p in late]})
+              "paidMonths": [p["month"] for p in late], "unpaidNoBankMonths": [p["month"] for p in no_bank]})
     audit(user, "SALARY_HOLD_RELEASED", "PAYROLL", "SalaryControl", control_id,
-          {"employeeId": c["employeeId"], "paidMonths": c["paidMonths"], "amount": amount, "reference": reference})
+          {"employeeId": c["employeeId"], "paidMonths": c["paidMonths"], "amount": amount, "reference": reference,
+           "notPaidNoBank": c["unpaidNoBankMonths"]})
     return {"control": _view(c)}
 
 

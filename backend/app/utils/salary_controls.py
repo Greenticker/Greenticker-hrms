@@ -14,6 +14,18 @@ from app.stores.modules_store import modules_store
 from app.utils.jsutil import now_iso, now_ms, rand_base36
 
 HOLD, STOP = "HOLD", "STOP"
+# A salary is never marked as paid for someone without a verified bank account: at release the payslip
+# stays APPROVED with this reason, and is paid on its own once the account is verified.
+NO_BANK = "NO_BANK_ACCOUNT"
+
+
+def bank_ready(emp: Optional[dict]) -> bool:
+    bank = (emp or {}).get("bankInfo") or {}
+    return bool(bank.get("accountNumber") and bank.get("ifsc"))
+
+
+def awaiting_bank(slip: dict) -> bool:
+    return slip.get("unpaidReason") == NO_BANK and slip.get("status") != "PAID"
 
 
 def covers(c: dict, month: str) -> bool:

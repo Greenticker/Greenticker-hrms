@@ -3,6 +3,7 @@ import { request, api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { apiErrorMessages, canWriteMaster, isReadOnlyRole } from '../../utils/access';
 import { Lock, Unlock, Upload, X } from 'lucide-react';
+import { BulkUploadButton } from '../common/BulkUpload';
 
 /**
  * Attendance requests (regularization / overtime / comp-off), manager approvals, the month
@@ -279,7 +280,6 @@ const HrTools: React.FC<{ role: string; flash: (t: string, ok?: boolean) => void
   const [devices, setDevices] = useState<any[]>([]);
   const [settings, setSettings] = useState<any>(null);
   const [lockMonth, setLockMonth] = useState(thisMonth());
-  const [uploadResult, setUploadResult] = useState<any>(null);
   const [newKey, setNewKey] = useState<string | null>(null);
   const load = () => {
     request<{ locks: any[] }>('/attendance/locks').then((r) => setLocks(r.locks)).catch(() => {});
@@ -319,33 +319,15 @@ const HrTools: React.FC<{ role: string; flash: (t: string, ok?: boolean) => void
         ))}
       </section>
 
-      {canEdit && (
+      {canWriteMaster(role) && (
         <section className="border border-slate-200 rounded-xl p-4 space-y-2">
-          <h4 className="font-bold text-slate-900">Bulk attendance upload</h4>
-          <p className="text-slate-500">CSV columns: employeeCode,date,checkInTime,checkOutTime,status. Valid rows are saved; rows with errors are listed.</p>
-          <input
-            type="file"
-            accept=".csv"
-            aria-label="Attendance CSV"
-            onChange={async (e) => {
-              const f = e.target.files?.[0];
-              if (!f) return;
-              const fd = new FormData();
-              fd.append('file', f);
-              try {
-                setUploadResult(await api.upload('/attendance/bulk-upload', fd));
-              } catch (err: any) {
-                flash(err.message, false);
-              }
-            }}
-            className="text-xs file:mr-2 file:px-2.5 file:py-1.5 file:rounded-lg file:border-0 file:bg-primary file:text-white"
-          />
-          {uploadResult && (
-            <div>
-              <p className="font-semibold">{uploadResult.summary.saved} saved, {uploadResult.summary.failed} failed</p>
-              <ul className="list-disc pl-4 text-rose-700">{uploadResult.results.filter((r: any) => r.status === 'FAILED').map((r: any) => <li key={r.row}>Row {r.row}: {r.errors.join(' ')}</li>)}</ul>
-            </div>
-          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="font-bold text-slate-900">Bulk attendance upload</h4>
+            <BulkUploadButton small kind="attendance" title="Attendance"
+              description="One row per employee per day with check-in and check-out times (or ABSENT). An existing record for that day is replaced; late marks and hours follow the employee's shift. Locked months are refused."
+              onDone={load} />
+          </div>
+          <p className="text-slate-500">For days missed by the biometric devices or attendance kept outside the system. Download the Excel template from the upload window; valid rows are saved and rows with errors are listed.</p>
         </section>
       )}
 

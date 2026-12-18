@@ -3,6 +3,8 @@
   "crons": [
     { "path": "/api/performance/reminders/cron", "schedule": "30 3 * * *" },
     { "path": "/api/exits/cron", "schedule": "45 18 * * *" },
+    { "path": "/api/policies/review-reminders/cron", "schedule": "0 4 * * *" },
+    { "path": "/api/reports-schedules/cron", "schedule": "30 1 * * *" },
     { "path": "/api/job-portals/cron", "schedule": "* * * * *" }
   ]
 }

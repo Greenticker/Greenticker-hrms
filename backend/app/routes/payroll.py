@@ -31,7 +31,7 @@ from app.utils.jsutil import clean_num, js_str, now_iso, now_ms, num, rand_base3
 from app.utils.payroll_engine import (
     DEFAULT_STATUTORY, compute_payslip, employment_window, fy_of, payroll_settings, state_of, validate_structure,
 )
-from app.utils.salary_controls import HOLD, STOP, adopt_hold_inputs, control_for, slip_held, stopped_ids
+from app.utils.salary_controls import HOLD, NO_BANK, STOP, adopt_hold_inputs, awaiting_bank, bank_ready, control_for, slip_held, stopped_ids
 from app.utils.salary_revisions import apply_due_revisions, salary_for_month
 from app.utils.salary_structure import compute_salary_structure
 from app.utils.statutory_files import esic_rows, pf_rows
@@ -351,7 +351,7 @@ async def list_revisions(status: Optional[str] = None, user: dict = Depends(requ
     return {"revisions": rows}
 
 
-def _propose(user: dict, emp_id: str, new_salary, effective, reason: str) -> dict:
+def check_revision(user: dict, emp_id: str, new_salary, effective, reason: str) -> dict:
     emp = db_store.employees.get(emp_id)
     if not emp:
         raise ApiError(404, "Employee not found.")
@@ -368,6 +368,12 @@ def _propose(user: dict, emp_id: str, new_salary, effective, reason: str) -> dic
         raise ApiError(400, "Give the reason for the revision.")
     if any(r.get("status") == "PENDING_APPROVAL" for r in emp.get("salaryRevisions") or []):
         raise ApiError(409, f"{employee_name(emp_id)} already has a revision waiting for approval.")
+    return {"employeeId": emp_id, "newSalary": new_salary, "effectiveFrom": effective, "reason": reason}
+
+
+def save_revision(user: dict, fields: dict) -> dict:
+    emp_id, new_salary, effective, reason = (fields[k] for k in ("employeeId", "newSalary", "effectiveFrom", "reason"))
+    emp = db_store.employees[emp_id]
     rev = {"_id": f"rev_{now_ms()}_{rand_base36(4)}", "effectiveFrom": effective, "oldSalary": salary_for_month(emp, effective[:7]),
            "newSalary": new_salary, "status": "PENDING_APPROVAL", "source": "PAYROLL", "reason": reason,
            "proposedBy": actor_name(user), "proposedByUserId": user["_id"], "proposedAt": now_iso()}
@@ -376,6 +382,10 @@ def _propose(user: dict, emp_id: str, new_salary, effective, reason: str) -> dic
           {"employeeCode": emp.get("employeeCode"), "effectiveFrom": effective, "reason": reason,
            "changes": [{"field": "annualSalary", "oldValue": rev["oldSalary"], "newValue": new_salary}]})
     return rev
+
+
+def _propose(user: dict, emp_id: str, new_salary, effective, reason: str) -> dict:
+    return save_revision(user, check_revision(user, emp_id, new_salary, effective, reason))
 
 
 @router.post("/payroll/salary-revisions")
@@ -439,6 +449,8 @@ async def decide_revision(employee_id: str, revision_id: str, request: Request, 
 @router.get("/payroll/inputs")
 async def list_inputs(month: str, user: dict = Depends(require_role(*READ_ALL))):
     month = _month(month)
+    from app.utils.pay_schedules import sync_schedules
+    sync_schedules(month)
     rows = [{**r, "employeeName": employee_name(r["employeeId"])} for r in modules_store.payrollInputs.values()
             if r.get("month") == month and r.get("status") != "CANCELLED"]
     return {"month": month, "locked": payroll_month_locked(month), "inputs": sorted(rows, key=lambda r: (r["employeeName"], r["kind"])),
@@ -446,9 +458,7 @@ async def list_inputs(month: str, user: dict = Depends(require_role(*READ_ALL)))
             "manualKinds": MANUAL_INPUT_KINDS, "categories": PAYROLL_INPUT_CATEGORIES}
 
 
-@router.post("/payroll/inputs")
-async def add_input(request: Request, user: dict = Depends(require_role(*MAKER))):
-    b = await read_body(request)
+def check_input(user: dict, b: dict) -> dict:
     month = _month(b.get("month"))
     emp_id = b.get("employeeId")
     if emp_id not in db_store.employees:
@@ -467,10 +477,22 @@ async def add_input(request: Request, user: dict = Depends(require_role(*MAKER))
     from app.utils.workflow import PAYROLL_SPECIAL_KINDS
     if amount < 0 or (amount == 0 and kind not in PAYROLL_SPECIAL_KINDS):
         raise ApiError(400, "Amount must be above zero.")
+    if payroll_month_locked(month):
+        raise ApiError(409, f"Payroll for {month} is locked; this change has to go into a later month.")
     label = js_str(b.get("label") or "").strip() or PAYROLL_INPUT_KINDS[kind][0]
-    row = add_payroll_input(emp_id, month, kind, amount=amount, source="MANUAL", source_id=f"manual_{now_ms()}_{rand_base36(4)}", label=label, by=user)
-    audit(user, "PAYROLL_INPUT_ADDED", "PAYROLL", "PayrollInput", row["_id"], {"employeeId": emp_id, "month": month, "kind": kind, "amount": amount})
-    return {"input": row}
+    return {"employeeId": emp_id, "month": month, "kind": kind, "amount": amount, "label": label}
+
+
+def save_input(user: dict, fields: dict) -> dict:
+    row = add_payroll_input(fields["employeeId"], fields["month"], fields["kind"], amount=fields["amount"], source="MANUAL",
+                            source_id=f"manual_{now_ms()}_{rand_base36(4)}", label=fields["label"], by=user)
+    audit(user, "PAYROLL_INPUT_ADDED", "PAYROLL", "PayrollInput", row["_id"], {k: fields[k] for k in ("employeeId", "month", "kind", "amount")})
+    return row
+
+
+@router.post("/payroll/inputs")
+async def add_input(request: Request, user: dict = Depends(require_role(*MAKER))):
+    return {"input": save_input(user, check_input(user, await read_body(request)))}
 
 
 @router.delete("/payroll/inputs/{input_id}")
@@ -560,7 +582,7 @@ def _build(month: str, user: dict) -> tuple:
         elif slip["netSalary"] == 0:
             add("ZERO_NET", "Net pay is zero.")
         if not (emp.get("bankInfo") or {}).get("accountNumber"):
-            add("MISSING_BANK", "No verified bank account; salary cannot be paid by transfer.")
+            add("MISSING_BANK", "No verified bank account: the salary will not be paid at release, only once an account is verified.")
         if not (emp.get("statutory") or {}).get("panNumber"):
             add("MISSING_PAN", "No PAN on record; TDS has to be at 20% under section 206AA.")
         if settings["statutory"]["pf"].get("enabled") and not (emp.get("statutory") or {}).get("uanNumber"):
@@ -755,7 +777,13 @@ async def register(month: str, user: dict = Depends(require_auth)):
         return {"month": month, "summaryOnly": True, "departments": list(by_dept.values())}
     if user.get("role") not in READ_ALL:
         raise ApiError(403, "Access denied: the payroll register is for HR, Finance and Auditors.")
+    unpaid = [{"slipId": p["_id"], "employeeId": p["employeeId"], "employeeName": p.get("employeeName"), "employeeCode": p.get("employeeCode"),
+               "netSalary": p.get("netSalary"), "bankReady": bank_ready(db_store.employees.get(p["employeeId"])),
+               "released": p.get("unpaidReason") == NO_BANK}
+              for p in slips if p.get("status") == "APPROVED" and not slip_held(p) and (p.get("netSalary") or 0) > 0
+              and (awaiting_bank(p) or not bank_ready(db_store.employees.get(p["employeeId"])))]
     return {"month": month, "run": _run(month), "rows": sorted(slips, key=lambda p: p.get("employeeCode") or ""),
+            "unpaid": sorted(unpaid, key=lambda u: u.get("employeeCode") or ""),
             "totals": {k: round(sum(p.get(k) or 0 for p in slips), 2) for k in ("grossSalary", "totalDeductions", "netSalary", "tds", "providentFund")}}
 
 
@@ -772,7 +800,7 @@ async def bank_advice(month: str, user: dict = Depends(require_role(*CHECKER))):
     payroll_net = 0.0
     for p in _approved(month):
         payroll_net += max(0.0, p["netSalary"])
-        if slip_held(p) or p.get("paidAfterHold"):
+        if slip_held(p) or p.get("paidAfterHold") or p.get("paidSeparately") or awaiting_bank(p):
             kept_back.append(p)
             continue
         emp = db_store.employees.get(p["employeeId"]) or {}
@@ -791,7 +819,8 @@ async def bank_advice(month: str, user: dict = Depends(require_role(*CHECKER))):
     if skipped:
         w.writerow(["HELD - no verified bank account", "", "", "", "", f"{held:.2f}", f"{len(skipped)} employees", " ".join(s for s in skipped if s)])
     for label, rows in (("SALARY ON HOLD - do not pay", [p for p in kept_back if slip_held(p)]),
-                        ("PAID SEPARATELY after a hold", [p for p in kept_back if not slip_held(p)])):
+                        ("NOT PAID at release - no verified bank account", [p for p in kept_back if not slip_held(p) and awaiting_bank(p)]),
+                        ("PAID SEPARATELY", [p for p in kept_back if not slip_held(p) and not awaiting_bank(p)])):
         if rows:
             amount = sum(max(0.0, p["netSalary"]) for p in rows)
             held += amount
@@ -819,16 +848,55 @@ async def release_payment(request: Request, user: dict = Depends(require_role(*C
     paying = [p for p in slips if not slip_held(p)]
     if not paying:
         raise ApiError(400, "Every salary in this month is on hold, so there is nothing to release.")
+    no_bank = [p for p in paying if (p.get("netSalary") or 0) > 0 and not bank_ready(db_store.employees.get(p["employeeId"]))]
+    paying = [p for p in paying if p not in no_bank]
+    if not paying:
+        raise ApiError(400, "None of the salaries can be released: they are on hold or the employees have no verified bank account.")
     held_net = round(sum(max(0.0, p["netSalary"]) for p in held), 2)
+    unpaid_net = round(sum(p["netSalary"] for p in no_bank), 2)
     for p in paying:
         p.update({"status": "PAID", "payDate": today_str(), "transactionId": reference, "releasedBy": actor_name(user)})
         notify_employee(p["employeeId"], "Salary credited", f"Your salary for {_month_name(month)} has been released.", "PAYROLL")
+    for p in no_bank:
+        p["unpaidReason"] = NO_BANK
+        notify_employee(p["employeeId"], "Salary not paid: bank account needed",
+                        f"Your salary for {_month_name(month)} could not be paid because there is no verified bank account on your profile. "
+                        "Add your bank details from My Profile; it is paid once HR verifies them.", "PAYROLL")
     run.update({"status": "PAID", "releasedBy": actor_name(user), "releasedAt": now_iso(), "paymentReference": reference,
-                "heldCount": len(held), "heldNet": held_net})
+                "heldCount": len(held), "heldNet": held_net, "unpaidCount": len(no_bank), "unpaidNet": unpaid_net})
     run.setdefault("history", []).append({"action": "PAYMENT_RELEASED", "by": actor_name(user), "at": now_iso(), "reference": reference})
-    audit(user, "PAYROLL_PAYMENT_RELEASED", "PAYROLL", "PayrollRun", month, {"reference": reference, "paid": len(paying), "onHold": len(held), "onHoldNet": held_net})
+    audit(user, "PAYROLL_PAYMENT_RELEASED", "PAYROLL", "PayrollRun", month, {
+        "reference": reference, "paid": len(paying), "onHold": len(held), "onHoldNet": held_net,
+        "notPaidNoBank": [p.get("employeeCode") for p in no_bank], "notPaidNoBankNet": unpaid_net})
     return {"success": True, "run": run,
-            "message": f"{len(paying)} salaries released." + (f" {len(held)} on hold (₹{held_net:,.0f}) not paid." if held else "")}
+            "message": f"{len(paying)} salaries released." + (f" {len(held)} on hold (₹{held_net:,.0f}) not paid." if held else "")
+            + (f" {len(no_bank)} not paid (₹{unpaid_net:,.0f}): no verified bank account." if no_bank else "")}
+
+
+@router.post("/payroll/payslips/{slip_id}/pay")
+async def pay_unpaid_salary(slip_id: str, request: Request, user: dict = Depends(require_role(*CHECKER))):
+    """Pay a salary that was left unpaid at release because there was no verified bank account."""
+    p = modules_store.payslips.get(slip_id)
+    if not p or not awaiting_bank(p):
+        raise ApiError(404, "There is no unpaid salary waiting for a bank account on this payslip.")
+    if p["employeeId"] == my_employee_id(user):
+        raise ApiError(403, "You cannot record the payment of your own salary.")
+    if slip_held(p):
+        raise ApiError(400, "This salary is on hold. Release the hold first.")
+    emp = db_store.employees.get(p["employeeId"])
+    if not bank_ready(emp):
+        raise ApiError(400, f"{p.get('employeeName')} still has no verified bank account. Verify their bank details first.")
+    reference = js_str((await read_body(request)).get("reference") or "").strip()
+    if not reference:
+        raise ApiError(400, "Give the bank payment or UTR reference.")
+    account = emp["bankInfo"]["accountNumber"]
+    p.pop("unpaidReason", None)
+    p.update({"status": "PAID", "payDate": today_str(), "transactionId": reference, "releasedBy": actor_name(user),
+              "paidSeparately": True, "paidToAccount": f"XXXX{account[-4:]}"})
+    notify_employee(p["employeeId"], "Salary credited", f"Your salary for {_month_name(p['month'])} has been paid to your bank account.", "PAYROLL")
+    audit(user, "PAYROLL_UNPAID_SALARY_PAID", "PAYROLL", "Payslip", slip_id,
+          {"employeeCode": p.get("employeeCode"), "month": p["month"], "net": p.get("netSalary"), "reference": reference})
+    return {"payslip": p, "message": f"{p.get('employeeName')}'s salary for {_month_name(p['month'])} is recorded as paid."}
 
 
 @router.get("/payroll/statutory/{kind}")

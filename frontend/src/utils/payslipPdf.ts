@@ -157,3 +157,77 @@ export function payslipPdf(p: PayslipFull, password?: string, template: 'CLASSIC
   else payslipPdfClassic(doc, p);
   doc.save(`payslip_${p.employeeCode}_${p.month}.pdf`);
 }
+
+/** Financial-year period of a payroll month: FY "2026-27" and quarter 1-4 (April-June is Q1). */
+export const fyPeriodOf = (month: string) => {
+  const [y, m] = month.split('-').map(Number);
+  const start = m >= 4 ? y : y - 1;
+  return { fy: `${start}-${String(start + 1).slice(-2)}`, quarter: Math.floor(((m + 8) % 12) / 3) + 1 };
+};
+
+/**
+ * Quarterly or yearly salary slip: a statement page for the period (month by month, totals and
+ * component totals), followed by every month's payslip. One file, protected like a single payslip.
+ */
+export function periodPayslipPdf(slips: PayslipFull[], label: string, fileTag: string, password?: string, template: 'CLASSIC' | 'DETAILED' = 'CLASSIC') {
+  const list = [...slips].sort((a, b) => a.month.localeCompare(b.month));
+  if (!list.length) return;
+  const first = list[list.length - 1];
+  const doc = password
+    ? new jsPDF({ encryption: { userPassword: password, ownerPassword: `${password}#owner`, userPermissions: ['print'] } })
+    : new jsPDF();
+  const sum = (f: (p: PayslipFull) => number) => list.reduce((t, p) => t + (Number(f(p)) || 0), 0);
+  const byName = (lines: (p: PayslipFull) => { name: string; amount: number }[]) => {
+    const out = new Map<string, number>();
+    list.forEach((p) => lines(p).forEach((l) => out.set(l.name, (out.get(l.name) || 0) + (Number(l.amount) || 0))));
+    return [...out.entries()].filter(([, v]) => v);
+  };
+
+  doc.setFontSize(13);
+  doc.text(`Salary statement: ${label}`, 105, 16, { align: 'center' });
+  autoTable(doc, {
+    startY: 22, theme: 'grid', styles: { fontSize: 8, cellPadding: 1.5 },
+    body: [
+      [`Name: ${first.employeeName}`, `Employee No: ${first.employeeCode}`],
+      [`Designation: ${first.designation || ''}`, `Department: ${first.department || ''}`],
+      [`PAN Number: ${first.panNumber || ''}`, `Months in this statement: ${list.length}`],
+    ],
+  });
+  let y = (doc as any).lastAutoTable.finalY + 6;
+  autoTable(doc, {
+    startY: y, theme: 'grid', styles: { fontSize: 8, cellPadding: 1.5 }, headStyles: { fillColor: [30, 58, 138] },
+    head: [['Month', 'Paid days', 'Gross pay', 'Deductions', 'Net pay']],
+    body: list.map((p) => [p.monthName, `${p.workedDays ?? ''}${p.daysInMonth ? ` / ${p.daysInMonth}` : ''}`, fmt(p.grossSalary), fmt(p.totalDeductions), fmt(p.netSalary)]),
+    foot: [['Total', '', fmt(sum((p) => p.grossSalary)), fmt(sum((p) => p.totalDeductions)), fmt(sum((p) => p.netSalary))]],
+    footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+    columnStyles: { 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } },
+  });
+  y = (doc as any).lastAutoTable.finalY + 6;
+  const earn = byName(earningsOf);
+  const ded = byName(deductionsOf);
+  const rows = Array.from({ length: Math.max(earn.length, ded.length) }, (_, i) => [
+    earn[i]?.[0] || '', earn[i] ? fmt(earn[i][1]) : '', ded[i]?.[0] || '', ded[i] ? fmt(ded[i][1]) : '',
+  ]);
+  autoTable(doc, {
+    startY: y, theme: 'grid', styles: { fontSize: 8, cellPadding: 1.5 }, headStyles: { fillColor: [30, 58, 138] },
+    head: [['Earnings (period total)', 'Amount', 'Deductions (period total)', 'Amount']],
+    body: rows,
+    columnStyles: { 1: { halign: 'right' }, 3: { halign: 'right' } },
+  });
+  y = (doc as any).lastAutoTable.finalY + 8;
+  const employer = byName((p) => p.employerContributions || []);
+  doc.setFontSize(8.5);
+  if (employer.length) {
+    doc.text(`Paid by the employer on top: ${employer.map(([n, v]) => `${n} ${fmt(v)}`).join(', ')}`, 14, y, { maxWidth: 182 });
+    y += 8;
+  }
+  doc.text(`Net pay for the period in words: ${amountInWords(sum((p) => p.netSalary))}`, 14, y, { maxWidth: 182 });
+  doc.text('The monthly payslips follow on the next pages. *System generated; no signature required.', 14, y + 7);
+
+  list.forEach((p) => {
+    doc.addPage();
+    if (template === 'DETAILED') payslipPdfDetailed(doc, p);
+    else payslipPdfClassic(doc, p);
+  });
+  doc.save(`payslips_${first.employeeCode}_${fileTag}.pdf`);
+}

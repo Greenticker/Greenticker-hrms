@@ -84,6 +84,7 @@ BINDINGS = [
     _map("payrollInputs", lambda: modules_store.payrollInputs),
     _map("payrollLocks", lambda: modules_store.payrollLocks),
     _map("salaryControls", lambda: modules_store.salaryControls),
+    _map("paySchedules", lambda: modules_store.paySchedules),
     _map("attendanceSettings", lambda: modules_store.attendanceSettings),
     _map("attendanceRequests", lambda: modules_store.attendanceRequests),
     _map("attendanceLocks", lambda: modules_store.attendanceLocks),

@@ -30,6 +30,11 @@ READ_ALL = ASSET_ADMIN + ("HR", "FINANCE", "ACCOUNTS", "AUDITORS")
 # Who may record a new asset into stock. HR can add assets, but issuing, returns,
 # transfers, recoveries and write-offs stay with ASSET_ADMIN (maker-checker).
 ASSET_CREATORS = ASSET_ADMIN + ("HR",)
+# The IT head owns the asset store: they record assets and allocate them too. For them the
+# employee's acknowledgement of receipt is the independent check. Other admins still need a
+# second person to issue what they recorded.
+SELF_ISSUE_ROLES = ("IT",)
+CONDITIONS = ("NEW", "GOOD", "FAIR", "DAMAGED")
 TYPES = ("LAPTOP", "DESKTOP", "MONITOR", "PHONE", "SIM", "TABLET", "HEADSET", "CHARGER", "CHAIR", "DESK", "CABINET",
          "SOFTWARE_LICENSE", "SUBSCRIPTION", "CAR", "BIKE", "OTHER")
 DEFAULT_LIFE = {"LAPTOP": 3, "DESKTOP": 3, "MONITOR": 5, "PHONE": 2, "SIM": 1, "TABLET": 3, "HEADSET": 2, "CHARGER": 2,
@@ -87,7 +92,8 @@ def _view(a: dict, user: dict) -> dict:
     rec, wo = a.get("recovery") or {}, a.get("writeOff") or {}
     return {**a,
             "canAcknowledge": a.get("employeeId") == me and a.get("ackStatus") == "PENDING",
-            "canIssue": user.get("role") in ASSET_ADMIN and a.get("status") == "IN_STOCK" and a.get("recordedByUserId") != user["_id"],
+            "canIssue": user.get("role") in ASSET_ADMIN and a.get("status") == "IN_STOCK"
+                        and (a.get("recordedByUserId") != user["_id"] or user.get("role") in SELF_ISSUE_ROLES),
             "canApproveRecovery": rec.get("status") == "PENDING_FINANCE" and user.get("role") == "FINANCE" and rec.get("requestedByUserId") != user["_id"]
                                   and a.get("employeeId") != me,
             "canApproveWriteOff": wo.get("status") == "PENDING_FINANCE" and user.get("role") == "FINANCE" and wo.get("requestedByUserId") != user["_id"]}
@@ -124,9 +130,7 @@ async def register(user: dict = Depends(require_role(*READ_ALL))):
             "summary": list(summary.values()), "total": len(rows), "readOnly": user.get("role") == "AUDITORS"}
 
 
-@router.post("/assets")
-async def create_asset(request: Request, user: dict = Depends(require_role(*ASSET_CREATORS))):
-    b = await read_body(request)
+def check_asset(b: dict) -> dict:
     errors = []
     a_type = js_str(b.get("type") or "").upper()
     name, tag, serial = (js_str(b.get(k) or "").strip() for k in ("name", "assetTag", "serialNumber"))
@@ -156,16 +160,25 @@ async def create_asset(request: Request, user: dict = Depends(require_role(*ASSE
     if errors:
         raise ApiError(409 if any("already exists" in e for e in errors) and len(errors) == 1 else 400,
                        errors[0] if len(errors) == 1 else "Please fix the asset details.", errors=errors)
-    aid = _id("asset")
     method = b.get("depreciationMethod") if b.get("depreciationMethod") in ("SLM", "WDV") else "SLM"
-    a = {"_id": aid, "type": a_type, "category": js_str(b.get("category") or "").upper() or None, "name": name, "assetTag": tag, "serialNumber": serial,
-         "vendor": vendor, "invoiceNumber": js_str(b.get("invoiceNumber") or ""), "cost": round(cost, 2), "purchaseDate": purchase,
-         "depreciationMethod": method, "usefulLifeYears": float(b.get("usefulLifeYears") or DEFAULT_LIFE.get(a_type, 5)),
-         "wdvRate": float(b.get("wdvRate") or 40), "salvagePct": 5.0, "bookValue": round(cost, 2), "accumulatedDepreciation": 0.0,
-         "status": "IN_STOCK", "employeeId": None, "recordedBy": actor_name(user), "recordedByUserId": user["_id"], "recordedAt": now_iso()}
-    _hist(a, "RECORDED", user, cost=cost, vendor=vendor)
+    return {"type": a_type, "category": js_str(b.get("category") or "").upper() or None, "name": name, "assetTag": tag, "serialNumber": serial,
+            "vendor": vendor, "invoiceNumber": js_str(b.get("invoiceNumber") or ""), "cost": round(cost, 2), "purchaseDate": purchase,
+            "depreciationMethod": method, "usefulLifeYears": float(b.get("usefulLifeYears") or DEFAULT_LIFE.get(a_type, 5)),
+            "wdvRate": float(b.get("wdvRate") or 40), "salvagePct": 5.0, "bookValue": round(cost, 2), "accumulatedDepreciation": 0.0}
+
+
+def save_asset(user: dict, fields: dict) -> dict:
+    aid = _id("asset")
+    a = {"_id": aid, **fields, "status": "IN_STOCK", "employeeId": None, "recordedBy": actor_name(user), "recordedByUserId": user["_id"], "recordedAt": now_iso()}
+    _hist(a, "RECORDED", user, cost=a["cost"], vendor=a["vendor"])
     modules_store.assets[aid] = a
-    audit(user, "ASSET_RECORDED", "ASSETS", "Asset", aid, {"assetTag": tag, "serialNumber": serial, "cost": cost})
+    audit(user, "ASSET_RECORDED", "ASSETS", "Asset", aid, {"assetTag": a["assetTag"], "serialNumber": a["serialNumber"], "cost": a["cost"]})
+    return a
+
+
+@router.post("/assets")
+async def create_asset(request: Request, user: dict = Depends(require_role(*ASSET_CREATORS))):
+    a = save_asset(user, check_asset(await read_body(request)))
     return JSONResponse({"asset": _view(a, user)}, status_code=201)
 
 
@@ -184,7 +197,8 @@ async def list_requests(user: dict = Depends(require_auth)):
     for r in modules_store.assetRequests.values():
         mine, approver = r["employeeId"] == me, r.get("approverId") == me
         if mine or approver or user.get("role") in READ_ALL:
-            rows.append({**r, "canDecide": approver and r["status"] == "PENDING_MANAGER" and not mine})
+            rows.append({**r, "canDecide": approver and r["status"] == "PENDING_MANAGER" and not mine,
+                         "canFulfil": user.get("role") in ASSET_ADMIN and r["status"] == "PENDING_ISSUE" and not mine})
     return {"requests": sorted(rows, key=lambda r: r["raisedAt"], reverse=True)}
 
 
@@ -245,33 +259,54 @@ def _asset(asset_id: str) -> dict:
     return _norm(a)
 
 
-@router.post("/assets/{asset_id}/issue")
-async def issue_asset(asset_id: str, request: Request, user: dict = Depends(require_role(*ASSET_ADMIN))):
-    a = _asset(asset_id)
-    b = await read_body(request)
-    emp_id = b.get("employeeId")
-    if emp_id not in db_store.employees:
+def check_issue(user: dict, a: dict, emp_id: Optional[str], request_id: Optional[str] = None, condition: Optional[str] = None) -> dict:
+    """Validates allocating asset `a` to an employee; shared by the screen and the Excel upload."""
+    emp = db_store.employees.get(emp_id or "")
+    if not emp:
         raise ApiError(404, "Employee not found.")
+    if (emp.get("status") or "ACTIVE").upper() in ("EXITED", "TERMINATED", "INACTIVE", "RESIGNED"):
+        raise ApiError(400, f"{employee_name(emp_id)} is not an active employee.")
     if a["status"] != "IN_STOCK":
-        raise ApiError(409, f"Asset is {a['status'].replace('_', ' ').lower()}, not in stock.")
-    if a.get("recordedByUserId") == user["_id"]:
-        raise ApiError(403, "Separation of duties: the person who recorded this asset cannot also issue it. Ask another admin.")
+        raise ApiError(409, f"Asset {a.get('assetTag')} is {a['status'].replace('_', ' ').lower()}, not in stock.")
+    if a.get("recordedByUserId") == user["_id"] and user.get("role") not in SELF_ISSUE_ROLES:
+        raise ApiError(403, "Separation of duties: the person who recorded this asset cannot also issue it. Ask the IT head or another admin.")
     if emp_id == my_employee_id(user):
         raise ApiError(403, "You cannot issue an asset to yourself.")
-    req = modules_store.assetRequests.get(b.get("requestId") or "")
+    cond = js_str(condition or "GOOD").strip().upper() or "GOOD"
+    if cond not in CONDITIONS:
+        raise ApiError(400, f"Condition must be one of {', '.join(CONDITIONS)}.")
+    req = modules_store.assetRequests.get(request_id or "") if request_id else None
+    if request_id and not req:
+        raise ApiError(404, "Asset request not found.")
+    if req and (req["employeeId"] != emp_id or req["status"] != "PENDING_ISSUE"):
+        raise ApiError(400, "That request is not approved for this employee.")
+    return {"asset": a, "employeeId": emp_id, "request": req, "condition": cond}
+
+
+def apply_issue(user: dict, f: dict, note: Optional[str] = None) -> dict:
+    a, emp_id, req = f["asset"], f["employeeId"], f["request"]
+    asset_id = a["_id"]
     if req:
-        if req["employeeId"] != emp_id or req["status"] != "PENDING_ISSUE":
-            raise ApiError(400, "That request is not approved for this employee.")
         req["status"] = "FULFILLED"
         req["assetId"] = asset_id
         req["history"].append({"action": "ISSUED", "by": actor_name(user), "at": now_iso(), "assetTag": a["assetTag"]})
     a.update({"status": "ALLOCATED", "employeeId": emp_id, "employeeName": employee_name(emp_id), "employeeCode": db_store.employees[emp_id].get("employeeCode"),
-              "issuedDate": today_str(), "issuedBy": actor_name(user), "issueCondition": js_str(b.get("condition") or "GOOD"),
-              "ackStatus": "PENDING", "acknowledgedAt": None})
-    _hist(a, "ISSUED", user, to=a["employeeName"], condition=a["issueCondition"])
-    notify_employee(emp_id, "Please acknowledge your asset", f"{a['name']} ({a['assetTag']}) has been issued to you.", "ASSETS")
-    audit(user, "ASSET_ISSUED", "ASSETS", "Asset", asset_id, {"assetTag": a["assetTag"], "employee": a["employeeName"]})
-    return {"asset": _view(a, user)}
+              "issuedDate": today_str(), "issuedBy": actor_name(user), "issuedByUserId": user["_id"], "issueCondition": f["condition"],
+              "issueNote": note or None, "ackStatus": "PENDING", "acknowledgedAt": None})
+    modules_store.assets[asset_id] = a
+    _hist(a, "ISSUED", user, to=a["employeeName"], condition=a["issueCondition"], **({"reason": note} if note else {}))
+    against = f" against your {req['type'].lower()} request" if req else ""
+    notify_employee(emp_id, "Please acknowledge your asset", f"{a['name']} ({a['assetTag']}) has been issued to you{against}.", "ASSETS")
+    audit(user, "ASSET_ISSUED", "ASSETS", "Asset", asset_id, {"assetTag": a["assetTag"], "employee": a["employeeName"],
+                                                               **({"requestId": req["_id"]} if req else {})})
+    return a
+
+
+@router.post("/assets/{asset_id}/issue")
+async def issue_asset(asset_id: str, request: Request, user: dict = Depends(require_role(*ASSET_ADMIN))):
+    b = await read_body(request)
+    f = check_issue(user, _asset(asset_id), b.get("employeeId"), b.get("requestId"), b.get("condition"))
+    return {"asset": _view(apply_issue(user, f, js_str(b.get("note") or "").strip()[:300]), user)}
 
 
 @router.post("/assets/{asset_id}/acknowledge")

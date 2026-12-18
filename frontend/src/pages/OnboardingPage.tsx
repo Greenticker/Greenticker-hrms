@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { request } from '../services/api';
+import { documentService } from '../services/documentService';
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from '../utils/uploadLimits';
 import {
   CheckCircle,
   ChevronRight,
@@ -21,6 +23,7 @@ import {
   Dependent,
   DocKey,
   DocsState,
+  UploadedDocMeta,
   EmergencyDetails,
   EmploymentInfo,
   IncomeTaxDetails,
@@ -82,6 +85,11 @@ interface DocConfig {
   multiple?: boolean;
   minFiles?: number;
   optionalForFresher?: boolean;
+  /** Not required at all */
+  optional?: boolean;
+  /** JPG / PNG only (photographs) */
+  imagesOnly?: boolean;
+  maxFiles?: number;
   hint?: string;
 }
 
@@ -91,6 +99,14 @@ const DOC_CONFIG: DocConfig[] = [
   { key: 'cancelledCheque', label: 'Cancelled Cheque or Passbook', category: 'BANKING' },
   { key: 'experienceLetter', label: 'Relieving / Experience Letter (Previous Employer)', category: 'EMPLOYMENT', optionalForFresher: true },
   { key: 'education', label: 'Highest Educational Degree / Marksheet', category: 'EDUCATION' },
+  {
+    key: 'passportPhoto', label: 'Passport-size Photograph', category: 'PHOTO', imagesOnly: true,
+    hint: 'A recent colour photo with a plain light background and your face clearly visible. JPG or PNG.',
+  },
+  {
+    key: 'documentImages', label: 'Document Images', category: 'OTHER', imagesOnly: true, multiple: true, optional: true, maxFiles: 10,
+    hint: 'Optional: photos of any other documents, e.g. passport, driving licence or original certificates. JPG or PNG, up to 10.',
+  },
 ];
 
 const DOC_BY_KEY: Record<DocKey, DocConfig> = DOC_CONFIG.reduce(
@@ -98,8 +114,28 @@ const DOC_BY_KEY: Record<DocKey, DocConfig> = DOC_CONFIG.reduce(
   {} as Record<DocKey, DocConfig>
 );
 
-const MAX_FILE_BYTES = 5 * 1024 * 1024;
+/** Onboarding headings -> Document Management categories (as the server maps them). */
+const DOC_REPOSITORY_CATEGORY: Record<string, string> = { BANKING: 'EMPLOYMENT', SIGNATURE: 'LEGAL', PHOTO: 'IDENTITY' };
+
+/** A file from an earlier submission that HR rejected and that has not been replaced yet. */
+const isSentBack = (f: UploadedDocMeta) => !f.file && (f.status === 'REJECTED' || f.status === 'REVISION_REQUESTED');
+
+const MAX_FILE_BYTES = MAX_UPLOAD_BYTES; // the server's per-request limit
 const ALLOWED_FILE_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
+const IMAGE_FILE_TYPES = ['image/jpeg', 'image/png'];
+
+/** Small preview of a chosen image file (the object URL is released when it goes). */
+const ImageThumb: React.FC<{ file: File; large?: boolean }> = ({ file, large }) => {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const u = URL.createObjectURL(file);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file]);
+  return url ? (
+    <img src={url} alt={`Preview of ${file.name}`} className={`${large ? 'w-24 h-32' : 'w-10 h-10'} object-cover rounded-md border border-slate-200 bg-white shrink-0`} />
+  ) : null;
+};
 
 // ---- Validation helpers -----------------------------------------------------
 
@@ -348,6 +384,29 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
             nominee: { ...emptyInsurance.nominee, ...(draft.insuranceNominee.nominee || {}) },
           });
         }
+        if (draft.documentsMeta?.isFresher) setIsFresher(true);
+        if (Array.isArray(res.documents) && res.documents.length) {
+          // Files sent before: shown again so only what HR sent back has to be uploaded anew
+          const restored: DocsState = { ...emptyDocs };
+          for (const d of res.documents) {
+            const cfg = DOC_CONFIG.find((c) => c.key === d.key) || DOC_CONFIG.find((c) => c.label === d.documentName);
+            if (!cfg) continue;
+            restored[cfg.key] = [
+              ...restored[cfg.key],
+              {
+                fileName: d.fileName || d.documentName,
+                fileSize: 0,
+                sizeLabel: d.fileSize || '',
+                fileType: d.fileType || '',
+                documentId: d.documentId || undefined,
+                submittedId: d.repoId || d.id,
+                status: d.status,
+                rejectionReason: d.rejectionReason || undefined,
+              },
+            ];
+          }
+          setDocs(restored);
+        }
       } catch (err) {
         console.warn('Could not load onboarding draft:', err);
       } finally {
@@ -454,22 +513,22 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
 
   const handleFilesSelected = (cfg: DocConfig, fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
-    const accepted: { fileName: string; fileSize: number; fileType: string }[] = [];
+    const accepted: UploadedDocMeta[] = [];
     let problem = '';
 
     Array.from(fileList).forEach((f) => {
-      if (!ALLOWED_FILE_TYPES.includes(f.type)) {
-        problem = `${f.name}: only PDF, JPG or PNG files are allowed.`;
+      if (!(cfg.imagesOnly ? IMAGE_FILE_TYPES : ALLOWED_FILE_TYPES).includes(f.type)) {
+        problem = cfg.imagesOnly ? `${f.name}: only JPG or PNG images are allowed here.` : `${f.name}: only PDF, JPG or PNG files are allowed.`;
       } else if (f.size > MAX_FILE_BYTES) {
-        problem = `${f.name}: file is larger than 5 MB.`;
+        problem = `${f.name}: file is larger than ${MAX_UPLOAD_LABEL}.`;
       } else {
-        accepted.push({ fileName: f.name, fileSize: f.size, fileType: f.type });
+        accepted.push({ fileName: f.name, fileSize: f.size, fileType: f.type, file: f });
       }
     });
 
     setDocs((prev) => ({
       ...prev,
-      [cfg.key]: cfg.multiple ? [...prev[cfg.key], ...accepted].slice(0, 6) : accepted.slice(0, 1).length ? accepted.slice(0, 1) : prev[cfg.key],
+      [cfg.key]: cfg.multiple ? [...prev[cfg.key], ...accepted].slice(0, cfg.maxFiles ?? 6) : accepted.slice(0, 1).length ? accepted.slice(0, 1) : prev[cfg.key],
     }));
 
     if (problem) {
@@ -499,6 +558,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
           <div>
             <p className="text-xs font-bold text-slate-900">
               {cfg.label}
+              {cfg.optional ? <span className="ml-2 text-[10px] font-medium text-slate-400">Optional</span> : !cfg.optionalForFresher && <span className="ml-1 text-rose-500">*</span>}
               {notApplicable && <span className="ml-2 text-[10px] font-medium text-slate-400">Not applicable</span>}
             </p>
             {cfg.hint && <p className="text-[11px] text-slate-400 mt-0.5">{cfg.hint}</p>}
@@ -510,7 +570,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
               <input
                 type="file"
                 className="hidden"
-                accept=".pdf,.jpg,.jpeg,.png"
+                accept={cfg.imagesOnly ? '.jpg,.jpeg,.png,image/jpeg,image/png' : '.pdf,.jpg,.jpeg,.png'}
                 multiple={cfg.multiple}
                 onChange={(e) => {
                   handleFilesSelected(cfg, e.target.files);
@@ -529,9 +589,20 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
                 className="flex items-center justify-between bg-white border border-slate-200 rounded-lg px-3 py-1.5"
               >
                 <span className="flex items-center gap-2 text-xs text-slate-800 min-w-0">
-                  <FileCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                  {f.file && f.file.type.startsWith('image/') ? <ImageThumb file={f.file} large={key === 'passportPhoto'} /> : <FileCheck className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
                   <span className="truncate">{f.fileName}</span>
-                  <span className="text-[11px] text-slate-400 font-mono shrink-0">{formatBytes(f.fileSize)}</span>
+                  <span className="text-[11px] text-slate-400 font-mono shrink-0">{f.sizeLabel || formatBytes(f.fileSize)}</span>
+                  {f.status === 'VERIFIED' && (
+                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-1.5 shrink-0">Verified</span>
+                  )}
+                  {isSentBack(f) && (
+                    <span title={f.rejectionReason} className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 rounded-full px-1.5 shrink-0">
+                      Sent back{f.rejectionReason ? `: ${f.rejectionReason}` : ''}
+                    </span>
+                  )}
+                  {f.submittedId && !f.status?.match(/VERIFIED|REJECTED|REVISION_REQUESTED/) && (
+                    <span className="text-[10px] font-semibold text-slate-500 bg-slate-100 rounded-full px-1.5 shrink-0">Submitted</span>
+                  )}
                 </span>
                 <button
                   type="button"
@@ -569,7 +640,10 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
     const needDoc = (key: DocKey) => {
       const cfg = DOC_BY_KEY[key];
       if (cfg.optionalForFresher && isFresher) return;
-      if (docs[key].length < (cfg.minFiles ?? 1)) e[`doc.${key}`] = 'This document is required';
+      if (!cfg.optional && docs[key].length < (cfg.minFiles ?? 1))
+        e[`doc.${key}`] = key === 'passportPhoto' ? 'A passport-size photograph is required' : 'This document is required';
+      else if (docs[key].some((f) => isSentBack(f)))
+        e[`doc.${key}`] = 'HR sent this file back. Remove it and upload a corrected copy.';
     };
 
     switch (step) {
@@ -593,6 +667,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
 
         validateAddress('current', core.currentAddress);
         if (!core.sameAsCurrent) validateAddress('permanent', core.permanentAddress);
+        needDoc('passportPhoto');
         needDoc('education');
         needDoc('experienceLetter');
         break;
@@ -664,6 +739,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
         need('nominee.relationship', insurance.nominee.relationship, 'Select a relationship');
         if (!insurance.nominee.dob) e['nominee.dob'] = 'Nominee date of birth is required';
         else if (insurance.nominee.dob > todayStr()) e['nominee.dob'] = 'Date cannot be in the future';
+        needDoc('documentImages'); // optional; only a file HR sent back has to be replaced
         break;
       }
       default:
@@ -728,17 +804,45 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
     }
   };
 
-  const buildDocumentsPayload = () =>
+  const buildDocumentsPayload = (state: DocsState = docs) =>
     DOC_CONFIG.flatMap((cfg) =>
-      docs[cfg.key].map((f) => ({
+      state[cfg.key].map((f) => ({
         key: cfg.key,
         documentName: cfg.label,
         category: cfg.category,
         fileName: f.fileName,
-        fileSize: formatBytes(f.fileSize),
+        fileSize: f.sizeLabel || formatBytes(f.fileSize),
         fileType: f.fileType,
+        documentId: f.documentId || f.submittedId,
       }))
     );
+
+  /** Uploads every chosen file that is not on the server yet; returns the documents with their ids. */
+  const uploadPendingDocs = async (): Promise<DocsState> => {
+    const next: DocsState = { ...docs };
+    for (const cfg of DOC_CONFIG) {
+      if (cfg.optionalForFresher && isFresher) {
+        next[cfg.key] = [];
+        continue;
+      }
+      const list: UploadedDocMeta[] = [];
+      for (const f of docs[cfg.key]) {
+        if (f.file && !f.documentId) {
+          const res = await documentService.uploadDocument({
+            file: f.file,
+            title: cfg.label,
+            category: DOC_REPOSITORY_CATEGORY[cfg.category] || cfg.category,
+          });
+          list.push({ ...f, file: undefined, documentId: res.document._id, sizeLabel: res.document.fileSize });
+        } else {
+          list.push(f);
+        }
+      }
+      next[cfg.key] = list;
+    }
+    setDocs(next); // a retry after an error does not upload the same file twice
+    return next;
+  };
 
   const handleNextStep = async () => {
     setServerError(null);
@@ -762,9 +866,10 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
         setCurrentStep(next);
         updateOnboardingStatus(false, next);
       } else {
+        const uploaded = await uploadPendingDocs();
         await request('/onboarding/complete', {
           method: 'POST',
-          body: JSON.stringify({ data: { documents: buildDocumentsPayload(), isFresher } }),
+          body: JSON.stringify({ data: { documents: buildDocumentsPayload(uploaded), isFresher } }),
         });
         updateOnboardingStatus(true, TOTAL_STEPS);
         onComplete();
@@ -790,9 +895,14 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
           });
         }
       }
+      const sentBack = DOC_CONFIG.filter((cfg) => !(cfg.optionalForFresher && isFresher) && docs[cfg.key].some(isSentBack));
+      if (sentBack.length) {
+        throw new Error(`HR sent back: ${sentBack.map((c) => c.label).join(', ')}. Remove the file and upload a corrected copy first.`);
+      }
+      const uploaded = await uploadPendingDocs();
       await request('/onboarding/complete', {
         method: 'POST',
-        body: JSON.stringify({ data: { documents: buildDocumentsPayload(), isFresher } }),
+        body: JSON.stringify({ data: { documents: buildDocumentsPayload(uploaded), isFresher } }),
       });
       setSubmissionStatus('SUBMITTED');
       setCorrectionRemarks(null);
@@ -1000,6 +1110,11 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
                 subtitle="Your personal details and contact information."
               />
 
+              <div className="space-y-3">
+                <PartHeading>Photograph</PartHeading>
+                {renderDoc('passportPhoto')}
+              </div>
+
               <div className="space-y-4">
                 <PartHeading>Part A: Personal Details</PartHeading>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1129,7 +1244,7 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
               <div className="space-y-3 pt-4 border-t border-slate-100">
                 <PartHeading>Education &amp; Previous Employment</PartHeading>
                 <p className="text-[11px] text-slate-500">
-                  Attach clear copies. Accepted formats: PDF, JPG, PNG (max 5 MB per file).
+                  Attach clear copies. Accepted formats: PDF, JPG, PNG (max {MAX_UPLOAD_LABEL} per file).
                 </p>
                 {renderDoc('education')}
                 <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
@@ -1529,6 +1644,11 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
                     />
                   </Field>
                 </div>
+              </div>
+
+              <div className="space-y-3 pt-4 border-t border-slate-100">
+                <PartHeading>Part C: Document Images (optional)</PartHeading>
+                {renderDoc('documentImages')}
               </div>
             </div>
           )}

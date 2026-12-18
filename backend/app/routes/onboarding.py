@@ -12,6 +12,7 @@ from app.routes.common import (
     issue_invite,
     read_body,
 )
+from app.services.document_alerts import notify_hr_reupload
 from app.services.mailer import build_onboarding_revision_email, send_mail
 from app.stores.db_store import db_store, merge
 from app.stores.invite_store import invite_store
@@ -40,7 +41,11 @@ ONBOARDING_DOC_CATEGORY_MAP = {
     "EMPLOYMENT": "EMPLOYMENT",
     "BANKING": "EMPLOYMENT",
     "SIGNATURE": "LEGAL",
+    "PHOTO": "IDENTITY",
+    "OTHER": "OTHER",
 }
+# Documents every joiner must attach (by the form's document key), with what they must be
+REQUIRED_ONBOARDING_DOCS = {"passportPhoto": ("a passport-size photograph", ("image/jpeg", "image/png"), (".jpg", ".jpeg", ".png"))}
 
 # Documents are reviewed on the Document Management page, not in the onboarding queue, so they
 # are not part of the dossier section review / approval gate.
@@ -77,7 +82,9 @@ def sync_onboarding_docs_to_repository(sub: dict, status: str, reason: Optional[
     sub_docs = sub.get("documents") if isinstance(sub.get("documents"), list) else []
 
     for d in sub_docs:
-        repo_id = f"onb_{js_str(d.get('id'))}"
+        repo_id = d.get("repoId") or f"onb_{js_str(d.get('id'))}"
+        if d.get("repoId") and not db_store.documents.get(repo_id):
+            continue  # the uploaded file's record is gone (deleted); nothing to mirror
         mapped = "REVISION_REQUESTED" if status == "REJECTED" else status
         status_patch = {
             "status": mapped,
@@ -164,6 +171,19 @@ def _trim(v: Any) -> str:
 
 # ---------------------------------------------------------------- employee side
 
+def _submitted_documents(sub: Optional[dict]) -> list:
+    """The submission's documents with the current status of their Document Management record."""
+    out = []
+    for d in (sub or {}).get("documents") or []:
+        repo = db_store.documents.get(d.get("repoId") or f"onb_{js_str(d.get('id'))}") or {}
+        if repo.get("isDeleted"):
+            continue
+        out.append({**d, "documentId": repo.get("_id") if d.get("repoId") else None,
+                    "status": repo.get("status") or d.get("status") or "PENDING",
+                    "rejectionReason": repo.get("rejectionReason")})
+    return out
+
+
 @router.get("/onboarding/me")
 async def onboarding_me(user: dict = Depends(require_auth)):
     employee = db_store.employees.get(user.get("employeeId")) if user.get("employeeId") else None
@@ -196,6 +216,7 @@ async def onboarding_me(user: dict = Depends(require_auth)):
         "rejectionRemarks": (sub or {}).get("rejectionRemarks"),
         "sectionReviews": (sub or {}).get("sectionReviews") if (sub or {}).get("sectionReviews") is not None else {},
         "draft": (sub or {}).get("sectionsData") if (sub or {}).get("sectionsData") is not None else {},
+        "documents": _submitted_documents(sub),
         "sections": [
             {"id": 1, "title": "Core Profile", "completed": current_step > 1},
             {"id": 2, "title": "Emergency Details", "completed": current_step > 2},
@@ -279,23 +300,66 @@ async def onboarding_complete(request: Request, user: dict = Depends(require_aut
     documents = data.get("documents") if data.get("documents") is not None else []
     is_fresher = data.get("isFresher") if data.get("isFresher") is not None else False
     now = now_iso()
+    stamp = now_ms()
+    resubmission = sub.get("status") == "NEEDS_CORRECTION"
+    previous = sub.get("documents") if isinstance(sub.get("documents"), list) else []
+    previous_by_ref = {(d.get("repoId") or d.get("id")): d for d in previous}
 
-    docs = [
-        {
-            "id": f"doc_{sub['_id']}_{i + 1}",
+    docs, fresh = [], []
+    for i, d in enumerate(documents if isinstance(documents, list) else []):
+        if not isinstance(d, dict):
+            continue
+        ref = js_str(d.get("documentId") or d.get("id") or "")
+        kept = previous_by_ref.get(ref)
+        if kept:  # submitted before and not changed: keep it (and HR's verdict on it) as it is
+            docs.append(kept)
+            continue
+        repo = db_store.documents.get(ref) if d.get("documentId") else None
+        if repo and (repo.get("employeeId") != (emp or {}).get("_id") or repo.get("isDeleted")):
+            raise ApiError(400, "One of the attached documents does not belong to you. Upload it again.")
+        doc = {
+            "id": f"doc_{sub['_id']}_{stamp}_{i + 1}",
+            "key": js_str(d.get("key") or ""),
             "category": js_str(d.get("category") or "GENERAL"),
             "documentName": js_str(d.get("documentName") or "Document"),
-            "fileName": js_str(d.get("fileName") or ""),
-            "fileSize": js_str(d.get("fileSize") or ""),
-            "fileType": js_str(d.get("fileType") or ""),
+            "fileName": js_str((repo or {}).get("fileName") or d.get("fileName") or ""),
+            "fileSize": js_str((repo or {}).get("fileSize") or d.get("fileSize") or ""),
+            "fileType": js_str((repo or {}).get("fileType") or d.get("fileType") or ""),
             "uploadedAt": now,
             "status": "PENDING",
+            **({"repoId": repo["_id"]} if repo else {}),
         }
-        for i, d in enumerate(documents if isinstance(documents, list) else [])
-        if isinstance(d, dict)
-    ]
+        docs.append(doc)
+        fresh.append(doc)
 
-    db_store.update_onboarding_submission(sub["_id"], {
+    problems = []
+    for key, (what, types, exts) in REQUIRED_ONBOARDING_DOCS.items():
+        mine = [d for d in docs if d.get("key") == key]
+        if not mine:
+            problems.append(f"Attach {what}.")
+        elif not all((d.get("fileType") or "").lower() in types or (d.get("fileName") or "").lower().endswith(exts) for d in mine):
+            problems.append(f"{what[0].upper()}{what[1:]} must be a JPG or PNG image.")
+    if problems:
+        raise ApiError(400, problems[0] if len(problems) == 1 else "Some required documents are missing.", errors=problems)
+
+    # Files this resubmission replaces: the earlier file(s) under the same heading that were dropped
+    kept_refs = {(d.get("repoId") or d.get("id")) for d in docs}
+    reuploads = []
+    if resubmission:
+        for doc in fresh:
+            replaced = [p for p in previous if p.get("documentName") == doc["documentName"]
+                        and (p.get("repoId") or p.get("id")) not in kept_refs]
+            reason = None
+            for p in replaced:
+                old_id = p.get("repoId") or f"onb_{js_str(p.get('id'))}"
+                old = db_store.documents.get(old_id)
+                if old:
+                    reason = reason or old.get("rejectionReason")
+                    db_store.update_document(old_id, {"replacedById": doc.get("repoId") or f"onb_{doc['id']}", "replacedAt": now})
+            reuploads.append({"title": doc["documentName"], "category": doc["category"], "fileName": doc["fileName"],
+                              "previousReason": reason or ((sub.get("sectionReviews") or {}).get("documents") or {}).get("remarks")})
+
+    patch = {
         "status": "SUBMITTED",
         "submittedAt": now,
         "rejectionRemarks": None,
@@ -303,13 +367,34 @@ async def onboarding_complete(request: Request, user: dict = Depends(require_aut
         "totalSteps": ONBOARDING_TOTAL_STEPS,
         "documents": docs,
         "sectionsData": {**sections, "documentsMeta": {"isFresher": truthy(is_fresher)}},
-    })
+    }
+    if resubmission:
+        # Sections HR flagged go back to "pending review"; HR's remark is kept for reference.
+        reviews = dict(sub.get("sectionReviews") or {})
+        for key, review in list(reviews.items()):
+            if (review or {}).get("status") == "NEEDS_CORRECTION":
+                reviews[key] = {"status": "PENDING", "previousRemarks": review.get("remarks"),
+                                "resubmittedAt": now, "reviewedBy": review.get("reviewedBy")}
+        patch["sectionReviews"] = reviews
+        patch["resubmittedAt"] = now
+        patch["resubmissionCount"] = (sub.get("resubmissionCount") or 0) + 1
+    db_store.update_onboarding_submission(sub["_id"], patch)
 
-    # Show the uploaded documents in Document Management as Pending
-    sync_onboarding_docs_to_repository({**sub, "documents": docs}, "PENDING")
+    # New files show in Document Management as Pending (files kept from before keep their status)
+    sync_onboarding_docs_to_repository({**sub, "documents": fresh}, "PENDING")
 
     db_store.update_user(user["_id"], {"onboardingCompleted": True, "onboardingStep": ONBOARDING_TOTAL_STEPS})
-    audit(user, "ONBOARDING_SUBMITTED", "ONBOARDING", "OnboardingSubmission", sub["_id"], {"submittedAt": now, "documentCount": len(docs)})
+    audit(user, "ONBOARDING_RESUBMITTED" if resubmission else "ONBOARDING_SUBMITTED", "ONBOARDING", "OnboardingSubmission", sub["_id"],
+          {"submittedAt": now, "documentCount": len(docs), "reuploaded": [r["title"] for r in reuploads]})
+    if resubmission:
+        try:
+            from app.utils.workflow import notify_roles
+            notify_roles(("HR",), "Onboarding corrections resubmitted",
+                         f"{sub.get('employeeName') or 'An employee'} updated the sections you flagged and resubmitted onboarding.", "ONBOARDING")
+        except Exception as err:  # noqa: BLE001
+            print("[onboarding] HR notice failed:", err)
+    if reuploads and emp:
+        await notify_hr_reupload(emp, reuploads, "onboarding (corrections resubmitted)", get_app_base_url(request))
 
     return {
         "success": True,

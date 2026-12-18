@@ -762,12 +762,10 @@ async def save_settings(request: Request, user: dict = Depends(require_role(*HR_
     return {"success": True, "settings": s}
 
 
-@router.post("/leave/balance/{employee_id}/adjust")
-async def adjust_balance(employee_id: str, request: Request, user: dict = Depends(require_role(*HR_ROLES))):
+def check_adjustment(user: dict, employee_id: str, b: dict) -> dict:
     if employee_id == my_employee_id(user):
         raise ApiError(403, "You cannot adjust your own leave balance. Another HR user must do it.")
-    emp = _emp(employee_id)
-    b = await read_body(request)
+    _emp(employee_id)
     ltype = _type(b.get("leaveType"))
     try:
         days = float(b.get("days"))
@@ -779,9 +777,16 @@ async def adjust_balance(employee_id: str, request: Request, user: dict = Depend
     if not reason:
         raise ApiError(400, "A reason is required for a balance adjustment.")
     bal = _balance_doc(employee_id)[ltype["balanceKey"]]
-    old_total = bal.get("total") or 0
-    if old_total + days < (bal.get("used") or 0):
+    if (bal.get("total") or 0) + days < (bal.get("used") or 0):
         raise ApiError(400, "The adjustment would make the balance negative.")
+    return {"employeeId": employee_id, "leaveType": ltype["code"], "days": days, "reason": reason}
+
+
+def save_adjustment(user: dict, fields: dict) -> dict:
+    employee_id, days, reason = fields["employeeId"], fields["days"], fields["reason"]
+    emp, ltype = _emp(employee_id), _type(fields["leaveType"])
+    bal = _balance_doc(employee_id)[ltype["balanceKey"]]
+    old_total = bal.get("total") or 0
     bal["total"] = round(old_total + days, 2)
     bal["adjusted"] = round((bal.get("adjusted") or 0) + days, 2)
     adj_id = f"ladj_{now_ms()}_{rand_base36(4)}"
@@ -792,6 +797,12 @@ async def adjust_balance(employee_id: str, request: Request, user: dict = Depend
         "employeeCode": emp.get("employeeCode"), "leaveType": ltype["code"], "reason": reason,
         "changes": [{"field": f"{ltype['code']} entitlement", "oldValue": old_total, "newValue": bal["total"]}],
     })
+    return modules_store.leaveAdjustments[adj_id]
+
+
+@router.post("/leave/balance/{employee_id}/adjust")
+async def adjust_balance(employee_id: str, request: Request, user: dict = Depends(require_role(*HR_ROLES))):
+    save_adjustment(user, check_adjustment(user, employee_id, await read_body(request)))
     return {"success": True, "balances": balance_view(employee_id)}
 
 

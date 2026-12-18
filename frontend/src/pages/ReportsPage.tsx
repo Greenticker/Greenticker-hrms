@@ -10,6 +10,14 @@ import { CustomReports } from '../components/reports/CustomReports';
 import { CustomReportList } from '../components/reports/reportParts';
 import { exportPdf } from '../utils/reportFiles';
 
+const FREQ_LABEL: Record<string, string> = { DAILY: 'Daily', WEEKLY: 'Weekly', MONTHLY: 'Monthly', QUARTERLY: 'Quarterly', YEARLY: 'Yearly' };
+const FREQ_HINT: Record<string, string> = {
+  DAILY: 'Sent every morning, covering the day before.',
+  WEEKLY: 'Sent every Monday, covering the week before.',
+  MONTHLY: 'Sent on the 1st of every month, covering the month before.',
+  QUARTERLY: 'Sent on 1 January, April, July and October, covering the quarter just ended (April to June is Q1 of the financial year).',
+  YEARLY: 'Sent once a year, covering the year just ended.',
+};
 const NEEDS_PERIOD = ['attrition', 'joiners-leavers', 'leave', 'leave-transaction'];
 const NEEDS_MONTH = ['attendance', 'payroll-register', 'payroll-cost', 'pf-monthly', 'professional-tax', 'income-tax-monthly'];
 
@@ -49,7 +57,7 @@ export const ReportsPage: React.FC = () => {
 
   const createSchedule = async () => {
     try {
-      await api.post('/reports-schedules', { reportKey: sched.reportKey, frequency: sched.frequency, recipients: sched.recipients.split(',').map((s: string) => s.trim()).filter(Boolean) });
+      await api.post('/reports-schedules', { reportKey: sched.reportKey, frequency: sched.frequency, yearBasis: sched.yearBasis || 'FY', recipients: sched.recipients.split(',').map((s: string) => s.trim()).filter(Boolean) });
       setSched(null);
       setMsg(okMsg('Report scheduled.'));
       loadSchedules();
@@ -88,16 +96,37 @@ export const ReportsPage: React.FC = () => {
         <div className={card}>
           <h3 className="font-bold text-sm">Scheduled reports</h3>
           <Table rows={schedules} cols={[
-            { key: 'title', label: 'Report' }, { key: 'frequency', label: 'Frequency' }, { key: 'recipients', label: 'Recipients', render: (s) => s.recipients.join(', ') },
-            { key: 'lastRunAt', label: 'Last sent', render: (s) => fmtDate(s.lastRunAt) }, { key: 'active', label: 'Status', render: (s) => <Badge s={s.active ? 'ACTIVE' : 'CANCELLED'} /> },
-            { key: 'a', label: '', render: (s) => <button className={btn(SECONDARY)} onClick={() => api.post<any>(`/reports-schedules/${s._id}/run`).then((r) => setMsg(okMsg(`Sent to ${r.results.filter((x: any) => x.sent).length} recipient(s).`))).catch((e) => setMsg(errMsg(e)))}>Send now</button> },
+            { key: 'title', label: 'Report' },
+            { key: 'frequency', label: 'Frequency', render: (s) => <>{FREQ_LABEL[s.frequency] || s.frequency}{s.frequency === 'YEARLY' && <span className="block text-[11px] text-slate-500">{s.yearBasis === 'CALENDAR' ? 'Calendar year' : 'Financial year'}</span>}</> },
+            { key: 'recipients', label: 'Recipients', render: (s) => s.recipients.join(', ') },
+            { key: 'nextRunOn', label: 'Next send', render: (s) => s.active && s.nextRunOn ? <>{fmtDate(s.nextRunOn).slice(0, 10)}{s.nextPeriod && <span className="block text-[11px] text-slate-500">covers {s.nextPeriod}</span>}</> : '—' },
+            { key: 'lastRunAt', label: 'Last sent', render: (s) => fmtDate(s.lastRunAt) }, { key: 'active', label: 'Status', render: (s) => <Badge s={s.active ? 'ACTIVE' : 'STOPPED'} /> },
+            { key: 'a', label: '', render: (s) => s.active && (
+              <div className="flex gap-1">
+                <button className={btn(SECONDARY)} onClick={() => api.post<any>(`/reports-schedules/${s._id}/run`).then((r) => setMsg(okMsg(`Sent to ${r.results.filter((x: any) => x.sent).length} recipient(s).`))).catch((e) => setMsg(errMsg(e)))}>Send now</button>
+                <button className={btn(SECONDARY)} onClick={() => window.confirm(`Stop sending ${s.title}?`) && api.delete<any>(`/reports-schedules/${s._id}`).then(() => { setMsg(okMsg('Schedule stopped.')); loadSchedules(); }).catch((e) => setMsg(errMsg(e)))}>Stop</button>
+              </div>
+            ) },
           ]} />
         </div>
       )}
       {sched && (
         <Modal title="Schedule report by email" onClose={() => setSched(null)}>
           <div className="space-y-2 text-xs">
-            <label className="block">Frequency<select className={inputCls} value={sched.frequency} onChange={(e) => setSched({ ...sched, frequency: e.target.value })}><option>DAILY</option><option>WEEKLY</option><option>MONTHLY</option></select></label>
+            <label className="block">Frequency
+              <select className={inputCls} value={sched.frequency} onChange={(e) => setSched({ ...sched, frequency: e.target.value })}>
+                {Object.entries(FREQ_LABEL).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+              </select>
+            </label>
+            {sched.frequency === 'YEARLY' && (
+              <label className="block">Year
+                <select className={inputCls} value={sched.yearBasis || 'FY'} onChange={(e) => setSched({ ...sched, yearBasis: e.target.value })}>
+                  <option value="FY">Financial year (April to March), sent on 1 April</option>
+                  <option value="CALENDAR">Calendar year (January to December), sent on 1 January</option>
+                </select>
+              </label>
+            )}
+            <p className="text-slate-500">{FREQ_HINT[sched.frequency]}</p>
             <label className="block">Recipients (HRMS user emails, comma separated)<input className={inputCls} value={sched.recipients} onChange={(e) => setSched({ ...sched, recipients: e.target.value })} /></label>
             <p className="text-slate-500">Reports go only to HRMS users who are allowed to see this report; each gets their own scope and masking.</p>
           </div>

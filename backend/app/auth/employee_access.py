@@ -3,6 +3,8 @@ Who may see / change which employee records, and how much of each record they se
 
 - View-all roles (employee:view_all permission) see every employee.
 - MANAGER sees their direct and indirect reportees (never themself as a "team member").
+- MANAGER also sees the other managers on their level (same grade; without a grade, the same
+  reporting manager) as "PEER": work details only, never pay, bank, identity, personal or medical data.
 - Everyone sees their own record.
 - Bank, PAN, Aadhaar, UAN and ESI are shown in full only to SENSITIVE_FULL_ROLES (and to
   the employee themself). Other view-all roles (e.g. AUDITORS) get masked values.
@@ -75,14 +77,63 @@ def reportee_ids(manager_emp_id: Optional[str]) -> dict:
     return out
 
 
+# What a manager sees about a manager on their level: their work profile, nothing personal
+PEER_FIELDS = DIRECTORY_FIELDS + (
+    "subdepartment", "grade", "reportingManagerId", "reportingManagerName", "joiningDate", "employmentType", "status", "shift",
+    "userId", "profilePhoto", "photoUrl",
+)
+INACTIVE = ("TERMINATED", "EXITED", "INACTIVE")
+
+
+def manager_employee_ids() -> set:
+    """Employees who manage people: a MANAGER login, or anyone with a direct report."""
+    ids = {e.get("reportingManagerId") for e in db_store.employees.values()
+           if e.get("reportingManagerId") and e.get("status") not in INACTIVE}
+    ids |= {u.get("employeeId") for u in db_store.users.values() if u.get("role") == "MANAGER" and u.get("isActive", True)}
+    for e in db_store.employees.values():
+        u = db_store.users.get(e.get("userId") or "")
+        if u and u.get("role") == "MANAGER":
+            ids.add(e["_id"])
+    return {i for i in ids if i in db_store.employees and db_store.employees[i].get("status") not in INACTIVE}
+
+
+def level_of(emp: Optional[dict]) -> Optional[str]:
+    """The employee's level: their grade code (L1 ... L8)."""
+    code = str((emp or {}).get("grade") or "").strip().split(" ")[0].upper()
+    return code or None
+
+
+def peer_manager_ids(user: dict) -> dict:
+    """{employee_id: basis} for the managers on this manager's level. Basis is 'GRADE' (same grade)
+    or, when the manager has no grade, 'REPORTING_MANAGER' (they report to the same person)."""
+    if user.get("role") != "MANAGER":
+        return {}
+    me_id = own_employee_id(user)
+    me = db_store.employees.get(me_id or "")
+    if not me:
+        return {}
+    mine, boss = level_of(me), me.get("reportingManagerId")
+    below = set(reportee_ids(me_id))  # people in my own team are my team, not my peers
+    out = {}
+    for eid in manager_employee_ids() - {me_id} - below:
+        e = db_store.employees[eid]
+        if mine and level_of(e) == mine:
+            out[eid] = "GRADE"
+        elif not mine and boss and e.get("reportingManagerId") == boss:
+            out[eid] = "REPORTING_MANAGER"
+    return out
+
+
 def relation_to(user: dict, emp: dict) -> Optional[str]:
-    """'SELF', 'ALL' (view-all role), 'TEAM' (manager's reportee) or None (no access)."""
+    """'SELF', 'ALL' (view-all role), 'TEAM' (manager's reportee), 'PEER' (manager on the same level) or None (no access)."""
     if emp.get("userId") == user["_id"] or emp["_id"] == user.get("employeeId"):
         return "SELF"
     if can_view_all(user):
         return "ALL"
     if user.get("role") == "MANAGER" and emp["_id"] in reportee_ids(own_employee_id(user)):
         return "TEAM"
+    if user.get("role") == "MANAGER" and emp["_id"] in peer_manager_ids(user):
+        return "PEER"
     return None
 
 
@@ -151,6 +202,11 @@ def present_employee(user: dict, emp: dict, relation: Optional[str] = None) -> d
             pending = out["pendingBankChange"]
             out["pendingBankChange"] = {**{k: v for k, v in pending.items() if k != "accountNumber"}, **_masked_bank(pending)}
         out.pop("bankChangeHistory", None)
+        return out
+    if relation == "PEER":
+        out = {k: emp[k] for k in PEER_FIELDS if emp.get(k) not in (None, "")}
+        out["sensitiveAccess"] = "NONE"
+        out["peer"] = True
         return out
     # TEAM (or anything else): no pay, bank, statutory or medical data
     for key in TEAM_HIDDEN_FIELDS:

@@ -30,6 +30,7 @@ from app.stores.modules_store import modules_store
 from app.utils import custom_reports
 from app.utils.custom_reports import ALL_SCOPE, INACTIVE, PII_ROLES, SALARY_ROLES
 from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36, today_str
+from app.utils.report_schedule_dates import FREQUENCIES, YEAR_BASES, next_run, period_filters, period_for
 from app.utils.workflow import actor_name, is_in_team, my_employee_id
 
 router = APIRouter()
@@ -452,8 +453,11 @@ async def create_schedule(request: Request, user: dict = Depends(require_auth)):
     if not _allowed(user, key or "") or key == "my-statement":
         raise ApiError(403, "You cannot schedule this report.")
     freq = (b.get("frequency") or "MONTHLY").upper()
-    if freq not in ("DAILY", "WEEKLY", "MONTHLY"):
-        raise ApiError(400, "Frequency must be DAILY, WEEKLY or MONTHLY.")
+    if freq not in FREQUENCIES:
+        raise ApiError(400, "Frequency must be daily, weekly, monthly, quarterly or yearly.")
+    basis = (b.get("yearBasis") or "FY").upper()
+    if basis not in YEAR_BASES:
+        raise ApiError(400, "A yearly report follows the financial year (April-March) or the calendar year.")
     recipients, rejected = [], []
     for r in b.get("recipients") or []:
         u = db_store.users.get(r) or db_store.find_user_by_email(js_str(r))
@@ -471,29 +475,89 @@ async def create_schedule(request: Request, user: dict = Depends(require_auth)):
     sid = f"rsch_{now_ms()}_{rand_base36(4)}"
     doc = {"_id": sid, "reportKey": key, "title": _title(key), "frequency": freq, "filters": b.get("filters") or {},
            "recipientUserIds": recipients, "recipients": [db_store.users[r].get("email") for r in recipients], "ownerUserId": user["_id"],
-           "owner": actor_name(user), "createdAt": now_iso(), "lastRunAt": None, "active": True}
+           "owner": actor_name(user), "createdAt": now_iso(), "lastRunAt": None, "active": True,
+           **({"yearBasis": basis} if freq == "YEARLY" else {}),
+           "nextRunOn": next_run(freq, date.today(), basis).isoformat()}
+    doc["nextPeriod"] = period_for(freq, date.fromisoformat(doc["nextRunOn"]), basis)["label"]
     modules_store.reportSchedules[sid] = doc
     audit(user, "REPORT_SCHEDULED", "REPORTS", "ReportSchedule", sid, {"report": key, "recipients": doc["recipients"], "frequency": freq})
     return JSONResponse({"schedule": doc}, status_code=201)
 
 
-async def _run_schedule(s: dict) -> list:
+def _basis(s: dict) -> str:
+    return s.get("yearBasis") or "FY"
+
+
+async def _run_schedule(s: dict, run_day: Optional[date] = None) -> list:
+    """Sends the report to every recipient. Run on its date (run_day), it covers the period just ended;
+    'Send now' (no run_day) uses the saved filters as they are."""
     owner = db_store.users.get(s["ownerUserId"])
     if not owner:
         return []
+    filters = dict(s.get("filters") or {})
+    period = None
+    if run_day:
+        period = period_for(s["frequency"], run_day, _basis(s))
+        filters = {**filters, **period_filters(s["frequency"], run_day, _basis(s))}
+    label = f" - {period['label']}" if period else ""
     results = []
     for uid in s["recipientUserIds"]:
         u = db_store.users.get(uid)
         if not u or not _user_can_receive(u, s["reportKey"]):
             results.append({"userId": uid, "sent": False, "reason": "no longer authorised"})
             continue
-        data = build(u, s["reportKey"], s.get("filters") or {})   # each recipient gets their own scope / masking
-        res = await send_mail({"to": u.get("email"), "subject": f"Scheduled report: {s['title']}",
-                               "html": f"<p>Attached: {s['title']} ({len(data['rows'])} rows, {data['scope'].lower()} scope).</p>",
+        data = build(u, s["reportKey"], filters)   # each recipient gets their own scope / masking
+        res = await send_mail({"to": u.get("email"), "subject": f"Scheduled report: {s['title']}{label}",
+                               "html": f"<p>Attached: {s['title']}{label} ({len(data['rows'])} rows, {data['scope'].lower()} scope).</p>",
                                "text": f"Attached: {s['title']}", "attachments": [{"filename": f"{_file_name(s['reportKey'])}_{today_str()}.csv", "content": _csv(data).encode("utf-8"), "contentType": "text/csv"}]})
         results.append({"userId": uid, "email": u.get("email"), "sent": bool(res.get("delivered") or res.get("simulated")), "rows": len(data["rows"])})
     s["lastRunAt"] = now_iso()
     return results
+
+
+async def run_due_schedules(today: Optional[date] = None) -> dict:
+    """Sends every active schedule whose date has come, then moves it to its next date.
+    A missed date is sent once (not once per missed period)."""
+    today = today or date.today()
+    sent = 0
+    for s in list(modules_store.reportSchedules.values()):
+        if not s.get("active", True):
+            continue
+        if not s.get("nextRunOn"):    # schedules made before automatic sending
+            s["nextRunOn"] = next_run(s["frequency"], date.fromisoformat((s.get("createdAt") or today.isoformat())[:10]), _basis(s)).isoformat()
+        due = date.fromisoformat(s["nextRunOn"])
+        if due > today:
+            continue
+        try:
+            results = await _run_schedule(s, due)
+            s["lastRunResults"] = results
+            sent += 1
+        except Exception as err:  # noqa: BLE001 - one broken report must not stop the others
+            s["lastError"] = str(err)[:300]
+            print("[reports] scheduled report failed:", s["_id"], err)
+        s["nextRunOn"] = next_run(s["frequency"], today, _basis(s)).isoformat()
+        s["nextPeriod"] = period_for(s["frequency"], date.fromisoformat(s["nextRunOn"]), _basis(s))["label"]
+    return {"sent": sent}
+
+
+@router.get("/reports-schedules/cron")
+async def schedules_cron(request: Request):
+    """Daily Vercel Cron (backend/vercel.json), which sends 'Authorization: Bearer <CRON_SECRET>'."""
+    import os
+    secret = os.environ.get("CRON_SECRET") or ""
+    if not secret or request.headers.get("authorization") != f"Bearer {secret}":
+        raise ApiError(401, "Not authorised.")
+    return await run_due_schedules()
+
+
+@router.delete("/reports-schedules/{sid}")
+async def stop_schedule(sid: str, user: dict = Depends(require_auth)):
+    s = modules_store.reportSchedules.get(sid)
+    if not s or (s["ownerUserId"] != user["_id"] and user.get("role") != "SUPER_ADMIN"):
+        raise ApiError(404, "Schedule not found.")
+    s.update(active=False, stoppedAt=now_iso(), stoppedBy=actor_name(user))
+    audit(user, "REPORT_SCHEDULE_STOPPED", "REPORTS", "ReportSchedule", sid, {"report": s["reportKey"]})
+    return {"schedule": s}
 
 
 @router.post("/reports-schedules/{sid}/run")

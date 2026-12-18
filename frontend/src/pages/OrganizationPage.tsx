@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { Department, Designation, Grade, Location, OrgTreeNode, Subdepartment } from '../types/employee';
+import { Department, Designation, Grade, Location, OrgTreeNode, Subdepartment, gradeLabel, lakhs } from '../types/employee';
 import { canWriteMaster } from '../utils/access';
 import { employeeService } from '../services/employeeService';
 import { request } from '../services/api';
 import { OrgChart } from '../components/organization/OrgChart';
+import { BulkUploadButton, ON_DARK } from '../components/common/BulkUpload';
 import {
   Building2,
   GitFork,
@@ -18,16 +19,32 @@ import {
   Layers,
   Search,
   Award,
+  Pencil,
+  Trash2,
+  AlertTriangle,
 } from 'lucide-react';
+
+/** Bulk upload offered on each master tab. */
+const ORG_UPLOADS: Partial<Record<string, { kind: string; title: string; description: string }>> = {
+  departments: { kind: 'departments', title: 'Departments', description: 'Name and code must be unique. The head is optional and given by employee code.' },
+  subdepartments: { kind: 'subdepartments', title: 'Sub-departments', description: 'Each row adds a sub-department under a department that already exists.' },
+  designations: { kind: 'designations', title: 'Designations', description: 'Designation titles must be unique among active designations.' },
+  locations: { kind: 'locations', title: 'Office locations', description: 'Location names must be unique; only one row may be marked as the head office.' },
+  grades: { kind: 'grades', title: 'Grades', description: 'Grade codes such as L1, L2 or M1 must be unique. The CTC band is yearly, in rupees.' },
+};
 
 export const OrganizationPage: React.FC = () => {
   const { user } = useAuth();
   // Super Admin, Admin 1 (operations & HR), HR and the legacy Admin manage the org masters
   const canManage = canWriteMaster(user?.role);
   const [grades, setGrades] = useState<Grade[]>([]);
+  const [gradeTracks, setGradeTracks] = useState<string[]>(['Individual Contributor', 'Management', 'Leadership']);
   const [isAddGradeOpen, setIsAddGradeOpen] = useState(false);
-  const [gradeForm, setGradeForm] = useState({ code: '', name: '', rank: '', description: '' });
+  const [editingGrade, setEditingGrade] = useState<Grade | null>(null);
+  const emptyGradeForm = { code: '', name: '', rank: '', track: '', minCtc: '', maxCtc: '', description: '' };
+  const [gradeForm, setGradeForm] = useState(emptyGradeForm);
   const [gradeError, setGradeError] = useState<string | null>(null);
+  const [gradeNotice, setGradeNotice] = useState<string | null>(null);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [subdepartments, setSubdepartments] = useState<Subdepartment[]>([]);
   const [designations, setDesignations] = useState<Designation[]>([]);
@@ -266,7 +283,10 @@ export const OrganizationPage: React.FC = () => {
       setUnassigned(hierRes.unassigned || []);
       employeeService
         .getGrades()
-        .then((r) => setGrades(r.grades))
+        .then((r) => {
+          setGrades(r.grades);
+          if (r.tracks?.length) setGradeTracks(r.tracks);
+        })
         .catch(() => setGrades([]));
     } catch (err: any) {
       console.error('Failed to load org data', err);
@@ -275,25 +295,69 @@ export const OrganizationPage: React.FC = () => {
     }
   };
 
-  const handleCreateGrade = async (e: React.FormEvent) => {
+  const openGradeForm = (g: Grade | null) => {
+    setGradeError(null);
+    setEditingGrade(g);
+    setGradeForm(
+      g
+        ? {
+            code: g.code,
+            name: g.name,
+            rank: g.rank != null ? String(g.rank) : '',
+            track: g.track || '',
+            minCtc: g.minCtc != null ? String(g.minCtc) : '',
+            maxCtc: g.maxCtc != null ? String(g.maxCtc) : '',
+            description: g.description || '',
+          }
+        : emptyGradeForm,
+    );
+    setIsAddGradeOpen(true);
+  };
+
+  const reloadGrades = async () => {
+    const r = await employeeService.getGrades();
+    setGrades(r.grades);
+  };
+
+  const handleSaveGrade = async (e: React.FormEvent) => {
     e.preventDefault();
     setGradeError(null);
+    const lo = gradeForm.minCtc ? Number(gradeForm.minCtc) : null;
+    const hi = gradeForm.maxCtc ? Number(gradeForm.maxCtc) : null;
+    if (lo != null && hi != null && lo > hi) {
+      setGradeError('Minimum CTC cannot be more than the maximum CTC.');
+      return;
+    }
     setIsSubmitting(true);
+    const data = {
+      name: gradeForm.name.trim(),
+      rank: gradeForm.rank ? Number(gradeForm.rank) : undefined,
+      track: gradeForm.track || undefined,
+      minCtc: lo,
+      maxCtc: hi,
+      description: gradeForm.description.trim() || undefined,
+    };
     try {
-      await employeeService.createGrade({
-        code: gradeForm.code.trim().toUpperCase(),
-        name: gradeForm.name.trim(),
-        rank: gradeForm.rank ? Number(gradeForm.rank) : undefined,
-        description: gradeForm.description.trim() || undefined,
-      });
+      if (editingGrade) await employeeService.updateGrade(editingGrade._id, data);
+      else await employeeService.createGrade({ ...data, code: gradeForm.code.trim().toUpperCase() });
       setIsAddGradeOpen(false);
-      setGradeForm({ code: '', name: '', rank: '', description: '' });
-      const r = await employeeService.getGrades();
-      setGrades(r.grades);
+      setGradeNotice(`Grade ${editingGrade ? editingGrade.code : gradeForm.code.trim().toUpperCase()} saved.`);
+      await reloadGrades();
     } catch (err: any) {
-      setGradeError(err.message || 'Error creating grade');
+      setGradeError(err.message || 'Error saving grade');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleDeleteGrade = async (g: Grade) => {
+    if (!window.confirm(`Delete grade ${g.code} (${g.name})? This cannot be undone.`)) return;
+    try {
+      await employeeService.deleteGrade(g._id);
+      setGradeNotice(`Grade ${g.code} deleted.`);
+      await reloadGrades();
+    } catch (err: any) {
+      setGradeNotice(err.message || 'Could not delete the grade.');
     }
   };
 
@@ -322,6 +386,18 @@ export const OrganizationPage: React.FC = () => {
             Department and Organization Structure
           </h1>
         </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+        {canManage && ORG_UPLOADS[subTab] && (
+          <BulkUploadButton
+            key={subTab}
+            kind={ORG_UPLOADS[subTab]!.kind}
+            title={ORG_UPLOADS[subTab]!.title}
+            description={ORG_UPLOADS[subTab]!.description}
+            onDone={fetchOrgData}
+            className={ON_DARK}
+          />
+        )}
 
         {canManage && subTab === 'departments' && (
           <button
@@ -355,10 +431,7 @@ export const OrganizationPage: React.FC = () => {
 
         {canManage && subTab === 'grades' && (
           <button
-            onClick={() => {
-              setGradeError(null);
-              setIsAddGradeOpen(true);
-            }}
+            onClick={() => openGradeForm(null)}
             className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs border border-accent"
           >
             <Plus className="w-4 h-4" />
@@ -375,6 +448,7 @@ export const OrganizationPage: React.FC = () => {
             <span>Add Office Location</span>
           </button>
         )}
+        </div>
       </div>
 
       {/* Tabs */}
@@ -649,7 +723,7 @@ export const OrganizationPage: React.FC = () => {
                     <th className="py-3 px-4">Designation Title</th>
                     <th className="py-3 px-4">Role Code</th>
                     <th className="py-3 px-4">Associated Department</th>
-                    <th className="py-3 px-4">Band / Level</th>
+                    <th className="py-3 px-4">Grade</th>
                     <th className="py-3 px-4">Active Roles</th>
                     {canManage && <th className="py-3 px-4 text-right">Actions</th>}
                   </tr>
@@ -667,7 +741,7 @@ export const OrganizationPage: React.FC = () => {
                           {desig.departmentName || desig.department}
                           {desig.subdepartment && <span className="text-slate-400"> / {desig.subdepartment}</span>}
                         </td>
-                        <td className="py-3.5 px-4 font-mono text-[11px] text-slate-500">{desig.level}</td>
+                        <td className="py-3.5 px-4 font-mono text-[11px] text-slate-500">{gradeLabel(desig.level, grades)}</td>
                         <td className="py-3.5 px-4 font-mono tabular-nums text-slate-800">
                           <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold text-[10px]">
                             {desig.memberCount} active
@@ -705,7 +779,7 @@ export const OrganizationPage: React.FC = () => {
                   <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                     <th className="py-3 px-4">Designation Title</th>
                     <th className="py-3 px-4">Department</th>
-                    <th className="py-3 px-4">Level</th>
+                    <th className="py-3 px-4">Grade</th>
                     <th className="py-3 px-4">Ended Date</th>
                     <th className="py-3 px-4">Ended By</th>
                     <th className="py-3 px-4">Reason / History Remarks</th>
@@ -728,7 +802,7 @@ export const OrganizationPage: React.FC = () => {
                           {desig.departmentName || desig.department}
                           {desig.subdepartment && <span className="text-slate-400"> / {desig.subdepartment}</span>}
                         </td>
-                        <td className="py-3.5 px-4 text-slate-500">{desig.level}</td>
+                        <td className="py-3.5 px-4 text-slate-500">{gradeLabel(desig.level, grades)}</td>
                         <td className="py-3.5 px-4 text-slate-600 font-semibold">
                           {desig.endedAt ? new Date(desig.endedAt).toLocaleDateString() : 'Historical'}
                         </td>
@@ -808,36 +882,105 @@ export const OrganizationPage: React.FC = () => {
 
       {/* Grades */}
       {subTab === 'grades' && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-          {grades.length === 0 ? (
-            <div className="py-12 text-center text-xs text-slate-500">
-              <Award className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-              No grades yet.{canManage ? ' Use "Add Grade" to create bands such as L1, L2, M1.' : ''}
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 text-xs text-slate-600 leading-relaxed">
+            <p className="font-bold text-slate-900 text-sm mb-1">What a grade is</p>
+            A grade is the seniority and pay band a role sits in. Each designation belongs to one grade, and each
+            employee has a grade (new employees get the grade of their designation). The CTC band is the yearly range
+            for the grade. Performance templates, policies and insurance cover are set per grade.
+          </div>
+          {gradeNotice && (
+            <div role="status" className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-700 flex items-center justify-between gap-3">
+              <span>{gradeNotice}</span>
+              <button onClick={() => setGradeNotice(null)} aria-label="Dismiss" className="text-slate-400 hover:text-slate-600 cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
             </div>
-          ) : (
-            <table className="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                  <th className="py-3 px-4">Code</th>
-                  <th className="py-3 px-4">Name</th>
-                  <th className="py-3 px-4">Rank</th>
-                  <th className="py-3 px-4">Employees</th>
-                  <th className="py-3 px-4">Description</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {grades.map((g) => (
-                  <tr key={g._id} className="hover:bg-slate-50/80">
-                    <td className="py-3 px-4 font-mono font-bold text-slate-900">{g.code}</td>
-                    <td className="py-3 px-4 text-slate-800">{g.name}</td>
-                    <td className="py-3 px-4 font-mono">{g.rank ?? '—'}</td>
-                    <td className="py-3 px-4 font-mono">{g.memberCount ?? 0}</td>
-                    <td className="py-3 px-4 text-slate-500">{g.description || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
           )}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-x-auto">
+            {grades.length === 0 ? (
+              <div className="py-12 text-center text-xs text-slate-500">
+                <Award className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                No grades yet.{canManage ? ' Use "Add Grade" to create bands such as L1, L2, M1.' : ''}
+              </div>
+            ) : (
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    <th className="py-3 px-4">Grade</th>
+                    <th className="py-3 px-4">Track</th>
+                    <th className="py-3 px-4">CTC band (yearly)</th>
+                    <th className="py-3 px-4">Designations</th>
+                    <th className="py-3 px-4">Employees</th>
+                    {canManage && <th className="py-3 px-4 text-right">Actions</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {grades.map((g) => (
+                    <tr key={g._id} className="hover:bg-slate-50/80 align-top">
+                      <td className="py-3 px-4 max-w-sm">
+                        <p className="whitespace-nowrap">
+                          <span className="font-mono font-bold text-slate-900">{g.code}</span>
+                          <span className="font-semibold text-slate-800"> · {g.name}</span>
+                        </p>
+                        {g.description && <p className="mt-1 text-[11px] text-slate-500 leading-snug">{g.description}</p>}
+                      </td>
+                      <td className="py-3 px-4 text-slate-600 whitespace-nowrap">{g.track || '—'}</td>
+                      <td className="py-3 px-4 font-mono whitespace-nowrap">
+                        {g.minCtc == null && g.maxCtc == null
+                          ? '—'
+                          : g.maxCtc == null
+                            ? `${lakhs(g.minCtc)} and above`
+                            : `${g.minCtc == null ? '₹0' : lakhs(g.minCtc)} – ${lakhs(g.maxCtc)}`}
+                      </td>
+                      <td className="py-3 px-4 text-slate-600 max-w-xs">
+                        {g.designations?.length ? (
+                          <div className="flex flex-wrap gap-1">
+                            {g.designations.map((t) => (
+                              <span key={t} className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">
+                                {t}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span className="font-mono font-bold">{g.memberCount ?? 0}</span>
+                        {!!g.outsideBand?.length && (
+                          <p className="mt-1 flex items-start gap-1 text-[10px] text-amber-700" title={g.outsideBand.join(', ')}>
+                            <AlertTriangle className="w-3 h-3 shrink-0 mt-px" />
+                            {g.outsideBand.length} outside the band
+                          </p>
+                        )}
+                      </td>
+                      {canManage && (
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <button
+                            onClick={() => openGradeForm(g)}
+                            aria-label={`Edit grade ${g.code}`}
+                            className="p-1.5 text-slate-500 hover:text-primary hover:bg-slate-100 rounded-lg cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteGrade(g)}
+                            disabled={!!g.memberCount || !!g.designations?.length}
+                            title={g.memberCount || g.designations?.length ? 'Only a grade with no employees or designations can be deleted' : 'Delete grade'}
+                            aria-label={`Delete grade ${g.code}`}
+                            className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-slate-500"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
         </div>
       )}
 
@@ -846,12 +989,12 @@ export const OrganizationPage: React.FC = () => {
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
             <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
-              <h3 className="text-sm font-bold text-slate-900">Add Grade</h3>
+              <h3 className="text-sm font-bold text-slate-900">{editingGrade ? `Edit grade ${editingGrade.code}` : 'Add Grade'}</h3>
               <button onClick={() => setIsAddGradeOpen(false)} aria-label="Close" className="p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer">
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <form onSubmit={handleCreateGrade} className="p-5 space-y-3 text-xs">
+            <form onSubmit={handleSaveGrade} className="p-5 space-y-3 text-xs">
               {gradeError && (
                 <div role="alert" className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg">
                   {gradeError}
@@ -863,10 +1006,12 @@ export const OrganizationPage: React.FC = () => {
                   <input
                     required
                     maxLength={10}
+                    disabled={!!editingGrade}
+                    title={editingGrade ? 'The code cannot change: employees and designations refer to it.' : undefined}
                     value={gradeForm.code}
                     onChange={(e) => setGradeForm({ ...gradeForm, code: e.target.value.toUpperCase() })}
                     placeholder="L3"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono uppercase"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono uppercase disabled:bg-slate-100 disabled:text-slate-500"
                   />
                 </div>
                 <div>
@@ -892,10 +1037,55 @@ export const OrganizationPage: React.FC = () => {
                 />
               </div>
               <div>
+                <label className="block font-semibold text-slate-700">Track</label>
+                <select
+                  value={gradeForm.track}
+                  onChange={(e) => setGradeForm({ ...gradeForm, track: e.target.value })}
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 bg-white"
+                >
+                  <option value="">Not set</option>
+                  {gradeTracks.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700">Minimum CTC (₹ / year)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1000"
+                    value={gradeForm.minCtc}
+                    onChange={(e) => setGradeForm({ ...gradeForm, minCtc: e.target.value })}
+                    placeholder="1400000"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                  />
+                  {gradeForm.minCtc && <p className="mt-0.5 text-[10px] text-slate-400">{lakhs(Number(gradeForm.minCtc))}</p>}
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700">Maximum CTC (₹ / year)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1000"
+                    value={gradeForm.maxCtc}
+                    onChange={(e) => setGradeForm({ ...gradeForm, maxCtc: e.target.value })}
+                    placeholder="2200000"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                  />
+                  {gradeForm.maxCtc && <p className="mt-0.5 text-[10px] text-slate-400">{lakhs(Number(gradeForm.maxCtc))}</p>}
+                </div>
+              </div>
+              <div>
                 <label className="block font-semibold text-slate-700">Description</label>
-                <input
+                <textarea
+                  rows={2}
                   value={gradeForm.description}
                   onChange={(e) => setGradeForm({ ...gradeForm, description: e.target.value })}
+                  placeholder="Who sits in this grade, e.g. experience and kind of role"
                   className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
                 />
               </div>
@@ -904,7 +1094,7 @@ export const OrganizationPage: React.FC = () => {
                   Cancel
                 </button>
                 <button type="submit" disabled={isSubmitting} className="px-5 py-2 font-bold text-white bg-slate-900 hover:bg-primary-hover disabled:opacity-50 rounded-lg cursor-pointer">
-                  {isSubmitting ? 'Saving...' : 'Add Grade'}
+                  {isSubmitting ? 'Saving...' : editingGrade ? 'Save changes' : 'Add Grade'}
                 </button>
               </div>
             </form>
@@ -1129,18 +1319,28 @@ export const OrganizationPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700">Band / Level</label>
+                  <label className="block text-xs font-semibold text-slate-700">Grade</label>
                   <select
                     value={desigForm.level}
                     onChange={(e) => setDesigForm({ ...desigForm, level: e.target.value })}
                     className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white font-mono"
                   >
-                    <option value="L1">L1 - Entry Level</option>
-                    <option value="L2">L2 - Associate / Mid</option>
-                    <option value="L3">L3 - Senior Staff</option>
-                    <option value="L4">L4 - Lead / Principal</option>
-                    <option value="L5">L5 - Director / VP</option>
-                    <option value="L6">L6 - CXO / Executive</option>
+                    {grades.length > 0 ? (
+                      grades.map((g) => (
+                        <option key={g._id} value={g.code}>
+                          {g.code} · {g.name}
+                        </option>
+                      ))
+                    ) : (
+                      <>
+                        <option value="L1">L1 - Entry Level</option>
+                        <option value="L2">L2 - Associate / Mid</option>
+                        <option value="L3">L3 - Senior Staff</option>
+                        <option value="L4">L4 - Lead / Principal</option>
+                        <option value="L5">L5 - Director / VP</option>
+                        <option value="L6">L6 - CXO / Executive</option>
+                      </>
+                    )}
                   </select>
                 </div>
               </div>

@@ -1,12 +1,9 @@
-import asyncio
-import csv
-import io
 import re
 from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse
 
 from app.auth.employee_access import (
     MASTER_WRITE_ROLES,
@@ -17,7 +14,9 @@ from app.auth.employee_access import (
     mask_for_log,
     mask_pan,
     mask_tail,
+    level_of,
     own_employee_id,
+    peer_manager_ids,
     present_employee,
     relation_to,
     reportee_ids,
@@ -25,7 +24,7 @@ from app.auth.employee_access import (
 from app.auth.module_access import can_write
 from app.auth.security import require_auth, require_role
 from app.errors import ApiError
-from app.routes.common import EMAIL_RE, audit, issue_invite, read_body, read_fields_and_files, unusable_password_hash
+from app.routes.common import EMAIL_RE, audit, issue_invite, read_body, unusable_password_hash
 from app.routes.onboarding import ensure_onboarding_submission
 from app.stores.db_store import db_store
 from app.utils.jsutil import add_months_date, is_finite_number, js_str, now_iso, num, today_str, truthy
@@ -55,14 +54,6 @@ REQUIRED_FIELDS = {
 # Left out of the single-employee forms: the employee enters them during onboarding and they are
 # copied to the record when HR approves it (see onboarding.verify_submission).
 IDENTITY_FIELDS = ("panNumber", "aadhaarNumber")
-
-# Bulk import template columns (in order)
-IMPORT_COLUMNS = [
-    "firstName", "lastName", "workEmail", "personalEmail", "phone", "gender", "dob",
-    "department", "subdepartment", "designation", "grade", "reportingManagerCode",
-    "joiningDate", "employmentType", "location", "annualSalary", "panNumber", "aadhaarNumber",
-]
-MAX_IMPORT_ROWS = 500
 
 SELF_EDITABLE_FIELDS = ("personalEmail", "phone", "alternatePhone", "bio", "currentAddress", "emergencyContact")
 
@@ -316,6 +307,15 @@ def identity_from_onboarding(emp: dict, tax: dict) -> dict:
     return {**current, **_statutory_ids(clean)}
 
 
+def _designation_grade(title: Optional[str]) -> Optional[str]:
+    """The grade of a designation (its level), when that grade exists in the grade master."""
+    wanted = (title or "").strip().lower()
+    desig = next((d for d in db_store.designations.values()
+                  if (d.get("title") or "").strip().lower() == wanted and d.get("status") != "ENDED"), None)
+    code = ((desig or {}).get("level") or "").strip().split(" ")[0].upper()
+    return code if code and any(g.get("code") == code for g in db_store.grades.values()) else None
+
+
 def _manager_label(mgr: Optional[dict]) -> Optional[str]:
     if not mgr:
         return None
@@ -366,7 +366,7 @@ def _create_records(actor: dict, clean: dict) -> tuple:
         "department": clean["department"],
         "subdepartment": clean.get("subdepartment") or None,
         "designation": clean["designation"],
-        "grade": clean.get("grade") or None,
+        "grade": clean.get("grade") or _designation_grade(clean["designation"]),
         "reportingManagerId": mgr["_id"] if mgr else None,
         "reportingManagerName": _manager_label(mgr),
         "joiningDate": joining_date,
@@ -444,31 +444,27 @@ async def employee_directory(search: Optional[str] = None, department: Optional[
     return {"total": len(items), "employees": [directory_entry(e) for e in items]}
 
 
-@router.get("/employees/import-template")
-async def import_template(_: dict = Depends(require_master_write)):
-    out = io.StringIO()
-    writer = csv.writer(out)
-    writer.writerow(IMPORT_COLUMNS)
-    example = {
-        "firstName": "#Asha", "lastName": "Rao", "workEmail": "asha.rao@company.com",
-        "personalEmail": "asha@gmail.com", "phone": "9876543210", "gender": "Female", "dob": "1994-05-21",
-        "department": next((d.get("name") for d in db_store.departments.values()), "Engineering & Technology"),
-        "subdepartment": "", "designation": "Software Engineer", "grade": "",
-        "reportingManagerCode": "RHA-012", "joiningDate": today_str(), "employmentType": "FULL_TIME",
-        "location": _default_location(), "annualSalary": "900000", "panNumber": "ABCDE1234F",
-        "aadhaarNumber": "234567890123",
-    }
-    writer.writerow([example[c] for c in IMPORT_COLUMNS])
-    body = (
-        "# Lines starting with # are ignored. Delete the example row, add one employee per row.\n"
-        "# Required: firstName, lastName, workEmail, phone, department, designation, joiningDate (YYYY-MM-DD), panNumber, aadhaarNumber\n"
-        + out.getvalue()
-    )
-    return Response(
-        body.encode("utf-8-sig"),
-        media_type="text/csv",
-        headers={"Content-Disposition": 'attachment; filename="employee_import_template.csv"'},
-    )
+@router.get("/employees/peers")
+async def peer_managers(search: Optional[str] = None, user: dict = Depends(require_auth)):
+    """Managers on the signed-in manager's level (same grade), with their work profile and team size."""
+    if user.get("role") != "MANAGER":
+        raise ApiError(403, "Only managers have a list of managers on their level.")
+    me = db_store.employees.get(own_employee_id(user) or "") or {}
+    peers = peer_manager_ids(user)
+    rows = []
+    for eid, basis in peers.items():
+        e = db_store.employees[eid]
+        if search and search.lower() not in " ".join(str(e.get(k) or "") for k in ("firstName", "lastName", "employeeCode", "designation", "department", "workEmail")).lower():
+            continue
+        direct = sum(1 for x in db_store.employees.values() if x.get("reportingManagerId") == eid and x.get("status") not in INACTIVE_STATUSES)
+        rows.append({**present_employee(user, e, "PEER"), "peerBasis": basis, "directReports": direct})
+    rows.sort(key=lambda r: f"{r.get('firstName') or ''} {r.get('lastName') or ''}".lower())
+    level = level_of(me)
+    grade = next((g for g in db_store.grades.values() if (g.get("code") or "").upper() == level), None) if level else None
+    return {"employees": rows, "total": len(rows),
+            "level": {"code": level, "name": (grade or {}).get("name")} if level else None,
+            "basis": "GRADE" if level else "REPORTING_MANAGER",
+            "reportsTo": me.get("reportingManagerName")}
 
 
 @router.get("/employees/{emp_id}")
@@ -526,79 +522,6 @@ async def create_employee(request: Request, actor: dict = Depends(require_master
         },
         status_code=201,
     )
-
-
-def _parse_import_file(raw: bytes) -> list:
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = raw.decode("latin-1")
-    lines = [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
-    if not lines:
-        raise ApiError(400, "The file has no rows.")
-    reader = csv.DictReader(lines)
-    by_lower = {c.lower(): c for c in IMPORT_COLUMNS}
-    headers = [h.strip() for h in (reader.fieldnames or [])]
-    unknown = [h for h in headers if h and h.lower() not in by_lower]
-    missing = [c for c in REQUIRED_FIELDS if c.lower() not in {h.lower() for h in headers}]
-    if missing:
-        raise ApiError(400, f"Missing column(s): {', '.join(missing)}. Please use the downloaded template.", unknownColumns=unknown)
-    rows = []
-    for row in reader:
-        rows.append({by_lower[k.strip().lower()]: (v or "").strip() for k, v in row.items() if k and k.strip().lower() in by_lower})
-    return rows
-
-
-@router.post("/employees/bulk-import")
-async def bulk_import(request: Request, actor: dict = Depends(require_master_write)):
-    """CSV import. Every row is fully validated first; only valid rows are created and invalid
-    rows are reported back row by row (nothing partial is ever saved for a bad row)."""
-    fields, files = await read_fields_and_files(request)
-    upload = (files.get("file") or [None])[0]
-    if not upload:
-        raise ApiError(400, "Please choose a CSV file to import.")
-    if not (upload.filename or "").lower().endswith(".csv"):
-        raise ApiError(400, "Only .csv files are supported. In Excel use File → Save As → CSV.")
-    raw = await upload.read()
-    if len(raw) > 2 * 1024 * 1024:
-        raise ApiError(400, "The import file is larger than 2 MB.")
-
-    rows = _parse_import_file(raw)
-    if len(rows) > MAX_IMPORT_ROWS:
-        raise ApiError(400, f"At most {MAX_IMPORT_ROWS} employees can be imported at once (file has {len(rows)}).")
-    dry_run = _text(fields.get("dryRun")).lower() in ("1", "true", "yes")
-    send_invites = _text(fields.get("sendInvites") or "true").lower() in ("1", "true", "yes")
-
-    index = _identity_index()
-    results, valid = [], []
-    for i, row in enumerate(rows):
-        row_no = i + 2  # row 1 is the header
-        clean, errors = _validate_new(row, index, require_identity=True)
-        name = f"{row.get('firstName', '')} {row.get('lastName', '')}".strip()
-        if errors:
-            results.append({"row": row_no, "name": name, "workEmail": row.get("workEmail"), "status": "FAILED", "errors": errors})
-        else:
-            valid.append((row_no, name, clean))
-
-    created = []
-    if not dry_run:
-        for row_no, name, clean in valid:
-            new_user, new_emp, _ = _create_records(actor, clean)
-            created.append((new_user, new_emp))
-            results.append({"row": row_no, "name": name, "workEmail": clean["workEmail"], "status": "IMPORTED",
-                            "employeeCode": new_emp["employeeCode"], "employeeId": new_emp["_id"]})
-        if created and send_invites:
-            await asyncio.gather(*(issue_invite(request, u, e, actor, False) for u, e in created))
-    else:
-        results.extend({"row": r, "name": n, "workEmail": c["workEmail"], "status": "VALID"} for r, n, c in valid)
-
-    results.sort(key=lambda r: r["row"])
-    summary = {"totalRows": len(rows), "imported": len(created), "valid": len(valid), "failed": len(rows) - len(valid), "dryRun": dry_run}
-    if not dry_run:
-        audit(actor, "EMPLOYEES_BULK_IMPORTED", "EMPLOYEE", "EmployeeImport", f"import_{len(rows)}_{today_str()}", {
-            **summary, "fileName": upload.filename, "employeeCodes": [e["employeeCode"] for _, e in created],
-        })
-    return {"success": True, "summary": summary, "results": results}
 
 
 def _flat_changes(field: str, old, new) -> list:
@@ -831,20 +754,9 @@ def _notify(user_ids, title: str, message: str) -> None:
         })
 
 
-@router.post("/employees/{emp_id}/bank-change")
-async def request_bank_change(emp_id: str, request: Request, user: dict = Depends(require_auth)):
-    """An employee (or HR on their behalf) asks to change the salary bank account. Nothing changes
-    for payroll until a different HR / admin user verifies it."""
-    emp = db_store.get_employee_by_id(emp_id)
-    if not emp:
-        raise ApiError(404, "Employee not found.")
-    is_self = relation_to(user, emp) == "SELF"
-    if not is_self and not can_write_master(user):
-        raise ApiError(403, "You can only request a bank change for your own account.")
+def check_bank_change(emp: dict, b: dict) -> dict:
     if (emp.get("pendingBankChange") or {}).get("status") == "PENDING":
         raise ApiError(409, "A bank change request is already waiting for HR verification.")
-
-    b = await read_body(request)
     errors = []
     bank_name, holder = _text(b.get("bankName")), _text(b.get("accountHolder"))
     account = re.sub(r"\s+", "", _text(b.get("accountNumber")))
@@ -862,21 +774,34 @@ async def request_bank_change(emp_id: str, request: Request, user: dict = Depend
         errors.append("IFSC must be 11 characters, e.g. HDFC0001234.")
     if errors:
         raise ApiError(400, errors[0] if len(errors) == 1 else "Please fix the highlighted fields.", errors=errors)
+    return {"bankName": bank_name, "accountHolder": holder, "accountNumber": account, "ifsc": ifsc,
+            "branch": _text(b.get("branch")) or None, "reason": _text(b.get("reason")) or None}
 
-    pending = {
-        "bankName": bank_name, "accountHolder": holder, "accountNumber": account, "ifsc": ifsc,
-        "branch": _text(b.get("branch")) or None, "reason": _text(b.get("reason")) or None,
-        "status": "PENDING", "requestedByUserId": user["_id"],
-        "requestedByName": f"{user.get('firstName')} {user.get('lastName')}", "requestedAt": now_iso(),
-    }
-    db_store.update_employee(emp_id, {"pendingBankChange": {k: v for k, v in pending.items() if v is not None}})
-    _notify(_hr_user_ids(exclude=(user["_id"], emp.get("userId"))), "Bank change awaiting verification",
-            f"{emp.get('firstName')} {emp.get('lastName')} ({emp.get('employeeCode')}) requested a salary account change.")
-    audit(user, "BANK_CHANGE_REQUESTED", "EMPLOYEE", "Employee", emp_id, {
+
+def save_bank_change(user: dict, emp: dict, fields: dict) -> None:
+    pending = {**{k: v for k, v in fields.items() if v is not None}, "status": "PENDING", "requestedByUserId": user["_id"],
+               "requestedByName": f"{user.get('firstName')} {user.get('lastName')}", "requestedAt": now_iso()}
+    db_store.update_employee(emp["_id"], {"pendingBankChange": pending})
+    audit(user, "BANK_CHANGE_REQUESTED", "EMPLOYEE", "Employee", emp["_id"], {
         "employeeCode": emp.get("employeeCode"),
         "changes": _flat_changes("bankInfo", emp.get("bankInfo") or {},
                                  {k: pending[k] for k in ("bankName", "accountHolder", "accountNumber", "ifsc")}),
     })
+
+
+@router.post("/employees/{emp_id}/bank-change")
+async def request_bank_change(emp_id: str, request: Request, user: dict = Depends(require_auth)):
+    """An employee (or HR on their behalf) asks to change the salary bank account. Nothing changes
+    for payroll until a different HR / admin user verifies it."""
+    emp = db_store.get_employee_by_id(emp_id)
+    if not emp:
+        raise ApiError(404, "Employee not found.")
+    is_self = relation_to(user, emp) == "SELF"
+    if not is_self and not can_write_master(user):
+        raise ApiError(403, "You can only request a bank change for your own account.")
+    save_bank_change(user, emp, check_bank_change(emp, await read_body(request)))
+    _notify(_hr_user_ids(exclude=(user["_id"], emp.get("userId"))), "Bank change awaiting verification",
+            f"{emp.get('firstName')} {emp.get('lastName')} ({emp.get('employeeCode')}) requested a salary account change.")
     return {"success": True, "message": "Bank change submitted. Payroll keeps using the current account until HR verifies it.",
             "employee": present_employee(user, db_store.get_employee_by_id(emp_id))}
 

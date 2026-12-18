@@ -15,6 +15,9 @@ export interface SectionReview {
   remarks?: string;
   reviewedAt?: string;
   reviewedBy?: string;
+  /** Set when the employee resubmitted after HR asked for changes: HR's earlier remark */
+  previousRemarks?: string;
+  resubmittedAt?: string;
 }
 
 export interface OnboardingQueueItem {

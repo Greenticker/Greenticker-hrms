@@ -11,7 +11,7 @@ from app.errors import ApiError
 from app.routes.common import LOGOS, audit, read_body, save_upload
 from app.services.mailer import send_mail
 from app.stores.db_store import db_store
-from app.utils.jsutil import js_str, now_iso, now_ms, truthy
+from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36, truthy
 
 router = APIRouter()
 
@@ -44,9 +44,7 @@ async def list_departments(_: dict = Depends(require_auth)):
     return {"departments": out}
 
 
-@router.post("/departments")
-async def create_department(request: Request, user: dict = Depends(require_org_write)):
-    body = await read_body(request)
+def check_department(body: dict) -> dict:
     name, code = js_str(body.get("name") or "").strip(), js_str(body.get("code") or "").strip().upper()
     head_employee_id = body.get("headEmployeeId")
     if not name or not code:
@@ -63,20 +61,27 @@ async def create_department(request: Request, user: dict = Depends(require_org_w
         if head:
             head_name = f"{head.get('firstName')} {head.get('lastName')}"
 
-    dept_id = f"dept_{now_ms()}"
-    new_dept = {
-        "_id": dept_id,
+    return {
         "name": name,
-        "code": js_str(code).upper(),
+        "code": code,
         "headEmployeeId": head_employee_id,
         "headName": head_name,
         "description": body.get("description") or "",
-        "createdAt": now_iso(),
     }
-    new_dept = {k: v for k, v in new_dept.items() if v is not None}
-    db_store.departments[dept_id] = new_dept
-    audit(user, "DEPARTMENT_CREATED", "ORGANIZATION", "Department", dept_id, {"name": name, "code": code})
-    return JSONResponse({"success": True, "department": new_dept}, status_code=201)
+
+
+def save_department(user: dict, fields: dict) -> dict:
+    dept_id = f"dept_{now_ms()}_{rand_base36(4)}"
+    dept = {"_id": dept_id, **{k: v for k, v in fields.items() if v is not None}, "createdAt": now_iso()}
+    db_store.departments[dept_id] = dept
+    audit(user, "DEPARTMENT_CREATED", "ORGANIZATION", "Department", dept_id, {"name": dept["name"], "code": dept["code"]})
+    return dept
+
+
+@router.post("/departments")
+async def create_department(request: Request, user: dict = Depends(require_org_write)):
+    dept = save_department(user, check_department(await read_body(request)))
+    return JSONResponse({"success": True, "department": dept}, status_code=201)
 
 
 @router.get("/subdepartments")
@@ -108,6 +113,28 @@ async def list_subdepartments(_: dict = Depends(require_auth)):
     return {"subdepartments": out}
 
 
+def save_subdepartment(user: dict, target: dict, clean_name: str, code=None, description=None) -> dict:
+    if not target.get("subdepartments"):
+        target["subdepartments"] = []
+    if clean_name not in target["subdepartments"]:
+        target["subdepartments"].append(clean_name)
+
+    suffix = js_str(code or re.sub(r"[^A-Za-z0-9]", "", clean_name)[:3]).upper()
+    new_sub = {
+        "_id": _subdept_id(target["_id"], clean_name),
+        "name": clean_name,
+        "code": f"{target.get('code')}-{suffix}",
+        "departmentId": target["_id"],
+        "departmentName": target.get("name"),
+        "description": description or f"Subdepartment of {target.get('name')}",
+        "memberCount": 0,
+    }
+    audit(user, "SUBDEPARTMENT_CREATED", "ORGANIZATION", "Subdepartment", new_sub["_id"], {
+        "name": clean_name, "department": target.get("name"),
+    })
+    return new_sub
+
+
 @router.post("/subdepartments")
 async def create_subdepartment(request: Request, user: dict = Depends(require_org_write)):
     body = await read_body(request)
@@ -128,24 +155,7 @@ async def create_subdepartment(request: Request, user: dict = Depends(require_or
     if not target:
         raise ApiError(404, "Parent department not found.")
 
-    if not target.get("subdepartments"):
-        target["subdepartments"] = []
-    if clean_name not in target["subdepartments"]:
-        target["subdepartments"].append(clean_name)
-
-    suffix = js_str(body.get("code") or re.sub(r"[^A-Za-z0-9]", "", clean_name)[:3]).upper()
-    new_sub = {
-        "_id": _subdept_id(target["_id"], clean_name),
-        "name": clean_name,
-        "code": f"{target.get('code')}-{suffix}",
-        "departmentId": target["_id"],
-        "departmentName": target.get("name"),
-        "description": body.get("description") or f"Subdepartment of {target.get('name')}",
-        "memberCount": 0,
-    }
-    audit(user, "SUBDEPARTMENT_CREATED", "ORGANIZATION", "Subdepartment", new_sub["_id"], {
-        "name": clean_name, "department": target.get("name"),
-    })
+    new_sub = save_subdepartment(user, target, clean_name, body.get("code"), body.get("description"))
     return JSONResponse({"success": True, "subdepartment": new_sub}, status_code=201)
 
 
@@ -162,9 +172,16 @@ async def list_designations(_: dict = Depends(require_auth)):
     }
 
 
-@router.post("/designations")
-async def create_designation(request: Request, user: dict = Depends(require_org_write)):
-    body = await read_body(request)
+def _designation_level(level) -> str:
+    """A designation's level is a grade code. With a grade master, it must be one of its codes."""
+    code = grade_code_of(level) or "L2"
+    codes = [g.get("code") for g in db_store.grades.values()]
+    if codes and code not in codes:
+        raise ApiError(400, f'Grade "{code}" does not exist. Use one of: {", ".join(sorted(codes))}.')
+    return code
+
+
+def check_designation(body: dict) -> dict:
     title = body.get("title")
     if not truthy(title):
         raise ApiError(400, "Designation title is required.")
@@ -175,25 +192,31 @@ async def create_designation(request: Request, user: dict = Depends(require_org_
     subdepartment = body.get("subdepartment")
     clean_title = js_str(title).strip()
 
-    desig_id = f"desig_{now_ms()}"
     dept_text = js_str(department).strip() if department else "General Assignment"
     subdept_text = js_str(subdepartment).strip() if subdepartment else ""
-    new_desig = {
-        "_id": desig_id,
+    return {
         "title": clean_title,
         "code": js_str(code).strip().upper() if code else clean_title[:4].upper(),
-        "level": js_str(level).strip() if level else "L2",
+        "level": _designation_level(level),
         "departmentName": dept_text,
         "department": dept_text,
         "subdepartment": subdept_text,
         "description": body.get("description") or "",
-        "status": "ACTIVE",
-        "memberCount": 0,
-        "createdAt": now_iso(),
     }
-    db_store.designations[desig_id] = new_desig
-    audit(user, "DESIGNATION_CREATED", "ORGANIZATION", "Designation", desig_id, {"title": clean_title, "code": new_desig["code"]})
-    return JSONResponse({"success": True, "designation": new_desig}, status_code=201)
+
+
+def save_designation(user: dict, fields: dict) -> dict:
+    desig_id = f"desig_{now_ms()}_{rand_base36(4)}"
+    desig = {"_id": desig_id, **fields, "status": "ACTIVE", "memberCount": 0, "createdAt": now_iso()}
+    db_store.designations[desig_id] = desig
+    audit(user, "DESIGNATION_CREATED", "ORGANIZATION", "Designation", desig_id, {"title": desig["title"], "code": desig["code"]})
+    return desig
+
+
+@router.post("/designations")
+async def create_designation(request: Request, user: dict = Depends(require_org_write)):
+    desig = save_designation(user, check_designation(await read_body(request)))
+    return JSONResponse({"success": True, "designation": desig}, status_code=201)
 
 
 @router.post("/designations/{desig_id}/end")
@@ -229,20 +252,14 @@ async def list_locations(_: dict = Depends(require_auth)):
     return {"locations": list(db_store.locations.values())}
 
 
-@router.post("/locations")
-async def create_location(request: Request, user: dict = Depends(require_org_write)):
-    body = await read_body(request)
+def check_location(body: dict) -> dict:
     if not truthy(body.get("name")):
         raise ApiError(400, "Location name is required.")
     loc_name = js_str(body["name"]).strip()
     if any((loc.get("name") or "").strip().lower() == loc_name.lower() for loc in db_store.locations.values()):
         raise ApiError(409, f'Location "{loc_name}" already exists.')
-    body["name"] = loc_name
-    loc_id = f"loc_{now_ms()}"
-    is_hq = truthy(body.get("isHeadquarters"))
-    new_loc = {
-        "_id": loc_id,
-        "name": body["name"],
+    return {
+        "name": loc_name,
         "street": body.get("street") or "",
         "city": body.get("city") or "Pune",
         "state": body.get("state") or "Maharashtra",
@@ -250,57 +267,149 @@ async def create_location(request: Request, user: dict = Depends(require_org_wri
         "zipCode": body.get("zipCode") or "411004",
         "departments": [js_str(d).strip() for d in (body.get("departments") or []) if truthy(d)],
         "subdepartments": [js_str(s).strip() for s in (body.get("subdepartments") or []) if truthy(s)],
-        "isHeadquarters": is_hq,
+        "isHeadquarters": truthy(body.get("isHeadquarters")),
     }
-    if is_hq:
+
+
+def save_location(user: dict, fields: dict) -> dict:
+    loc_id = f"loc_{now_ms()}_{rand_base36(4)}"
+    new_loc = {"_id": loc_id, **fields}
+    if new_loc["isHeadquarters"]:
         for loc in db_store.locations.values():
             loc["isHeadquarters"] = False
     db_store.locations[loc_id] = new_loc
     audit(user, "LOCATION_CREATED", "ORGANIZATION", "Location", loc_id, {"name": new_loc["name"], "city": new_loc["city"]})
-    return JSONResponse({"location": new_loc}, status_code=201)
+    return new_loc
+
+
+@router.post("/locations")
+async def create_location(request: Request, user: dict = Depends(require_org_write)):
+    return JSONResponse({"location": save_location(user, check_location(await read_body(request)))}, status_code=201)
 
 
 # ------------------------------------------------------------------- grades
 
+GRADE_TRACKS = ("Individual Contributor", "Management", "Leadership")
+
+
+def grade_code_of(value) -> str:
+    """'L5 - Lead' or 'l5' -> 'L5': the grade code at the start of a designation level."""
+    return js_str(value or "").strip().split(" ")[0].upper()
+
+
+def _annual_salary(emp: dict) -> Optional[float]:
+    try:
+        return float(emp.get("annualSalary")) if emp.get("annualSalary") not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
 @router.get("/grades")
 async def list_grades(_: dict = Depends(require_auth)):
-    employees = list(db_store.employees.values())
-    grades = sorted(db_store.grades.values(), key=lambda g: (g.get("rank") or 0, g.get("code") or ""))
-    return {"grades": [{**g, "memberCount": sum(1 for e in employees if (e.get("grade") or "").upper() == g.get("code"))} for g in grades]}
+    employees = [e for e in db_store.employees.values() if e.get("status") not in ("EXITED", "TERMINATED")]
+    designations = [d for d in db_store.designations.values() if d.get("status") != "ENDED"]
+    out = []
+    for g in sorted(db_store.grades.values(), key=lambda g: (g.get("rank") or 0, g.get("code") or "")):
+        members = [e for e in employees if (e.get("grade") or "").upper() == g.get("code")]
+        lo, hi = g.get("minCtc"), g.get("maxCtc")
+        outside = [e for e in members if (s := _annual_salary(e)) is not None
+                   and ((lo is not None and s < lo) or (hi is not None and s > hi))]
+        out.append({**g, "memberCount": len(members),
+                    "designations": sorted(d.get("title") for d in designations if grade_code_of(d.get("level")) == g.get("code")),
+                    "outsideBand": [f"{e.get('firstName')} {e.get('lastName')}".strip() for e in outside]})
+    return {"grades": out, "tracks": list(GRADE_TRACKS)}
 
 
-@router.post("/grades")
-async def create_grade(request: Request, user: dict = Depends(require_org_write)):
-    body = await read_body(request)
-    code = js_str(body.get("code") or "").strip().upper()
+def _money(body: dict, key: str, label: str):
+    v = body.get(key)
+    if v in (None, ""):
+        return None
+    try:
+        v = float(js_str(v).replace(",", "").replace("\u20b9", "").strip())
+    except ValueError:
+        raise ApiError(400, f"{label} must be an amount in rupees.")
+    if v < 0:
+        raise ApiError(400, f"{label} cannot be negative.")
+    return int(v) if v.is_integer() else v
+
+
+def check_grade(body: dict, existing: Optional[dict] = None) -> dict:
+    """Validate a grade. When editing (existing given) the code cannot change: employees refer to it."""
+    code = existing["code"] if existing else js_str(body.get("code") or "").strip().upper()
     name = js_str(body.get("name") or "").strip()
     if not code or not name:
         raise ApiError(400, "Grade code and name are required.")
     if not re.match(r"^[A-Z0-9][A-Z0-9_-]{0,9}$", code):
         raise ApiError(400, "Grade code may only use letters, digits, - and _ (max 10 characters), e.g. L3 or M1.")
-    if any(g.get("code") == code for g in db_store.grades.values()):
+    if not existing and any(g.get("code") == code for g in db_store.grades.values()):
         raise ApiError(409, f'Grade "{code}" already exists.')
+    if any((g.get("name") or "").strip().lower() == name.lower() and g is not existing for g in db_store.grades.values()):
+        raise ApiError(409, f'Another grade is already called "{name}".')
     rank = body.get("rank")
     try:
-        rank = int(rank) if rank not in (None, "") else len(db_store.grades) + 1
+        rank = int(rank) if rank not in (None, "") else (existing or {}).get("rank") or len(db_store.grades) + 1
     except (TypeError, ValueError):
         raise ApiError(400, "Rank must be a whole number.")
-    grade_id = f"grade_{now_ms()}"
-    grade = {
-        "_id": grade_id,
-        "code": code,
-        "name": name,
-        "rank": rank,
-        "description": js_str(body.get("description") or "").strip(),
-        "createdAt": now_iso(),
-        "createdBy": f"{user.get('firstName')} {user.get('lastName')} ({user.get('role')})",
-    }
+    if rank < 1:
+        raise ApiError(400, "Rank must be 1 or more (1 is the most junior).")
+    track = js_str(body.get("track") or "").strip()
+    if track:
+        track = next((t for t in GRADE_TRACKS if t.lower() == track.lower()), None)
+        if not track:
+            raise ApiError(400, f"Track must be one of: {', '.join(GRADE_TRACKS)}.")
+    lo, hi = _money(body, "minCtc", "Minimum CTC"), _money(body, "maxCtc", "Maximum CTC")
+    if lo is not None and hi is not None and lo > hi:
+        raise ApiError(400, "Minimum CTC cannot be more than the maximum CTC.")
+    return {"code": code, "name": name, "rank": rank, "track": track or None, "minCtc": lo, "maxCtc": hi,
+            "description": js_str(body.get("description") or "").strip()}
+
+
+def save_grade(user: dict, fields: dict) -> dict:
+    grade_id = f"grade_{now_ms()}_{rand_base36(4)}"
+    grade = {"_id": grade_id, **fields, "createdAt": now_iso(),
+             "createdBy": f"{user.get('firstName')} {user.get('lastName')} ({user.get('role')})"}
     db_store.grades[grade_id] = grade
-    audit(user, "GRADE_CREATED", "ORGANIZATION", "Grade", grade_id, {"code": code, "name": name})
+    audit(user, "GRADE_CREATED", "ORGANIZATION", "Grade", grade_id, {"code": grade["code"], "name": grade["name"]})
+    return grade
+
+
+@router.post("/grades")
+async def create_grade(request: Request, user: dict = Depends(require_org_write)):
+    grade = save_grade(user, check_grade(await read_body(request)))
     return JSONResponse({"success": True, "grade": grade}, status_code=201)
 
 
-# -------------------------------------------------------------- org chart
+@router.put("/grades/{grade_id}")
+async def update_grade(grade_id: str, request: Request, user: dict = Depends(require_org_write)):
+    grade = db_store.grades.get(grade_id)
+    if not grade:
+        raise ApiError(404, "Grade not found.")
+    fields = check_grade(await read_body(request), existing=grade)
+    changed = {k: {"from": grade.get(k), "to": v} for k, v in fields.items() if grade.get(k) != v}
+    updated = {**grade, **fields, "updatedAt": now_iso(),
+               "updatedBy": f"{user.get('firstName')} {user.get('lastName')} ({user.get('role')})"}
+    db_store.grades[grade_id] = updated  # assign a new dict so the change is persisted
+    audit(user, "GRADE_UPDATED", "ORGANIZATION", "Grade", grade_id, {"code": updated["code"], "changes": changed})
+    return {"success": True, "grade": updated}
+
+
+@router.delete("/grades/{grade_id}")
+async def delete_grade(grade_id: str, user: dict = Depends(require_org_write)):
+    grade = db_store.grades.get(grade_id)
+    if not grade:
+        raise ApiError(404, "Grade not found.")
+    code = grade["code"]
+    people = sum(1 for e in db_store.employees.values() if (e.get("grade") or "").upper() == code)
+    titles = [d.get("title") for d in db_store.designations.values() if d.get("status") != "ENDED" and grade_code_of(d.get("level")) == code]
+    if people or titles:
+        parts = ([f"{people} employee(s)"] if people else []) + ([f"designation(s) {', '.join(titles)}"] if titles else [])
+        raise ApiError(409, f'Grade {code} is still used by {" and ".join(parts)}. Move them to another grade first.')
+    del db_store.grades[grade_id]
+    audit(user, "GRADE_DELETED", "ORGANIZATION", "Grade", grade_id, {"code": code, "name": grade.get("name")})
+    return {"success": True}
+
+
+# ----------------------------------------------------------------- hierarchy
 
 @router.get("/organization/hierarchy")
 async def hierarchy(_: dict = Depends(require_auth)):

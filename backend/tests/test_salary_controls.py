@@ -149,3 +149,39 @@ def test_old_hold_inputs_now_really_hold(pay):
     assert pay.bank_codes() == ["E2"]
     c = pay.get("salary-controls").json()["controls"][0]
     assert (c["reason"], c["fromMonth"], c["toMonth"], c["held"][0]["month"]) == ("Docs pending", MONTH, MONTH, MONTH)
+
+
+def test_no_bank_account_means_not_paid_at_release(pay):
+    db_store.employees["e1"].pop("bankInfo")
+    pay.approve()
+    assert pay.get(f"register?month={MONTH}").json()["unpaid"][0]["employeeId"] == "e1"
+    res = pay.release()
+    assert "1 not paid" in res["message"]
+    assert (pay.slip()["status"], pay.slip()["unpaidReason"]) == ("APPROVED", "NO_BANK_ACCOUNT")
+    assert pay.slip("e2")["status"] == "PAID"
+    assert pay.bank_codes() == ["E2"]                                 # left out of the batch file
+    slip_id = pay.slip()["_id"]
+    pay.post(f"payslips/{slip_id}/pay", {"reference": "UTR9"}, 400, by=pay.finance)   # account still missing
+    db_store.employees["e1"]["bankInfo"] = {"accountNumber": "50100123456789", "ifsc": "HDFC0000001"}
+    pay.post(f"payslips/{slip_id}/pay", {}, 400, by=pay.finance)                       # reference needed
+    pay.post(f"payslips/{slip_id}/pay", {"reference": "UTR9"}, by=pay.finance)
+    assert (pay.slip()["status"], pay.slip()["transactionId"], pay.slip()["paidToAccount"]) == ("PAID", "UTR9", "XXXX6789")
+    assert "unpaidReason" not in pay.slip() and pay.bank_codes() == ["E2"]
+    pay.post(f"payslips/{slip_id}/pay", {"reference": "UTR9"}, 404, by=pay.finance)    # not twice
+
+
+def test_release_refused_when_nobody_can_be_paid(pay):
+    for e in ("e1", "e2"):
+        db_store.employees[e].pop("bankInfo")
+    pay.approve()
+    pay.release(status=400)
+
+
+def test_hold_released_without_bank_account_stays_unpaid(pay):
+    c = pay.control("HOLD")
+    pay.approve()
+    pay.release()
+    db_store.employees["e1"].pop("bankInfo")
+    done = pay.post(f"salary-controls/{c['_id']}/release", {})["control"]
+    assert done["paidMonths"] == [] and done["unpaidNoBankMonths"] == [MONTH]
+    assert (pay.slip()["status"], pay.slip()["unpaidReason"], pay.slip()["onHold"]) == ("APPROVED", "NO_BANK_ACCOUNT", False)

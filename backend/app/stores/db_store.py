@@ -14,7 +14,7 @@ import bcrypt
 
 from app.stores.seed import seed_container
 from app.utils.geofence import distance_from_office, is_valid_fix, is_within_office
-from app.utils.jsutil import clean_num, date_ms, js_round, local_hhmm, now_iso, now_ms, rand_int, today_str
+from app.utils.jsutil import clean_num, date_ms, js_round, local_hhmm, now_iso, now_ms, rand_base36, rand_int, today_str
 from app.utils.overtime import compute_shift_credit, gross_minutes_between
 
 INVITE_TTL_HOURS = 48
@@ -312,7 +312,7 @@ class DbStore:
 
     def create_lifecycle_event(self, event: dict) -> dict:
         new_event = merge({}, event)
-        new_event["_id"] = f"lc_{now_ms()}_{rand_int(1000)}"
+        new_event["_id"] = f"lc_{now_ms()}_{rand_base36(6)}"  # bulk actions create many in one millisecond
         new_event["initiatedAt"] = now_iso()
         self.lifecycleEvents.insert(0, new_event)
         return new_event

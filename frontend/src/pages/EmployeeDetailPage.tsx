@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { Employee, Department, Grade, Location } from '../types/employee';
+import { Employee, Department, Grade, Location, gradeLabel } from '../types/employee';
 import { apiErrorMessages } from '../utils/access';
 import { employeeService } from '../services/employeeService';
 import { documentService } from '../services/documentService';
@@ -104,9 +104,10 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
         .catch(() => setShiftOptions([]));
       const [empRes, docsRes, lcRes, attRes] = await Promise.all([
         employeeService.getEmployeeById(employeeId),
-        documentService.getDocuments({ employeeId }),
-        lifecycleService.getEvents({ employeeId }),
-        attendanceService.getAttendance({ employeeId }),
+        // A manager on the same level sees the work profile only; these lists stay empty for them
+        documentService.getDocuments({ employeeId }).catch(() => ({ documents: [] as any[] })),
+        lifecycleService.getEvents({ employeeId }).catch(() => ({ events: [] as any[] })),
+        attendanceService.getAttendance({ employeeId }).catch(() => ({ records: [] as any[] })),
       ]);
       setEmployee(empRes.employee);
       setAccess({
@@ -309,13 +310,16 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
   const shown = (full?: string, masked?: string) =>
     (sensitive === 'FULL' && full) || masked || full || notProvided;
 
-  const tabs = [
+  // A manager on the same level sees the work profile only
+  const isPeer = access.level === 'PEER';
+  const tabs = isPeer ? [{ id: 'employment', label: 'Employment & Org', icon: Briefcase }] : [
     { id: 'personal', label: 'Personal Information', icon: User },
     { id: 'employment', label: 'Employment & Org', icon: Briefcase },
     // Managers looking at a reportee get no bank / statutory data at all
     ...(sensitive !== 'NONE' ? [{ id: 'bank_statutory', label: 'Bank & Statutory', icon: CreditCard }] : []),
     { id: 'documents', label: 'Documents & Lifecycle', icon: FileCheck },
   ];
+  const shownTab = tabs.some((t) => t.id === activeTab) ? activeTab : (tabs[0].id as typeof activeTab);
 
   return (
     <div className="space-y-6">
@@ -378,11 +382,18 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
           )}
         </div>
 
+        {isPeer && (
+          <p className="mt-6 text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 flex items-center gap-2">
+            <Shield className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            A manager on your level: you see their work details only. Pay, personal and identity details stay private.
+          </p>
+        )}
+
         {/* Section Tabs Navigation (No single endless page!) */}
         <div className="mt-8 border-t border-slate-100 pt-4 flex flex-wrap gap-1.5">
           {tabs.map((tab) => {
             const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
+            const isActive = shownTab === tab.id;
             return (
               <button
                 key={tab.id}
@@ -402,7 +413,7 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
       </div>
 
       {/* Tab 1: Personal Details */}
-      {activeTab === 'personal' && (
+      {shownTab === 'personal' && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-6">
           <div>
             <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">
@@ -503,7 +514,7 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
       )}
 
       {/* Tab 2: Employment & Organization */}
-      {activeTab === 'employment' && (
+      {shownTab === 'employment' && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-6">
           <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider">
             Organizational Alignment & Position
@@ -546,7 +557,7 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
             </div>
             <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
               <span className="text-[10px] uppercase font-bold text-slate-400">Grade</span>
-              <p className="text-xs font-bold text-slate-900 mt-1 font-mono">{employee.grade || 'Not assigned'}</p>
+              <p className="text-xs font-bold text-slate-900 mt-1">{gradeLabel(employee.grade, gradeOptions) || 'Not assigned'}</p>
             </div>
             <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200">
               <span className="text-[10px] uppercase font-bold text-slate-400">Desk Extension</span>
@@ -557,7 +568,7 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
       )}
 
       {/* Tab 3: Bank & Statutory */}
-      {activeTab === 'bank_statutory' && (
+      {shownTab === 'bank_statutory' && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-6">
           <div>
             <div className="flex items-center justify-between mb-4">
@@ -741,7 +752,7 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
 
 
       {/* Tab 7: Documents & Lifecycle */}
-      {activeTab === 'documents' && (
+      {shownTab === 'documents' && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-6">
           <div className="flex items-center justify-between">
             <div>

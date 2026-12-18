@@ -143,5 +143,7 @@ def cancel_payroll_inputs(source_id: str) -> int:
 
 def payroll_inputs_for(employee_id: str, month: str) -> list:
     from app.stores.modules_store import modules_store
+    from app.utils.pay_schedules import sync_schedules
+    sync_schedules(month, employee_id)  # scheduled deductions / payments for this month (unlocked months only)
     return [r for r in modules_store.payrollInputs.values()
             if r.get("employeeId") == employee_id and r.get("month") == month and r.get("status") != "CANCELLED"]

@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { modulesService } from '../services/modulesService';
 import { employeeService } from '../services/employeeService';
 import { HolidayInput, HolidayItem } from '../types/modules';
+import { BulkUploadButton, ON_DARK } from '../components/common/BulkUpload';
 import { Calendar, ChevronLeft, ChevronRight, Edit2, PartyPopper, Plus, Trash2, X } from 'lucide-react';
 
 const EMPTY_FORM: HolidayInput = { name: '', date: '', type: 'MANDATORY', description: '', locations: [] };
@@ -283,14 +284,23 @@ export const HolidaysPage: React.FC = () => {
           <h1 className="text-2xl font-bold tracking-tight text-white">Public Holidays</h1>
         </div>
         {canManage && (
+          <div className="self-start md:self-auto flex flex-wrap items-center gap-2">
+          <BulkUploadButton
+            kind="holidays"
+            title="Holidays"
+            description="Load the year's holiday calendar in one go. A holiday with the same name, date and locations as an existing one is refused."
+            onDone={() => modulesService.getHolidays(true).then((r) => setHolidays(r.holidays)).catch(() => {})}
+            className={ON_DARK}
+          />
           <button
             type="button"
             onClick={() => openAdd()}
-            className="self-start md:self-auto flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs"
+            className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-xl text-xs font-bold transition-colors cursor-pointer shadow-xs"
           >
             <Plus className="w-4 h-4" />
             <span>Add Holiday</span>
           </button>
+          </div>
         )}
       </div>
 

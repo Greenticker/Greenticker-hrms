@@ -257,10 +257,12 @@ class PmsStore:
         return emp.get("reportingManagerId") if emp else None
 
     def grade_of(self, employee_id: Optional[str]) -> Optional[str]:
-        """Grade = the band (L1, L4, ...) of the employee's designation, if it has one."""
+        """The employee's grade; when none is set, the band (L1, L4, ...) of their designation."""
         emp = self.employee(employee_id)
         if not emp:
             return None
+        if (emp.get("grade") or "").strip():
+            return emp["grade"].strip().upper()
         title = (emp.get("designation") or "").strip().lower()
         for d in db_store.designations.values():
             if (d.get("title") or "").strip().lower() == title:

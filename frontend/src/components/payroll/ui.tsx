@@ -72,7 +72,7 @@ export const monthName = (month: string) => {
   const [y, m] = month.split('-').map(Number);
   return y && m ? new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) : month;
 };
-const shiftMonth = (month: string, by: number) => {
+export const shiftMonth = (month: string, by: number) => {
   const [y, m] = month.split('-').map(Number);
   const d = new Date(y, m - 1 + by, 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -194,6 +194,7 @@ const STATUS: Record<string, [string, keyof typeof PILL]> = {
   NONE: ['Not started', 'grey'], DRAFT: ['Draft', 'grey'], PREVIEW: ['Preview', 'grey'], PENDING_APPROVAL: ['Awaiting approval', 'amber'],
   APPROVED: ['Approved', 'green'], PAID: ['Paid', 'green'], REJECTED: ['Sent back', 'red'], REOPENED: ['Reopened', 'blue'],
   VERIFIED: ['Verified', 'green'], PENDING: ['Pending', 'amber'], SUBMITTED: ['To verify', 'amber'], ON_HOLD: ['On hold', 'amber'],
+  NOT_PAID: ['Not paid: no bank account', 'red'],
 };
 export const Pill: React.FC<{ s?: string; label?: string; tone?: keyof typeof PILL }> = ({ s = '', label, tone }) => {
   const words = s.replace(/_/g, ' ').toLowerCase();

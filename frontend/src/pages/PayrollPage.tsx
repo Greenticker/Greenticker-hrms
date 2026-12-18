@@ -9,6 +9,7 @@ import { InputsPanel } from '../components/payroll/Inputs';
 import { RevisionsPanel } from '../components/payroll/Revisions';
 import { SetupPanel } from '../components/payroll/Setup';
 import { HoldStopPanel } from '../components/payroll/HoldStop';
+import { SchedulesPanel } from '../components/payroll/Schedules';
 
 // HR and Finance share full payroll access: both can prepare (maker) and approve/lock (checker).
 const MAKER = ['HR', 'FINANCE'];
@@ -16,7 +17,7 @@ const CHECKER = ['HR', 'FINANCE'];
 const READ_ALL = ['HR', 'FINANCE', 'AUDITORS'];
 
 type Area = 'manage' | 'mine';
-export type Tab = 'payslips' | 'run' | 'inputs' | 'hold' | 'revisions' | 'setup';
+export type Tab = 'payslips' | 'run' | 'inputs' | 'schedules' | 'hold' | 'revisions' | 'setup';
 
 const SUBTITLE = {
   full: 'Prepare, approve and release the monthly payroll.',
@@ -45,7 +46,7 @@ export const PayrollPage: React.FC = () => {
     return [
       { id: 'run', label: 'Payroll runs' },
       ...(readAll ? [
-        { id: 'inputs', label: 'Pay inputs' }, { id: 'hold', label: 'Hold or stop salary' }, { id: 'revisions', label: 'Salary revisions' },
+        { id: 'inputs', label: 'Pay inputs' }, { id: 'schedules', label: 'Scheduled deductions' }, { id: 'hold', label: 'Hold or stop salary' }, { id: 'revisions', label: 'Salary revisions' },
         { id: 'setup', label: 'Structures and settings' },
       ] as { id: Tab; label: string }[] : []),
     ];
@@ -73,6 +74,7 @@ export const PayrollPage: React.FC = () => {
       {tab === 'payslips' && <MyPayslips />}
       {tab === 'run' && <RunsPanel month={month} setMonth={setMonth} goTo={setTab} isMaker={isMaker} isChecker={isChecker} isAccounts={isAccounts} />}
       {tab === 'inputs' && <InputsPanel month={month} setMonth={setMonth} employees={employees} isMaker={isMaker} onNext={() => setTab('run')} />}
+      {tab === 'schedules' && <SchedulesPanel employees={employees} isMaker={isMaker} />}
       {tab === 'hold' && <HoldStopPanel month={month} employees={employees} canEdit={isMaker} />}
       {tab === 'revisions' && <RevisionsPanel employees={employees} isMaker={isMaker} isChecker={isChecker} />}
       {tab === 'setup' && <SetupPanel isMaker={isMaker} employees={employees} />}

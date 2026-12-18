@@ -29,4 +29,23 @@ export interface DocumentItem {
   isDeleted?: boolean;
   deletedAt?: string;
   deletedBy?: string;
+  /** Set on a rejected document once the employee re-uploaded it: the new document's id */
+  replacedById?: string;
+  replacedAt?: string;
+  /** Set on a re-uploaded document: the rejected one it replaces, and why that was sent back */
+  replacesId?: string;
+  previousRejectionReason?: string;
+  /** Professional certification details (category CERTIFICATION) */
+  certification?: CertificationDetails;
+  certificationState?: 'VALID' | 'EXPIRING' | 'EXPIRED' | null;
+}
+
+export interface CertificationDetails {
+  name: string;
+  issuer: string;
+  credentialId?: string | null;
+  credentialUrl?: string | null;
+  issueDate?: string | null;
+  expiryDate?: string | null;
+  noExpiry?: boolean;
 }

@@ -28,6 +28,7 @@ import {
   LogOut,
 } from 'lucide-react';
 import { canRead, canWrite } from '../utils/access';
+import { ManagerTransferForm } from '../components/lifecycle/ManagerTransferForm';
 
 interface LifecyclePageProps {
   onNavigateTab?: (tabId: string) => void;
@@ -62,7 +63,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
 
   // Bulk Action Modal State
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
-  const [bulkType, setBulkType] = useState<'TRANSFER' | 'PROMOTION' | 'INCREMENT'>('TRANSFER');
+  const [bulkType, setBulkType] = useState<'TRANSFER' | 'PROMOTION' | 'INCREMENT' | 'MANAGER'>('TRANSFER');
   const [selectedBulkEmpIds, setSelectedBulkEmpIds] = useState<string[]>([]);
   const [bulkDept, setBulkDept] = useState('');
   const [bulkSubdept, setBulkSubdept] = useState('');
@@ -113,6 +114,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
 
   const handleBulkSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (bulkType === 'MANAGER') return; // ManagerTransferForm submits itself
     if (selectedBulkEmpIds.length === 0 || !bulkReason.trim()) return;
 
     setIsBulkSubmitting(true);
@@ -227,13 +229,10 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
 
   const handleInitiateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (formData.eventType === 'MANAGER_CHANGE') return; // ManagerTransferForm submits itself
     setSubmitError(null);
     if (!formData.employeeId) {
       setSubmitError('Please select the employee.');
-      return;
-    }
-    if (formData.eventType === 'MANAGER_CHANGE' && !formData.newManagerId) {
-      setSubmitError('Please select the new reporting manager.');
       return;
     }
     if (!formData.newValue.trim() || !formData.reason.trim()) {
@@ -251,7 +250,6 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
         newValue: formData.newValue,
         reason: formData.reason,
         notes: formData.notes,
-        newManagerId: formData.eventType === 'MANAGER_CHANGE' ? formData.newManagerId : undefined,
       });
 
       if (res.success) {
@@ -275,6 +273,14 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const managerTransferDone = async (message: string) => {
+    setIsModalOpen(false);
+    setIsBulkModalOpen(false);
+    setFormData((prev) => ({ ...prev, eventType: 'PROMOTION', newManagerId: '', newValue: '' }));
+    setFeedbackMsg(message);
+    await fetchData();
   };
 
   const filteredEvents = events.filter((ev) => {
@@ -329,7 +335,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
               className="h-10 px-4 bg-white text-primary hover:bg-primary-light rounded-lg text-xs font-semibold flex items-center gap-2 transition cursor-pointer"
             >
               <Zap className="w-4 h-4" />
-              <span>Bulk Action (Transfer / Promotion / Increment)</span>
+              <span>Bulk Action (Transfer / Promotion / Increment / Manager)</span>
             </button>
             <button
               onClick={() => setIsModalOpen(true)}
@@ -551,6 +557,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
                   {submitError}
                 </div>
               )}
+              {formData.eventType !== 'MANAGER_CHANGE' && (
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Target Employee *</label>
                 <select
@@ -565,6 +572,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
                   ))}
                 </select>
               </div>
+              )}
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -576,7 +584,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
                   >
                     <option value="PROMOTION">Promotion</option>
                     <option value="TRANSFER">Department Transfer</option>
-                    <option value="MANAGER_CHANGE">Transfer to another manager</option>
+                    <option value="MANAGER_CHANGE">Manager to manager transfer</option>
                     <option value="DESIGNATION_CHANGE">Designation Change</option>
                     <option value="CONFIRMATION">Probation Confirmation</option>
                     <option value="SALARY_REVISION">Salary Revision</option>
@@ -584,6 +592,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
                   </select>
                 </div>
 
+                {formData.eventType !== 'MANAGER_CHANGE' && (
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Effective Date *</label>
                   <input
@@ -594,8 +603,18 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/25"
                   />
                 </div>
+                )}
               </div>
 
+              {formData.eventType === 'MANAGER_CHANGE' ? (
+                <ManagerTransferForm
+                  employees={employees}
+                  mode="single"
+                  onDone={managerTransferDone}
+                  onCancel={() => setIsModalOpen(false)}
+                />
+              ) : (
+              <>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Previous Baseline</label>
@@ -612,8 +631,6 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
                   <label className="block font-semibold text-slate-700 mb-1">
                     {formData.eventType === 'TRANSFER'
                       ? 'New Department *'
-                      : formData.eventType === 'MANAGER_CHANGE'
-                      ? 'New Reporting Manager *'
                       : formData.eventType === 'CONFIRMATION'
                       ? 'Confirmation Status *'
                       : 'New Approved Value *'}
@@ -631,29 +648,6 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
                           {d.name}
                         </option>
                       ))}
-                    </select>
-                  ) : formData.eventType === 'MANAGER_CHANGE' ? (
-                    <select
-                      value={formData.newManagerId}
-                      onChange={(e) => {
-                        const mgr = employees.find((emp) => emp._id === e.target.value);
-                        setFormData({
-                          ...formData,
-                          newManagerId: e.target.value,
-                          newValue: mgr ? `${mgr.firstName} ${mgr.lastName}` : '',
-                        });
-                      }}
-                      required
-                      className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800"
-                    >
-                      <option value="">Select new manager...</option>
-                      {employees
-                        .filter((emp) => emp._id !== formData.employeeId)
-                        .map((emp) => (
-                          <option key={emp._id} value={emp._id}>
-                            {emp.firstName} {emp.lastName} — {emp.designation}
-                          </option>
-                        ))}
                     </select>
                   ) : (
                     <input
@@ -714,6 +708,8 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
                   Apply & Record Milestone
                 </button>
               </div>
+              </>
+              )}
             </form>
           </div>
         </div>
@@ -743,7 +739,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Bulk Lifecycle Operation *
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
                   <button
                     type="button"
                     onClick={() => setBulkType('TRANSFER')}
@@ -782,9 +778,31 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
                     <Sparkles className="w-4 h-4" />
                     <span>Bulk Salary Increment</span>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setBulkType('MANAGER')}
+                    className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                      bulkType === 'MANAGER'
+                        ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Users className="w-4 h-4" />
+                    <span>Manager to Manager</span>
+                  </button>
                 </div>
               </div>
 
+              {bulkType === 'MANAGER' ? (
+                <ManagerTransferForm
+                  employees={employees}
+                  mode="bulk"
+                  onDone={managerTransferDone}
+                  onCancel={() => setIsBulkModalOpen(false)}
+                />
+              ) : (
+              <>
               {/* Action Specific Fields */}
               {bulkType === 'TRANSFER' && (
                 <div className="grid grid-cols-2 gap-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
@@ -1007,6 +1025,8 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
                   </span>
                 </button>
               </div>
+              </>
+              )}
             </form>
           </div>
         </div>

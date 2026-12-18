@@ -3,7 +3,8 @@ import { ArrowRight, Lock, Plus, Trash2 } from 'lucide-react';
 import { payrollService } from '../../services/payrollService';
 import { Employee } from '../../types/employee';
 import { errMsg, fmtMoney, MsgState, okMsg } from '../common/ui';
-import { Btn, DataTable, Dialog, EmployeeSelect, Field, field, Message, MonthPicker, monthName, Panel, useAsk } from './ui';
+import { BulkUploadButton } from '../common/BulkUpload';
+import { Btn, DataTable, Dialog, EmployeeSelect, Field, field, Message, MonthPicker, monthName, Panel, Pill, useAsk } from './ui';
 
 type InputsData = Awaited<ReturnType<typeof payrollService.inputs>>;
 type Category = InputsData['categories'][number];
@@ -58,6 +59,11 @@ export const InputsPanel: React.FC<{ month: string; setMonth: (m: string) => voi
           <p className="text-xs text-slate-600 flex-1 min-w-48">
             {locked ? <span className="inline-flex items-center gap-1"><Lock className="w-3.5 h-3.5" /> Payroll is locked for this month.</span> : 'Add everything that changes pay this month, then go to the payroll run.'}
           </p>
+          {isMaker && (
+            <BulkUploadButton kind="pay-inputs" title="Pay inputs"
+              description="Bonuses, reimbursements, deductions, arrears and overrides for many employees. Each row names its payroll month; locked months are refused, and an input already added is not added twice."
+              onDone={load} />
+          )}
           <Btn icon={ArrowRight} onClick={onNext}>Go to payroll run</Btn>
         </div>
       </Panel>
@@ -82,7 +88,7 @@ export const InputsPanel: React.FC<{ month: string; setMonth: (m: string) => voi
                   maxHeight="max-h-80"
                   cols={[
                     { key: 'employeeName', label: 'Employee', className: 'font-medium text-slate-900' },
-                    { key: 'kind', label: 'Type', render: (r) => <>{data?.kinds[r.kind]?.label || r.kind}{r.label && <span className="block text-[11px] text-slate-500">{r.label}</span>}</> },
+                    { key: 'kind', label: 'Type', render: (r) => <>{data?.kinds[r.kind]?.label || r.kind}{r.source === 'SCHEDULE' && <> <Pill label="Scheduled" tone="blue" /></>}{r.label && <span className="block text-[11px] text-slate-500">{r.label}</span>}</> },
                     { key: 'amount', label: 'Amount or days', num: true, render: (r) => (r.days ? `${r.days} ${Number(r.days) === 1 ? 'day' : 'days'}` : fmtMoney(r.amount)) },
                     {
                       key: 'x', label: '', num: true, render: (r) => isMaker && r.source === 'MANUAL' && !locked && (

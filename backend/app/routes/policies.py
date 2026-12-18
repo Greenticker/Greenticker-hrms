@@ -1,3 +1,4 @@
+import os
 from datetime import datetime
 from typing import Optional
 
@@ -11,6 +12,7 @@ from app.routes.common import DOCUMENTS, MAX_UPLOAD_BYTES, audit, client_ip, for
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, now_iso, now_ms, rand_int, today_str, truthy
+from app.utils.policy_reviews import REVIEW_EVERY_MONTHS, review_info, run_review_reminders
 
 router = APIRouter()
 
@@ -71,6 +73,10 @@ def _policy_view(p: dict, user: dict) -> dict:
     out = {**p, "status": _pstatus(p), "acknowledged": bool(ack), "acknowledgedAt": (ack or {}).get("acknowledgedAt"),
            "canApprove": _pstatus(p) == "PENDING_APPROVAL" and user.get("role") in POLICY_AUTHORS and p.get("createdByUserId") != user["_id"],
            "canEdit": _pstatus(p) in ("DRAFT", "REJECTED") and user.get("role") in POLICY_AUTHORS}
+    if user.get("role") in POLICY_READ_ALL:
+        info = review_info({**p, "status": _pstatus(p)})
+        if info:
+            out.update(info, canMarkReviewed=user.get("role") in POLICY_AUTHORS)
     if p.get("viewOnly") and user.get("role") not in POLICY_AUTHORS:
         out.pop("fileUrl", None)
     return out
@@ -107,6 +113,55 @@ async def list_policies(status: Optional[str] = None, user: dict = Depends(requi
 async def policies_pending_count(user: dict = Depends(require_auth)):
     """Number of mandatory policies the signed-in employee still has to acknowledge."""
     return {"pending": pending_ack_count(user)}
+
+
+# ---------------------------------------------------------------- yearly review
+
+@router.get("/policies/reviews")
+async def policy_reviews(user: dict = Depends(require_role(*POLICY_READ_ALL))):
+    """Published policies and when their yearly review is due, soonest first."""
+    rows = []
+    for p in modules_store.policies.values():
+        info = review_info({**p, "status": _pstatus(p)})
+        if info:
+            rows.append({"_id": p["_id"], "title": p.get("title"), "version": p.get("version"), "category": p.get("category"),
+                         "reviewHistory": p.get("reviewHistory") or [], **info})
+    rows.sort(key=lambda r: r["daysLeft"])
+    return {"reviews": rows, "everyMonths": REVIEW_EVERY_MONTHS,
+            "dueSoon": sum(1 for r in rows if r["reviewState"] == "DUE_SOON"), "overdue": sum(1 for r in rows if r["reviewState"] == "OVERDUE")}
+
+
+@router.get("/policies/review-reminders/cron")
+async def review_reminders_cron(request: Request):
+    """Daily Vercel Cron (backend/vercel.json), which sends 'Authorization: Bearer <CRON_SECRET>'."""
+    secret = os.environ.get("CRON_SECRET") or ""
+    if not secret or request.headers.get("authorization") != f"Bearer {secret}":
+        raise ApiError(401, "Not authorised.")
+    return await run_review_reminders()
+
+
+@router.post("/policies/review-reminders/run")
+async def review_reminders_now(user: dict = Depends(require_role(*POLICY_AUTHORS))):
+    """Send any reminders that are due right now (they also go out automatically every day)."""
+    result = await run_review_reminders()
+    audit(user, "POLICY_REVIEW_REMINDERS_RUN", "POLICIES", "Policy", "reviewReminders", result)
+    return result
+
+
+@router.post("/policies/{policy_id}/reviewed")
+async def mark_reviewed(policy_id: str, request: Request, user: dict = Depends(require_role(*POLICY_AUTHORS))):
+    """The yearly review found the published policy still correct: the next review is due a year from today.
+    (If it needs changes, draft a new version instead; publishing it starts the next year too.)"""
+    p = modules_store.policies.get(policy_id)
+    if not p or _pstatus(p) != "PUBLISHED":
+        raise ApiError(400, "Only a published policy can be marked reviewed.")
+    notes = js_str((await read_body(request)).get("notes") or "").strip()[:500]
+    by = f"{user.get('firstName') or ''} {user.get('lastName') or ''}".strip()
+    p["lastReviewedAt"] = today_str()
+    p.setdefault("reviewHistory", []).append({"at": now_iso(), "by": by, "byUserId": user["_id"], "notes": notes or None})
+    info = review_info(p)
+    audit(user, "POLICY_REVIEWED", "POLICIES", "Policy", policy_id, {"version": p.get("version"), "nextReviewDate": info["nextReviewDate"]})
+    return {"success": True, "policy": _policy_view(p, user)}
 
 
 @router.get("/policies/{policy_id}")
@@ -406,7 +461,7 @@ async def holidays(all: bool = False, location: Optional[str] = None, user: dict
     return {"holidays": items, "location": location}
 
 
-def _holiday_fields(body: dict, exclude_id: Optional[str] = None) -> dict:
+def check_holiday(body: dict, exclude_id: Optional[str] = None) -> dict:
     """Validate a holiday create/update body and return the stored fields."""
     name = js_str(body.get("name") or "").strip()
     date_str = js_str(body.get("date") or "").strip()
@@ -438,10 +493,15 @@ def _holiday_fields(body: dict, exclude_id: Optional[str] = None) -> dict:
     }
 
 
+def save_holiday(user: dict, fields: dict) -> dict:
+    hol = modules_store.create_holiday(fields)
+    audit(user, "HOLIDAY_CREATED", "HOLIDAYS", "Holiday", hol["_id"], {"name": hol["name"], "date": hol["date"]})
+    return hol
+
+
 @router.post("/holidays")
 async def create_holiday(request: Request, user: dict = Depends(require_role("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1"))):
-    hol = modules_store.create_holiday(_holiday_fields(await read_body(request)))
-    audit(user, "HOLIDAY_CREATED", "HOLIDAYS", "Holiday", hol["_id"], {"name": hol["name"], "date": hol["date"]})
+    hol = save_holiday(user, check_holiday(await read_body(request)))
     return JSONResponse({"success": True, "holiday": hol}, status_code=201)
 
 
@@ -449,7 +509,7 @@ async def create_holiday(request: Request, user: dict = Depends(require_role("HR
 async def update_holiday(holiday_id: str, request: Request, user: dict = Depends(require_role("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1"))):
     if holiday_id not in modules_store.holidays:
         raise ApiError(404, "Holiday not found.")
-    hol = modules_store.update_holiday(holiday_id, _holiday_fields(await read_body(request), exclude_id=holiday_id))
+    hol = modules_store.update_holiday(holiday_id, check_holiday(await read_body(request), exclude_id=holiday_id))
     audit(user, "HOLIDAY_UPDATED", "HOLIDAYS", "Holiday", holiday_id, {"name": hol["name"], "date": hol["date"]})
     return {"success": True, "holiday": hol}
 

@@ -4,6 +4,7 @@ import { request } from '../../services/api';
 import { payrollService, SalaryRevision } from '../../services/payrollService';
 import { Employee } from '../../types/employee';
 import { errMsg, fmtMoney, MsgState, okMsg } from '../common/ui';
+import { BulkUploadButton } from '../common/BulkUpload';
 import { Btn, Column, DataTable, Dialog, Empty, EmployeeSelect, Field, field, Message, Panel, Person, Pill, useAsk } from './ui';
 
 interface PendingIncrement {
@@ -111,7 +112,14 @@ export const RevisionsPanel: React.FC<{ employees: Employee[]; isMaker: boolean;
       <Panel
         title="Salary revisions"
         subtitle="A new salary applies only after approval. Backdated revisions are paid as arrears."
-        action={isMaker && <Btn small tone="primary" icon={Plus} onClick={() => { setFormError(null); setAdding(true); }}>Propose revision</Btn>}
+        action={isMaker && (
+          <span className="inline-flex gap-2">
+            <BulkUploadButton small kind="salary-revisions" title="Salary revisions"
+              description="Appraisal letters for many employees at once. Every row becomes a proposal that a checker approves before the new CTC applies."
+              onDone={load} />
+            <Btn small tone="primary" icon={Plus} onClick={() => { setFormError(null); setAdding(true); }}>Propose revision</Btn>
+          </span>
+        )}
         flush
       >
         <DataTable

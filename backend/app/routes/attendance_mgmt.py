@@ -376,60 +376,49 @@ async def decide_request(req_id: str, request: Request, user: dict = Depends(req
     return {"request": _req_view(req, user)}
 
 
-# ------------------------------------------------------------------ bulk upload
+# ------------------------------------------------------------------ bulk upload (see routes/bulk_upload.py)
 
-@router.post("/attendance/bulk-upload")
-async def bulk_upload(request: Request, user: dict = Depends(require_role(*MASTER_WRITE_ROLES))):
-    """CSV: employeeCode,date,checkInTime,checkOutTime[,status]. Valid rows are saved, bad rows reported."""
-    _, files = await read_fields_and_files(request)
-    upload = (files.get("file") or [None])[0]
-    if not upload or not (upload.filename or "").lower().endswith(".csv"):
-        raise ApiError(400, "Upload a .csv file.")
-    text = (await upload.read()).decode("utf-8-sig", errors="replace")
-    rows = list(csv.DictReader([ln for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]))
-    if not rows:
-        raise ApiError(400, "The file has no rows.")
-    by_code = {(e.get("employeeCode") or "").upper(): e for e in db_store.employees.values()}
-    results, saved = [], 0
-    for i, row in enumerate(rows, start=2):
-        row = {(k or "").strip(): (v or "").strip() for k, v in row.items()}
-        errors = []
-        emp = by_code.get(row.get("employeeCode", "").upper())
-        if not emp:
-            errors.append(f"Unknown employee code '{row.get('employeeCode')}'.")
-        day = row.get("date", "")
-        try:
-            if date.fromisoformat(day) > date.today():
-                errors.append("Date is in the future.")
-        except ValueError:
-            errors.append("Date must be YYYY-MM-DD.")
-        cin, cout = row.get("checkInTime", ""), row.get("checkOutTime", "")
-        status = (row.get("status") or "").upper()
-        if status not in ("", "PRESENT", "ABSENT", "HALF_DAY", "WORK_FROM_HOME"):
-            errors.append("Status must be PRESENT, ABSENT, HALF_DAY or WORK_FROM_HOME.")
-        if status != "ABSENT" and not (_TIME.match(cin) and _TIME.match(cout)):
-            errors.append("Check-in and check-out must be HH:MM.")
-        if not errors and is_locked(day[:7]):
-            errors.append(f"{day[:7]} is locked.")
-        if errors:
-            results.append({"row": i, "employeeCode": row.get("employeeCode"), "date": day, "status": "FAILED", "errors": errors})
-            continue
-        rec = _record_for(emp["_id"], day)
-        if not rec:
-            rid = f"att_{now_ms()}_{rand_base36(5)}"
-            rec = {"_id": rid, "employeeId": emp["_id"], "employeeName": employee_name(emp["_id"]), "employeeCode": emp.get("employeeCode"),
-                   "department": emp.get("department"), "date": day, "shiftName": emp.get("shift"), "breakMinutes": 60}
-            db_store.attendanceRecords[rid] = rec
-        rec.update({"checkInTime": cin or None, "checkOutTime": cout or None, "status": status or "PRESENT", "source": "BULK_UPLOAD",
-                    "uploadedBy": actor_name(user)})
-        if cin and cout:
-            db_store.apply_shift_hours(rec)
-            mark_timing(rec, emp)
-        saved += 1
-        results.append({"row": i, "employeeCode": emp.get("employeeCode"), "date": day, "status": "SAVED"})
-    audit(user, "ATTENDANCE_BULK_UPLOADED", "ATTENDANCE", "AttendanceUpload", f"upload_{now_ms()}",
-          {"rows": len(rows), "saved": saved, "failed": len(rows) - saved, "fileName": upload.filename})
-    return {"summary": {"rows": len(rows), "saved": saved, "failed": len(rows) - saved}, "results": results}
+def check_attendance_row(emp: dict, row: dict) -> dict:
+    errors = []
+    day, cin, cout = row["date"], row["checkInTime"], row["checkOutTime"]
+    status = row["status"] or "PRESENT"
+    if day > date.today().isoformat():
+        errors.append("Date is in the future.")
+    if emp.get("joiningDate") and day < emp["joiningDate"][:10]:
+        errors.append(f"Date is before the employee joined ({emp['joiningDate'][:10]}).")
+    if status != "ABSENT" and not (cin and cout):
+        errors.append("Check-in and check-out are required unless the status is ABSENT.")
+    if status == "ABSENT" and (cin or cout):
+        errors.append("Leave check-in and check-out empty for an absent day.")
+    if cin and cin == cout:
+        errors.append("Check-in and check-out cannot be the same time.")
+    if is_locked(day[:7]):
+        errors.append(f"Attendance for {day[:7]} is locked.")
+    if errors:
+        raise ApiError(400, errors[0], errors=errors)
+    return {"employeeId": emp["_id"], "date": day, "checkInTime": cin or None, "checkOutTime": cout or None, "status": status}
+
+
+def save_attendance_row(user: dict, fields: dict, index: Optional[dict] = None) -> dict:
+    """`index` ({(employee id, date): record}) saves scanning every record for each row of a large upload."""
+    emp, day = db_store.employees[fields["employeeId"]], fields["date"]
+    rec = index.get((emp["_id"], day)) if index is not None else _record_for(emp["_id"], day)
+    if not rec:
+        rid = f"att_{now_ms()}_{rand_base36(5)}"
+        rec = {"_id": rid, "employeeId": emp["_id"], "employeeName": employee_name(emp["_id"]), "employeeCode": emp.get("employeeCode"),
+               "department": emp.get("department"), "date": day, "shiftName": emp.get("shift"), "breakMinutes": 60}
+        db_store.attendanceRecords[rid] = rec
+        if index is not None:
+            index[(emp["_id"], day)] = rec
+    rec.update({**fields, "source": "BULK_UPLOAD", "uploadedBy": actor_name(user)})
+    if rec["status"] == "ABSENT":
+        for key in ("totalMinutesWorked", "effectiveWorkingHours", "overtimeMinutes", "overtimeHours", "extraDayCredit", "extraPayTier",
+                    "lateMinutes", "isLate", "earlyMinutes", "isEarlyOut"):
+            rec.pop(key, None)  # left over from an earlier present-day record
+    if rec["checkInTime"] and rec["checkOutTime"]:
+        db_store.apply_shift_hours(rec)
+        mark_timing(rec, emp)
+    return rec
 
 
 # ------------------------------------------------------------------ biometric / devices

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Plus } from 'lucide-react';
-import { Department, Designation, Employee, Grade, Location, Subdepartment } from '../types/employee';
+import { Department, Designation, Employee, Grade, Location, Subdepartment, gradeLabel } from '../types/employee';
 import { Shift } from '../types/attendance';
 
 /**
@@ -126,8 +126,17 @@ export const EmployeeFormFields: React.FC<Props> = ({
             <button type="button" onClick={onAddDesignation} className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-0.5 cursor-pointer"><Plus className="w-3 h-3" />Add Designation</button>
           )}
         </div>
-        <select value={value.designation} onChange={(e) => onChange({ designation: e.target.value })} className={`${inp} bg-white`}>
-          {designations.map((d) => <option key={d._id} value={d.title}>{d.title} ({d.level})</option>)}
+        <select
+          value={value.designation}
+          onChange={(e) => {
+            // A designation sits in a grade: fill the grade when none has been picked yet
+            const level = (designations.find((d) => d.title === e.target.value)?.level || '').split(' ')[0].toUpperCase();
+            const grade = !value.grade && grades.some((g) => g.code === level) ? level : value.grade;
+            onChange({ designation: e.target.value, grade });
+          }}
+          className={`${inp} bg-white`}
+        >
+          {designations.map((d) => <option key={d._id} value={d.title}>{d.title} ({gradeLabel(d.level, grades)})</option>)}
           {!designations.some((d) => d.title === value.designation) && <option value={value.designation}>{value.designation}</option>}
         </select>
       </div>

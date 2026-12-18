@@ -31,6 +31,8 @@ export interface PayslipFull {
   periodFrom?: string;
   periodTo?: string;
   onHold?: boolean;
+  /** Left unpaid at release: no verified bank account. */
+  unpaidReason?: 'NO_BANK_ACCOUNT';
   month: string;
   monthName: string;
   structure?: string;
@@ -88,6 +90,33 @@ export interface PayrollRun {
   canApprove?: boolean;
   history?: { action: string; by: string; at: string; comment?: string; reason?: string }[];
 }
+
+/** A pay input repeated every month from startMonth till endMonth (null: until stopped). Single months can be overridden or skipped. */
+export interface PaySchedule {
+  _id: string;
+  employeeId: string;
+  employeeName: string;
+  employeeCode?: string;
+  kind: string;
+  kindLabel: string;
+  earning: boolean;
+  label: string;
+  notes?: string;
+  amount: number;
+  startMonth: string;
+  endMonth: string | null;
+  lastMonth: string | null;
+  stoppedFrom?: string;
+  stopReason?: string;
+  overrides: Record<string, { amount?: number; skip?: boolean; note?: string | null; by?: string; at?: string }>;
+  status: 'ACTIVE' | 'STOPPED' | 'COMPLETED';
+  createdBy?: string;
+  createdAt?: string;
+  progress: { monthsPaid: number; amountPaid: number; monthsPlanned: number | null; amountPlanned: number | null; nextMonth: string | null; nextAmount: number | null };
+}
+export interface ScheduleMonth { month: string; amount: number | null; planned: number; override?: PaySchedule['overrides'][string]; locked: boolean; paid: boolean; paidAmount?: number }
+export interface ScheduleKind { kind: string; label: string; earning: boolean; zeroAllowed: boolean }
+export interface ScheduleInput { employeeId?: string; kind?: string; amount: number; startMonth: string; endMonth: string | null; label?: string; notes?: string }
 
 /** HOLD: payslip prepared, payment kept back. STOP: left out of the payroll. */
 export interface SalaryControl {
@@ -216,6 +245,7 @@ export const payrollService = {
   requestUnlock: (month: string, reason: string) => send('/payroll/unlock-request', 'POST', { month, reason }),
   approveUnlock: (month: string) => send(`/payroll/unlock/${month}/approve`, 'POST', {}),
   release: (month: string, reference: string) => send<{ message: string }>('/payroll/release', 'POST', { month, reference }),
+  payUnpaid: (slipId: string, reference: string) => send<{ message: string }>(`/payroll/payslips/${slipId}/pay`, 'POST', { reference }),
   register: (month: string) => request<any>(`/payroll/register?month=${month}`),
   bankAdvice: (month: string) => downloadFile(`/payroll/bank-advice?month=${month}`, `salary_bank_advice_${month}.csv`),
   statutorySheet: <T>(kind: 'pf' | 'esic', month: string) => request<StatutorySheet<T>>(`/payroll/statutory-sheet/${kind}?month=${month}`),
@@ -224,6 +254,16 @@ export const payrollService = {
   inputs: (month: string) => request<{ inputs: any[]; locked: boolean; manualKinds: string[]; kinds: Record<string, { label: string; earning: boolean }>; categories: { id: string; label: string; kinds: string[] }[] }>(`/payroll/inputs?month=${month}`),
   addInput: (data: { employeeId: string; month: string; kind: string; amount: number; label?: string }) => send('/payroll/inputs', 'POST', data),
   removeInput: (id: string) => send(`/payroll/inputs/${id}`, 'DELETE'),
+
+  schedules: () => request<{ schedules: PaySchedule[]; kinds: ScheduleKind[]; maxMonths: number }>('/payroll/schedules'),
+  schedule: (id: string) => request<{ schedule: PaySchedule; months: ScheduleMonth[]; openEnded: boolean }>(`/payroll/schedules/${id}`),
+  addSchedule: (data: ScheduleInput) => send<{ schedule: PaySchedule }>('/payroll/schedules', 'POST', data),
+  updateSchedule: (id: string, data: ScheduleInput) => send<{ schedule: PaySchedule }>(`/payroll/schedules/${id}`, 'PUT', data),
+  overrideScheduleMonth: (id: string, month: string, data: { amount?: number; skip?: boolean; note?: string }) =>
+    send<{ schedule: PaySchedule }>(`/payroll/schedules/${id}/months/${month}`, 'PUT', data),
+  resetScheduleMonth: (id: string, month: string) => send<{ schedule: PaySchedule }>(`/payroll/schedules/${id}/months/${month}`, 'DELETE'),
+  stopSchedule: (id: string, fromMonth: string, reason: string) => send<{ schedule: PaySchedule }>(`/payroll/schedules/${id}/stop`, 'POST', { fromMonth, reason }),
+  deleteSchedule: (id: string) => send(`/payroll/schedules/${id}`, 'DELETE'),
 
   salaryControls: () => request<{ controls: SalaryControl[] }>('/payroll/salary-controls'),
   addSalaryControl: (data: { employeeId: string; type: SalaryControl['type']; fromMonth: string; toMonth: string; reason: string }) =>

@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { onboardingQueueService } from '../services/onboardingQueueService';
-import { canWrite } from '../utils/access';
+import { canWrite, canWriteMaster } from '../utils/access';
+import { documentService } from '../services/documentService';
+import { DocumentItem } from '../types/documents';
 import { OnboardingQueueItem, OnboardingQueueStats, SectionReview } from '../types/onboardingQueue';
 import {
   UserPlus,
@@ -26,6 +28,8 @@ import {
   RotateCcw,
   Users,
   Check,
+  Download,
+  Loader2,
 } from 'lucide-react';
 
 const ALL_SECTION_KEYS = [
@@ -84,7 +88,7 @@ export const OnboardingQueuePage: React.FC = () => {
 
   // Selected Submission for Review Drawer
   const [selectedSub, setSelectedSub] = useState<OnboardingQueueItem | null>(null);
-  const [activeDossierTab, setActiveDossierTab] = useState<'all' | 'profile'>('all');
+  const [activeDossierTab, setActiveDossierTab] = useState<'all' | 'profile' | 'documents'>('all');
   const [sectionActionLoading, setSectionActionLoading] = useState<string | null>(null);
   const [isVerifying, setIsVerifying] = useState(false);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
@@ -542,6 +546,17 @@ export const OnboardingQueuePage: React.FC = () => {
               >
                 Profile Data (Sections 1–7)
               </button>
+
+              <button
+                onClick={() => setActiveDossierTab('documents')}
+                className={`py-3 border-b-2 transition cursor-pointer flex items-center gap-1.5 ${
+                  activeDossierTab === 'documents'
+                    ? 'border-slate-900 text-slate-900'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Documents
+              </button>
             </div>
 
             {/* Drawer Body with Per-Section Review Dossier */}
@@ -600,6 +615,13 @@ export const OnboardingQueuePage: React.FC = () => {
                 </div>
               )}
 
+              {activeDossierTab === 'documents' ? (
+                <DossierDocuments
+                  employeeId={selectedSub.employeeId}
+                  employeeName={selectedSub.employeeName}
+                  canSee={canWriteMaster(user?.role)}
+                />
+              ) : (
               <ReadOnlyContext.Provider value={!canEditQueue}>
               <ProfileDossier
                 sub={selectedSub}
@@ -609,6 +631,7 @@ export const OnboardingQueuePage: React.FC = () => {
                 loadingKey={sectionActionLoading}
               />
               </ReadOnlyContext.Provider>
+              )}
             </div>
 
             {/* Drawer Footer: Section Clearance Summary */}
@@ -908,6 +931,200 @@ interface SectionCardProps {
   children: React.ReactNode;
 }
 
+const DOC_STATUS_STYLE: Record<string, string> = {
+  VERIFIED: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  PENDING: 'bg-amber-50 text-amber-800 border-amber-200',
+  REJECTED: 'bg-rose-50 text-rose-800 border-rose-200',
+  REVISION_REQUESTED: 'bg-rose-50 text-rose-800 border-rose-200',
+};
+
+/** The employee's documents (onboarding uploads and any others), opened in a new tab; HR can verify or send back. */
+const DossierDocuments: React.FC<{ employeeId: string; employeeName: string; canSee: boolean }> = ({ employeeId, employeeName, canSee }) => {
+  const [docs, setDocs] = useState<DocumentItem[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [rejecting, setRejecting] = useState<string | null>(null);
+  const [reason, setReason] = useState('');
+
+  const load = async () => {
+    try {
+      const res = await documentService.getDocuments({ employeeId });
+      setDocs(res.documents);
+    } catch (err: any) {
+      setError(err?.message || 'Could not load the documents.');
+      setDocs([]);
+    }
+  };
+
+  useEffect(() => {
+    if (canSee && employeeId) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [employeeId, canSee]);
+
+  if (!canSee) {
+    return (
+      <p className="p-6 text-xs text-slate-500 bg-white rounded-2xl border border-slate-200 text-center">
+        Employee documents are visible to HR and admins only.
+      </p>
+    );
+  }
+  if (!employeeId) {
+    return <p className="p-6 text-xs text-slate-500 bg-white rounded-2xl border border-slate-200 text-center">No employee record is linked to this submission yet.</p>;
+  }
+  if (docs === null) {
+    return (
+      <p className="p-6 text-xs text-slate-500 flex items-center justify-center gap-2">
+        <Loader2 className="w-4 h-4 animate-spin" /> Loading documents…
+      </p>
+    );
+  }
+
+  const act = async (id: string, fn: () => Promise<unknown>) => {
+    setBusy(id);
+    setError(null);
+    try {
+      await fn();
+    } catch (err: any) {
+      setError(err?.message || 'Something went wrong.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // Newest first; a file the employee already replaced is shown under its replacement
+  const current = docs.filter((d) => !d.replacedById);
+  const replaced = docs.filter((d) => d.replacedById);
+
+  return (
+    <div className="space-y-3">
+      {error && <div role="alert" className="p-3 text-xs bg-rose-50 border border-rose-200 text-rose-700 rounded-xl">{error}</div>}
+      {current.length === 0 ? (
+        <p className="p-8 text-xs text-slate-400 bg-white rounded-2xl border border-slate-200 text-center">
+          {employeeName || 'This employee'} has not uploaded any documents yet.
+        </p>
+      ) : (
+        <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
+          {current.map((d) => {
+            const sentBack = d.status === 'REJECTED' || (d.status as string) === 'REVISION_REQUESTED';
+            return (
+              <div key={d._id} className="p-4 text-xs space-y-2">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-bold text-slate-900 flex items-center gap-2 flex-wrap">
+                      <FileText className="w-4 h-4 text-slate-400 shrink-0" />
+                      {d.title}
+                      <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${DOC_STATUS_STYLE[d.status] || DOC_STATUS_STYLE.PENDING}`}>
+                        {sentBack ? 'Sent back' : d.status === 'VERIFIED' ? 'Verified' : 'Pending review'}
+                      </span>
+                      {d.replacesId && (
+                        <span className="px-2 py-0.5 rounded-full border text-[10px] font-bold bg-sky-50 text-sky-800 border-sky-200">Re-uploaded</span>
+                      )}
+                    </p>
+                    <p className="text-slate-500 mt-0.5 truncate">
+                      {d.fileName}
+                      {d.fileSize ? ` · ${d.fileSize}` : ''} · {d.category} · uploaded {d.uploadedAt ? new Date(d.uploadedAt).toLocaleDateString('en-IN') : '—'}
+                    </p>
+                    {d.previousRejectionReason && (
+                      <p className="text-[11px] text-slate-500 mt-0.5">Earlier copy was sent back: {d.previousRejectionReason}</p>
+                    )}
+                    {sentBack && d.rejectionReason && <p className="text-[11px] text-rose-700 mt-0.5">Reason: {d.rejectionReason}</p>}
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      onClick={() => act(d._id, () => documentService.viewDocument(d._id, d.fileName))}
+                      disabled={busy === d._id}
+                      title="Open in a new tab"
+                      className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700 flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                    >
+                      {busy === d._id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ExternalLink className="w-3.5 h-3.5" />}
+                      Open
+                    </button>
+                    <button
+                      onClick={() => act(d._id, () => documentService.downloadDocument(d._id, d.fileName))}
+                      disabled={busy === d._id}
+                      title="Download"
+                      aria-label={`Download ${d.title}`}
+                      className="p-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-600 cursor-pointer disabled:opacity-50"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                    </button>
+                    {d.status !== 'VERIFIED' && (
+                      <button
+                        onClick={() => act(d._id, async () => { await documentService.verifyDocument(d._id); await load(); })}
+                        disabled={busy === d._id}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                      >
+                        <Check className="w-3.5 h-3.5" /> Verify
+                      </button>
+                    )}
+                    {!sentBack && (
+                      <button
+                        onClick={() => { setRejecting(rejecting === d._id ? null : d._id); setReason(''); }}
+                        className="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 font-semibold cursor-pointer"
+                      >
+                        Send back
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {rejecting === d._id && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      act(d._id, async () => {
+                        await documentService.rejectDocument(d._id, reason.trim());
+                        setRejecting(null);
+                        await load();
+                      });
+                    }}
+                    className="flex gap-2"
+                  >
+                    <input
+                      autoFocus
+                      required
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      placeholder="What should the employee fix? They get this by e-mail."
+                      className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5"
+                    />
+                    <button type="submit" disabled={!reason.trim() || busy === d._id} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-semibold cursor-pointer disabled:opacity-50">
+                      Send back
+                    </button>
+                  </form>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {replaced.length > 0 && (
+        <details className="bg-white rounded-2xl border border-slate-200 p-4 text-xs">
+          <summary className="cursor-pointer font-semibold text-slate-600">Earlier copies the employee replaced ({replaced.length})</summary>
+          <ul className="mt-2 space-y-1.5">
+            {replaced.map((d) => (
+              <li key={d._id} className="flex items-center justify-between gap-2 text-slate-500">
+                <span className="truncate">
+                  {d.title} · {d.fileName}
+                  {d.rejectionReason ? ` · sent back: ${d.rejectionReason}` : ''}
+                </span>
+                <button
+                  onClick={() => act(d._id, () => documentService.viewDocument(d._id, d.fileName))}
+                  className="text-primary font-semibold hover:underline cursor-pointer shrink-0"
+                >
+                  Open
+                </button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <p className="text-[11px] text-slate-400">
+        Documents open in a new browser tab. Verifying or sending back a document e-mails the employee, as on the Documents page.
+      </p>
+    </div>
+  );
+};
+
 /** True when the viewer may only look (e.g. auditors): section actions are hidden. */
 const ReadOnlyContext = React.createContext(false);
 
@@ -966,6 +1183,14 @@ const SectionCard: React.FC<SectionCardProps> = ({
             <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
               <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
               Revision Requested
+            </span>
+          ) : review?.previousRemarks ? (
+            <span
+              title={`You asked: ${review.previousRemarks}`}
+              className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-800 border border-sky-200"
+            >
+              <RotateCcw className="w-3.5 h-3.5 text-sky-600" />
+              Updated by employee: review again
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">

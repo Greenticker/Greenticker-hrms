@@ -102,12 +102,23 @@ export type DocKey =
   | 'panCard'
   | 'cancelledCheque'
   | 'experienceLetter'
-  | 'education';
+  | 'education'
+  | 'passportPhoto'
+  | 'documentImages';
 
 export interface UploadedDocMeta {
   fileName: string;
   fileSize: number; // bytes
   fileType: string;
+  /** The chosen file, until it has been uploaded */
+  file?: File;
+  /** Document Management record once uploaded (or from an earlier submission) */
+  documentId?: string;
+  /** Earlier submission: id of the entry, size as text, and HR's verdict */
+  submittedId?: string;
+  sizeLabel?: string;
+  status?: string;
+  rejectionReason?: string;
 }
 
 export type DocsState = Record<DocKey, UploadedDocMeta[]>;
@@ -174,4 +185,6 @@ export const emptyDocs: DocsState = {
   cancelledCheque: [],
   experienceLetter: [],
   education: [],
+  passportPhoto: [],
+  documentImages: [],
 };

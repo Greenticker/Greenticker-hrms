@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { modulesService } from '../services/modulesService';
+import { BulkUploadButton, ON_DARK } from '../components/common/BulkUpload';
 import { recruitmentService, OfferInput } from '../services/recruitmentService';
 import { employeeService } from '../services/employeeService';
 import {
@@ -957,6 +958,11 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
             >
               <Plus className="w-4 h-4" /> Add candidate
             </button>
+          )}
+          {isRecruiter && (
+            <BulkUploadButton kind="candidates" title="Candidates" buttonLabel="Bulk add candidates" className={`${ON_DARK} h-auto! py-2.5!`}
+              description="Add candidates for open jobs from a sourcing sheet. Duplicates of existing candidates (same e-mail or mobile) are refused. Attach résumés from each candidate's card afterwards."
+              onDone={reloadAll} />
           )}
           <button
             hidden={isReadOnlyRole(role)}

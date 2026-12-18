@@ -103,6 +103,25 @@ export interface BankChangeRequest {
   reviewComment?: string;
 }
 
+/** A manager on the signed-in manager's level (same grade): work profile only. */
+export interface PeerManager extends DirectoryEntry {
+  subdepartment?: string;
+  grade?: string;
+  reportingManagerName?: string;
+  joiningDate?: string;
+  employmentType?: string;
+  status?: string;
+  directReports: number;
+  peerBasis: 'GRADE' | 'REPORTING_MANAGER';
+}
+export interface PeersResponse {
+  total: number;
+  employees: PeerManager[];
+  level: { code: string; name?: string } | null;
+  basis: 'GRADE' | 'REPORTING_MANAGER';
+  reportsTo?: string;
+}
+
 /** Public directory entry: what every employee may see about a colleague. */
 export interface DirectoryEntry {
   _id: string;
@@ -121,24 +140,39 @@ export interface Grade {
   code: string;
   name: string;
   rank?: number;
+  /** Individual Contributor, Management or Leadership */
+  track?: string | null;
+  /** Yearly CTC band in rupees */
+  minCtc?: number | null;
+  maxCtc?: number | null;
   description?: string;
   memberCount?: number;
+  /** Titles of the active designations in this grade */
+  designations?: string[];
+  /** Employees in this grade whose annual salary is outside the band */
+  outsideBand?: string[];
 }
 
-export interface ImportRowResult {
-  row: number;
+export type GradeInput = {
+  code?: string;
   name: string;
-  workEmail?: string;
-  status: 'IMPORTED' | 'FAILED' | 'VALID';
-  employeeCode?: string;
-  errors?: string[];
-}
+  rank?: number;
+  track?: string;
+  minCtc?: number | null;
+  maxCtc?: number | null;
+  description?: string;
+};
 
-export interface ImportResponse {
-  success: boolean;
-  summary: { totalRows: number; imported: number; valid: number; failed: number; dryRun: boolean };
-  results: ImportRowResult[];
-}
+/** "L3 · Professional" for a grade code; the code alone when the grade is not in the master. */
+export const gradeLabel = (code: string | null | undefined, grades: Grade[]): string => {
+  if (!code) return '';
+  const g = grades.find((x) => x.code === code.split(' ')[0].toUpperCase());
+  return g ? `${g.code} · ${g.name}` : code;
+};
+
+/** Yearly rupee amount as lakhs, e.g. 1400000 -> "₹14 L". */
+export const lakhs = (n: number | null | undefined): string =>
+  n == null ? '' : `₹${(n / 100000).toLocaleString('en-IN', { maximumFractionDigits: 1 })} L`;
 
 export interface Subdepartment {
   _id: string;

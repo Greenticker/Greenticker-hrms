@@ -264,6 +264,10 @@ export const QuickAddModal: React.FC<{
   onDesignation?: (d: Designation) => void;
 }> = ({ kind, departments = [], department = '', onClose, onDepartment, onSubdepartment, onDesignation }) => {
   const [form, setForm] = useState({ name: '', code: '', level: 'L2', departmentName: department, description: '' });
+  const [grades, setGrades] = useState<Grade[]>([]);
+  useEffect(() => {
+    if (kind === 'designation') employeeService.getGrades().then((r) => setGrades(r.grades)).catch(() => setGrades([]));
+  }, [kind]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const label = QUICK_ADD_LABEL[kind];
@@ -315,13 +319,19 @@ export const QuickAddModal: React.FC<{
         </label>
         {kind === 'designation' && (
           <label className="block text-xs font-semibold text-slate-700">
-            Level / Band
+            Grade
             <select value={form.level} onChange={(e) => setForm({ ...form, level: e.target.value })} className={quickInp}>
-              <option value="L1">L1 - Entry</option>
-              <option value="L2">L2 - Associate</option>
-              <option value="L3">L3 - Senior</option>
-              <option value="L4">L4 - Lead</option>
-              <option value="L5">L5 - Director</option>
+              {grades.length > 0 ? (
+                grades.map((g) => <option key={g._id} value={g.code}>{g.code} · {g.name}</option>)
+              ) : (
+                <>
+                  <option value="L1">L1 - Entry</option>
+                  <option value="L2">L2 - Associate</option>
+                  <option value="L3">L3 - Senior</option>
+                  <option value="L4">L4 - Lead</option>
+                  <option value="L5">L5 - Director</option>
+                </>
+              )}
             </select>
           </label>
         )}

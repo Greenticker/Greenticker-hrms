@@ -1,5 +1,5 @@
 import { request, getAuthToken } from './api';
-import { DocumentItem } from '../types/documents';
+import { CertificationDetails, DocumentItem } from '../types/documents';
 
 const API_BASE = '/api';
 
@@ -36,12 +36,21 @@ export const documentService = {
     title: string;
     file: File;
     expiryDate?: string;
+    /** Re-upload: the rejected document this file replaces (HR is e-mailed) */
+    replacesId?: string;
+    /** More form fields, e.g. the certification details */
+    extra?: Record<string, string | undefined>;
   }): Promise<{ success: boolean; document: DocumentItem }> => {
     const formData = new FormData();
+    Object.entries(data.extra || {}).forEach(([k, v]) => { if (v) formData.append(k, v); });
 
     formData.append('file', data.file);
     formData.append('category', data.category);
     formData.append('title', data.title);
+
+    if (data.replacesId) {
+      formData.append('replacesId', data.replacesId);
+    }
 
     if (data.employeeId) {
       formData.append('employeeId', data.employeeId);
@@ -80,11 +89,16 @@ export const documentService = {
         response.statusText ||
         'Failed to upload document';
 
-      throw new Error(message);
+      const err = new Error(message) as Error & { data?: unknown };
+      err.data = dataResponse; // keeps the per-field errors for apiErrorMessages
+      throw err;
     }
 
     return dataResponse;
   },
+
+  updateCertification: async (id: string, details: Partial<CertificationDetails> & { certificationName?: string }) =>
+    request<{ document: DocumentItem }>(`/documents/${id}/certification`, { method: 'PUT', body: JSON.stringify(details) }),
 
   uploadMultipleDocuments: async (data: {
     employeeId?: string;
@@ -179,37 +193,49 @@ export const documentService = {
   },
 
   /**
-   * Opens a document using an authenticated request.
-   * This is used instead of window.open() because the API
-   * requires the JWT Authorization header.
+   * Opens a document in a new browser tab.
+   * The API needs the JWT Authorization header, so the file is fetched here and shown from a
+   * blob URL. The tab is opened straight away, while the click still counts as a user action,
+   * so pop-up blockers allow it; it shows "Opening..." until the file has arrived.
    */
-  viewDocument: async (id: string): Promise<void> => {
-    const token = getAuthToken();
-
-    const response = await fetch(
-      `${API_BASE}/documents/${id}/download`,
-      {
-        method: 'GET',
-        headers: token
-          ? {
-              Authorization: `Bearer ${token}`,
-            }
-          : {},
-      }
-    );
-
-    if (!response.ok) {
-      throw new Error('Unable to open document');
+  viewDocument: async (id: string, fileName?: string): Promise<void> => {
+    const tab = window.open('', '_blank');
+    if (tab) {
+      tab.document.title = fileName || 'Document';
+      tab.document.body.innerHTML =
+        '<p style="font-family:system-ui,sans-serif;color:#475569;padding:24px">Opening document…</p>';
     }
 
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
+    try {
+      const token = getAuthToken();
+      const response = await fetch(`${API_BASE}/documents/${id}/download`, {
+        method: 'GET',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!response.ok) {
+        let message = 'Unable to open document';
+        try {
+          const body = await response.json();
+          message = body?.error || body?.detail || message;
+        } catch {
+          /* not JSON */
+        }
+        throw new Error(message);
+      }
 
-    window.open(url, '_blank', 'noopener,noreferrer');
-
-    setTimeout(() => {
-      URL.revokeObjectURL(url);
-    }, 60000);
+      // The server's content type decides how the tab shows the file (PDF and images open inline)
+      const type = (response.headers.get('content-type') || '').split(';')[0] || 'application/octet-stream';
+      const url = URL.createObjectURL(new Blob([await response.blob()], { type }));
+      if (tab && !tab.closed) {
+        tab.location.href = url;
+      } else {
+        window.open(url, '_blank'); // the first tab was blocked or closed
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 5 * 60 * 1000);
+    } catch (error) {
+      tab?.close();
+      throw error;
+    }
   },
 
   /**

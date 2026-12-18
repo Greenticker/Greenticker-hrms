@@ -529,7 +529,7 @@ async def delete_template(template_id: str, user: dict = Depends(require_role(HR
 
 # --------------------------------------------------------------- KPI library
 
-def _kpi_fields(body: dict) -> dict:
+def check_kpi(body: dict) -> dict:
     fields = {k: _text(body.get(k)) for k in ("department", "kra", "kpi", "unit")}
     missing = [k.upper() if k in ("kra", "kpi") else k for k, v in fields.items() if not v]
     if missing:
@@ -546,14 +546,17 @@ async def list_kpis(_: dict = Depends(require_auth)):
     return {"kpis": sorted(pms_store.pmsKpiLibrary.values(), key=lambda k: (k.get("department") != "All", k.get("department"), k.get("kra"), k.get("kpi")))}
 
 
-@router.post("/kpi-library")
-async def create_kpi(request: Request, user: dict = Depends(require_role(HR_ROLE))):
-    fields = _kpi_fields(await read_body(request))
+def save_kpi(user: dict, fields: dict) -> dict:
     kid = f"kpi_{now_ms()}_{rand_base36(5)}"
     kpi = stamp({"_id": kid, **fields}, user, created=True)
     pms_store.pmsKpiLibrary[kid] = kpi
     audit(user, "PMS_KPI_CREATED", MODULE, "pms_kpi_library", kid, fields)
-    return {"kpi": kpi}
+    return kpi
+
+
+@router.post("/kpi-library")
+async def create_kpi(request: Request, user: dict = Depends(require_role(HR_ROLE))):
+    return {"kpi": save_kpi(user, check_kpi(await read_body(request)))}
 
 
 @router.put("/kpi-library/{kpi_id}")
@@ -561,7 +564,7 @@ async def update_kpi(kpi_id: str, request: Request, user: dict = Depends(require
     kpi = pms_store.pmsKpiLibrary.get(kpi_id)
     if not kpi:
         raise ApiError(404, "KPI not found.")
-    fields = _kpi_fields(await read_body(request))
+    fields = check_kpi(await read_body(request))
     changes = [{"field": k, "old": kpi.get(k), "new": v} for k, v in fields.items() if kpi.get(k) != v]
     kpi.update(fields)
     stamp(kpi, user)
@@ -580,7 +583,7 @@ async def delete_kpi(kpi_id: str, user: dict = Depends(require_role(HR_ROLE))):
 
 # -------------------------------------------------------------- competencies
 
-def _competency_fields(body: dict) -> dict:
+def check_competency(body: dict) -> dict:
     name = _text(body.get("name"))
     if not name:
         raise ApiError(400, "Competency name is required.")
@@ -596,14 +599,17 @@ async def list_competencies(_: dict = Depends(require_auth)):
     return {"competencies": list(pms_store.pmsCompetencies.values())}
 
 
-@router.post("/competencies")
-async def create_competency(request: Request, user: dict = Depends(require_role(HR_ROLE))):
-    fields = _competency_fields(await read_body(request))
+def save_competency(user: dict, fields: dict) -> dict:
     cid = f"comp_{now_ms()}_{rand_base36(5)}"
     comp = stamp({"_id": cid, **fields}, user, created=True)
     pms_store.pmsCompetencies[cid] = comp
     audit(user, "PMS_COMPETENCY_CREATED", MODULE, "pms_competency", cid, fields)
-    return {"competency": comp}
+    return comp
+
+
+@router.post("/competencies")
+async def create_competency(request: Request, user: dict = Depends(require_role(HR_ROLE))):
+    return {"competency": save_competency(user, check_competency(await read_body(request)))}
 
 
 @router.put("/competencies/{comp_id}")
@@ -611,7 +617,7 @@ async def update_competency(comp_id: str, request: Request, user: dict = Depends
     comp = pms_store.pmsCompetencies.get(comp_id)
     if not comp:
         raise ApiError(404, "Competency not found.")
-    fields = _competency_fields(await read_body(request))
+    fields = check_competency(await read_body(request))
     changes = [{"field": k, "old": comp.get(k), "new": v} for k, v in fields.items() if comp.get(k) != v]
     comp.update(fields)
     stamp(comp, user)

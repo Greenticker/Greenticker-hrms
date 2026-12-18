@@ -482,6 +482,73 @@ def build_document_status_email(d: dict) -> dict:
     return {"subject": subject, "html": html, "text": text}
 
 
+def build_document_reupload_email(d: dict) -> dict:
+    """To HR: an employee re-uploaded documents that were sent back.
+    d: {employeeName, employeeCode?, department?, source, reviewUrl?, documents: [{title, category?, fileName?, previousReason?}]}"""
+    company = _company()
+    docs = d.get("documents") or []
+    who = js_str(d.get("employeeName")) + (f" ({js_str(d.get('employeeCode'))})" if d.get("employeeCode") else "")
+    subject = f"Document re-uploaded: {who} - {company}"
+    rows = "".join(
+        "<tr>"
+        f"<td style='padding:6px 12px;border:1px solid #e2e8f0'><b>{esc(x.get('title'))}</b>"
+        + (f"<div style='font-size:12px;color:#64748b'>{esc(x.get('fileName'))}</div>" if x.get("fileName") else "")
+        + "</td>"
+        f"<td style='padding:6px 12px;border:1px solid #e2e8f0'>{esc(x.get('category') or '')}</td>"
+        f"<td style='padding:6px 12px;border:1px solid #e2e8f0;color:#7f1d1d'>{esc(x.get('previousReason') or '-')}</td>"
+        "</tr>"
+        for x in docs
+    )
+    link = d.get("reviewUrl")
+    html = _shell("Document re-uploaded", f"""<p>Dear HR team,</p>
+<p><b>{esc(who)}</b>{(' of ' + esc(d.get('department'))) if d.get('department') else ''} has re-uploaded {len(docs)} document(s) through {esc(d.get('source') or 'the HRMS')}. They are waiting for your review.</p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;font-size:13px;margin:12px 0">
+<tr style="background:#f8fafc"><th align="left" style="padding:6px 12px;border:1px solid #e2e8f0">Document</th><th align="left" style="padding:6px 12px;border:1px solid #e2e8f0">Category</th><th align="left" style="padding:6px 12px;border:1px solid #e2e8f0">Why it was sent back</th></tr>
+{rows}</table>
+{f'<p><a href="{esc(link)}" style="color:#1d4ed8">Open the HRMS to review</a></p>' if link else ''}
+<p>Regards,<br/>{esc(company)} HRMS</p>""")
+    text = (
+        f"Dear HR team,\n\n{who} has re-uploaded {len(docs)} document(s) through {js_str(d.get('source') or 'the HRMS')}:\n\n"
+        + "\n".join(f"- {js_str(x.get('title'))}" + (f" ({js_str(x.get('fileName'))})" if x.get("fileName") else "")
+                    + (f" - sent back because: {js_str(x.get('previousReason'))}" if x.get("previousReason") else "") for x in docs)
+        + (f"\n\nReview: {js_str(link)}" if link else "")
+        + f"\n\nRegards,\n{company} HRMS"
+    )
+    return {"subject": subject, "html": html, "text": text}
+
+
+def build_policy_review_email(d: dict) -> dict:
+    """To HR: published policies whose yearly review is due.
+    d: {when: 'WEEK' | 'DAY', policies: [{title, version, nextReviewDate, lastReviewed?, daysLeft}], url?}"""
+    company = _company()
+    items = d.get("policies") or []
+    soon = "in one week" if d.get("when") == "WEEK" else "tomorrow"
+    subject = (f"Policy review due {soon}: {js_str(items[0].get('title'))}" if len(items) == 1
+               else f"{len(items)} policy reviews due {soon}") + f" - {company}"
+    rows = "".join(
+        "<tr>"
+        f"<td style='padding:6px 12px;border:1px solid #e2e8f0'><b>{esc(x.get('title'))}</b> <span style='color:#64748b'>{esc(x.get('version') or '')}</span></td>"
+        f"<td style='padding:6px 12px;border:1px solid #e2e8f0'>{esc(x.get('nextReviewDate'))}</td>"
+        f"<td style='padding:6px 12px;border:1px solid #e2e8f0'>{esc(x.get('lastReviewed') or '-')}</td>"
+        "</tr>"
+        for x in items
+    )
+    link = d.get("url")
+    html = _shell("Yearly policy review", f"""<p>Dear HR team,</p>
+<p>Every policy is reviewed once a year. The review of the following {'policy is' if len(items) == 1 else 'policies are'} due <b>{soon}</b>:</p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;font-size:13px;margin:12px 0">
+<tr style="background:#f8fafc"><th align="left" style="padding:6px 12px;border:1px solid #e2e8f0">Policy</th><th align="left" style="padding:6px 12px;border:1px solid #e2e8f0">Review due</th><th align="left" style="padding:6px 12px;border:1px solid #e2e8f0">Last reviewed</th></tr>
+{rows}</table>
+<p>Open the policy, check it is still correct, then either mark it reviewed or draft a new version.</p>
+{f'<p><a href="{esc(link)}" style="color:#1d4ed8">Open Policies in the HRMS</a></p>' if link else ''}
+<p>Regards,<br/>{esc(company)} HRMS</p>""")
+    text = (f"Dear HR team,\n\nEvery policy is reviewed once a year. Due {soon}:\n\n"
+            + "\n".join(f"- {js_str(x.get('title'))} {js_str(x.get('version') or '')}: review due {js_str(x.get('nextReviewDate'))}" for x in items)
+            + "\n\nOpen the policy, check it is still correct, then mark it reviewed or draft a new version."
+            + (f"\n\n{js_str(link)}" if link else "") + f"\n\nRegards,\n{company} HRMS")
+    return {"subject": subject, "html": html, "text": text}
+
+
 def build_shift_change_email(d: dict) -> dict:
     """Shift assignment change notice. d: {employeeName, oldShift?, newShift, effectiveDate?, hrName?}."""
     company = _company()

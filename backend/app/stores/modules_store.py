@@ -80,6 +80,7 @@ class ModulesStore:
         self.payrollInputs: dict = {}
         self.payrollLocks: dict = {}
         self.salaryControls: dict = {}  # salary on hold / processing stopped
+        self.paySchedules: dict = {}  # recurring deductions / payments / overrides (utils/pay_schedules.py)
         # Attendance workflow
         self.attendanceSettings: dict = {}
         self.attendanceRequests: dict = {}
@@ -366,7 +367,7 @@ class ModulesStore:
         return sorted(self.holidays.values(), key=lambda h: h.get("date") or "")
 
     def create_holiday(self, data: dict) -> dict:
-        hol_id = f"hol_{now_ms()}"
+        hol_id = f"hol_{now_ms()}_{rand_base36(4)}"
         hol = {**data, "_id": hol_id}
         self.holidays[hol_id] = hol
         return hol

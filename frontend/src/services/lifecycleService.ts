@@ -2,6 +2,17 @@ import { request } from './api';
 import { LifecycleEvent, LifecycleEventType } from '../types/lifecycle';
 
 export const lifecycleService = {
+  /** Moves direct reports of one manager (or of no one: 'NONE') to another manager. */
+  managerTransfer: async (data: {
+    fromManagerId: string;
+    toManagerId: string;
+    employeeIds: string[];
+    effectiveDate: string;
+    reason: string;
+    notes?: string;
+  }): Promise<{ success: boolean; moved: number; from: string; to: string; events: LifecycleEvent[] }> =>
+    request('/lifecycle/manager-transfer', { method: 'POST', body: JSON.stringify(data) }),
+
   getEvents: async (params?: {
     eventType?: string;
     employeeId?: string;

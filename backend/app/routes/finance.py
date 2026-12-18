@@ -7,6 +7,7 @@ employees see their own claims and loans, managers approve their team's claims."
 
 import csv
 import io
+import re
 from datetime import date
 from typing import Optional
 from xml.sax.saxutils import escape
@@ -20,7 +21,8 @@ from app.routes.common import DOCUMENTS, audit, read_body, read_fields_and_files
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36, today_str
-from app.utils.salary_controls import STOP, control_for, slip_held
+from app.utils.salary_controls import STOP, awaiting_bank, control_for, slip_held
+from app.utils.spreadsheet import Column, read_rows
 from app.utils.workflow import (
     actor_name, add_payroll_input, employee_name, is_in_team, manager_of, my_employee_id,
     notify_employee, notify_roles, payroll_month_locked,
@@ -460,27 +462,45 @@ async def reopen_period(month: str, request: Request, user: dict = Depends(requi
 
 # ------------------------------------------------------------------ bank reconciliation
 
+MAX_STATEMENT_ROWS = 20000
+FAILED_BANK_STATUSES = ("FAILED", "RETURNED", "REJECTED")
+BANK_STATEMENT_COLUMNS = [
+    Column("accountNumber", "Account number", True, "id", "The beneficiary account credited.", "50100123456789",
+           aliases=("account", "account no", "beneficiary account", "beneficiary account number")),
+    Column("amount", "Amount", True, "number", "Amount credited, in rupees.", "48250", aliases=("amount inr", "credit amount", "txn amount")),
+    Column("status", "Status", choices=("SUCCESS", "PAID", "PROCESSED", "FAILED", "RETURNED", "REJECTED"),
+           hint="Blank means SUCCESS.", aliases=("txn status", "transaction status")),
+    Column("reference", "Reference", type="id", hint="UTR or bank reference.", example="HDFCN52026121812345", aliases=("utr", "utr no", "bank reference")),
+]
+
+
 @router.post("/finance/bank-recon")
 async def bank_recon(request: Request, user: dict = Depends(require_role(*ACCOUNTS))):
-    """Upload the bank statement CSV (accountNumber, amount, status[, reference]) for a salary month."""
+    """Upload the bank statement (.xlsx or .csv: account number, amount, status, reference) for a salary month.
+    The whole file is refused if any row is invalid, so a reconciliation is never based on part of a statement."""
     fields, files = await read_fields_and_files(request)
     month = _month(fields.get("month"))
     upload = (files.get("file") or [None])[0]
     if not upload:
-        raise ApiError(400, "Upload the bank statement (.csv).")
-    text = (await upload.read()).decode("utf-8-sig", errors="replace")
-    stmt = []
-    for row in csv.DictReader([ln for ln in text.splitlines() if ln.strip()]):
-        row = {(k or "").strip().lower(): (v or "").strip() for k, v in row.items()}
-        try:
-            amt = float(row.get("amount") or 0)
-        except ValueError:
-            amt = 0.0
-        stmt.append({"accountNumber": row.get("accountnumber") or row.get("account") or "", "amount": amt,
-                     "status": (row.get("status") or "SUCCESS").upper(), "reference": row.get("reference") or row.get("utr") or ""})
+        raise ApiError(400, "Upload the bank statement (.xlsx or .csv).")
+    rows = read_rows(upload.filename or "", await upload.read(), BANK_STATEMENT_COLUMNS, max_rows=MAX_STATEMENT_ROWS, allow_extra=True)
+    bad = []
+    for r in rows:
+        errors = list(r["errors"])
+        if not errors and not re.fullmatch(r"\d{6,20}", r["clean"]["accountNumber"].replace(" ", "")):
+            errors.append("Account number must be 6 to 20 digits.")
+        if not errors and r["clean"]["amount"] <= 0:
+            errors.append("Amount must be above zero.")
+        if errors:
+            bad.append({"row": r["row"], "errors": errors, "values": r["values"]})
+    if bad:
+        raise ApiError(400, f"{len(bad)} row(s) of the statement have errors. Fix them and upload the statement again.",
+                       errors=[f"Row {b['row']}: {' '.join(b['errors'])}" for b in bad[:50]], rows=bad[:200])
+    stmt = [{"accountNumber": r["clean"]["accountNumber"].replace(" ", ""), "amount": round(r["clean"]["amount"], 2),
+             "status": r["clean"]["status"] or "SUCCESS", "reference": r["clean"]["reference"]} for r in rows]
     expected = []
     for p in modules_store.payslips.values():
-        if p.get("month") != month or p.get("status") not in ("APPROVED", "PAID") or (p.get("netSalary") or 0) <= 0 or slip_held(p):
+        if p.get("month") != month or p.get("status") not in ("APPROVED", "PAID") or (p.get("netSalary") or 0) <= 0 or slip_held(p) or awaiting_bank(p):
             continue
         bank = (db_store.employees.get(p["employeeId"]) or {}).get("bankInfo") or {}
         if bank.get("accountNumber"):
@@ -494,7 +514,7 @@ async def bank_recon(request: Request, user: dict = Depends(require_role(*ACCOUN
             unmatched.append({**e, "reason": "Not found in bank statement (or amount differs)"})
             continue
         used.add(hit)
-        if stmt[hit]["status"] in ("FAILED", "RETURNED", "REJECTED"):
+        if stmt[hit]["status"] in FAILED_BANK_STATUSES:
             failed.append({**e, "reference": stmt[hit]["reference"], "reason": f"Bank status {stmt[hit]['status']}"})
         else:
             matched.append({**e, "reference": stmt[hit]["reference"]})
@@ -781,9 +801,7 @@ async def list_loans(employeeId: Optional[str] = None, user: dict = Depends(requ
     return {"loans": [_loan_view(l) for l in sorted(rows, key=lambda l: l["sanctionedAt"], reverse=True)]}
 
 
-@router.post("/finance/loans")
-async def sanction_loan(request: Request, user: dict = Depends(require_role(*FINANCE))):
-    b = await read_body(request)
+def check_loan(user: dict, b: dict) -> dict:
     emp_id = b.get("employeeId")
     if emp_id not in db_store.employees:
         raise ApiError(404, "Employee not found.")
@@ -800,6 +818,12 @@ async def sanction_loan(request: Request, user: dict = Depends(require_role(*FIN
     while payroll_month_locked(start):
         y, m = (int(x) for x in start.split("-"))
         start = f"{y + (m == 12)}-{(m % 12) + 1:02d}"
+    return {"employeeId": emp_id, "type": "ADVANCE" if b.get("type") == "ADVANCE" else "LOAN", "principal": round(principal, 2),
+            "tenureMonths": tenure, "startMonth": start, "reason": js_str(b.get("reason") or "").strip()}
+
+
+def save_loan(user: dict, fields: dict) -> dict:
+    emp_id, principal, tenure, start = (fields[k] for k in ("employeeId", "principal", "tenureMonths", "startMonth"))
     emi = round(principal / tenure, 2)
     lid = _id("loan")
     schedule = []
@@ -809,11 +833,15 @@ async def sanction_loan(request: Request, user: dict = Depends(require_role(*FIN
         amt = emi if i < tenure - 1 else round(principal - emi * (tenure - 1), 2)
         schedule.append({"month": month, "emi": amt})
         add_payroll_input(emp_id, month, "LOAN_EMI", amount=amt, source="LOAN", source_id=f"loan:{lid}:{month}",
-                          label=f"{(b.get('type') or 'LOAN').title()} EMI {i + 1}/{tenure}", by=user)
-    loan = {"_id": lid, "employeeId": emp_id, "employeeName": employee_name(emp_id), "type": "ADVANCE" if b.get("type") == "ADVANCE" else "LOAN",
-            "principal": round(principal, 2), "tenureMonths": tenure, "emi": emi, "startMonth": start, "schedule": schedule,
-            "reason": js_str(b.get("reason") or ""), "status": "ACTIVE", "sanctionedBy": actor_name(user), "sanctionedAt": now_iso()}
+                          label=f"{fields['type'].title()} EMI {i + 1}/{tenure}", by=user)
+    loan = {"_id": lid, **fields, "employeeName": employee_name(emp_id), "emi": emi, "schedule": schedule, "status": "ACTIVE", "sanctionedBy": actor_name(user), "sanctionedAt": now_iso()}
     modules_store.loans[lid] = loan
     notify_employee(emp_id, f"{loan['type'].title()} sanctioned", f"₹{principal:,.0f}, EMI ₹{emi:,.0f} from {start}", "PAYROLL")
     audit(user, "LOAN_SANCTIONED", "FINANCE", "Loan", lid, {"employeeId": emp_id, "principal": principal, "tenure": tenure})
+    return loan
+
+
+@router.post("/finance/loans")
+async def sanction_loan(request: Request, user: dict = Depends(require_role(*FINANCE))):
+    loan = save_loan(user, check_loan(user, await read_body(request)))
     return JSONResponse({"loan": _loan_view(loan)}, status_code=201)

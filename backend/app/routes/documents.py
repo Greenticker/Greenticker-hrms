@@ -16,11 +16,13 @@ from app.routes.common import (
     MAX_UPLOAD_BYTES,
     audit,
     format_bytes,
+    get_app_base_url,
     read_body,
     read_fields_and_files,
     save_upload,
     stored_file_response,
 )
+from app.services.document_alerts import REJECTED_STATUSES, notify_hr_reupload, placeholder_pdf
 from app.stores.db_store import db_store
 from app.utils.jsutil import js_str, now_iso, now_ms, truthy
 
@@ -47,6 +49,33 @@ def _can_access_document(user: dict, doc: dict) -> bool:
     return user.get("role") in MASTER_WRITE_ROLES or doc.get("employeeId") == user.get("employeeId")
 
 
+def _replaced_document(user: dict, emp: dict, replaces_id) -> Optional[dict]:
+    """The rejected document a re-upload replaces. Only the employee themself re-uploads; the
+    document must be theirs, sent back by HR and not replaced already."""
+    if not replaces_id:
+        return None
+    old = db_store.documents.get(js_str(replaces_id))
+    if not old or old.get("employeeId") != emp.get("_id") or old.get("isDeleted"):
+        raise ApiError(400, "The document to replace was not found.")
+    if old.get("status") not in REJECTED_STATUSES:
+        raise ApiError(400, "Only a document HR sent back can be re-uploaded.")
+    if old.get("replacedById"):
+        raise ApiError(409, "This document has already been re-uploaded.")
+    if user.get("employeeId") != emp.get("_id"):
+        raise ApiError(403, "Only the employee can re-upload their own document.")
+    return old
+
+
+def _link_reupload(old: dict, new_doc: dict) -> dict:
+    """Marks the old document as replaced and returns the line for HR's e-mail."""
+    now = now_iso()
+    db_store.update_document(old["_id"], {"replacedById": new_doc["_id"], "replacedAt": now})
+    db_store.update_document(new_doc["_id"], {"replacesId": old["_id"], "previousRejectionReason": old.get("rejectionReason")})
+    new_doc.update(replacesId=old["_id"], previousRejectionReason=old.get("rejectionReason"))
+    return {"title": new_doc.get("title"), "category": new_doc.get("category"), "fileName": new_doc.get("fileName"),
+            "previousReason": old.get("rejectionReason")}
+
+
 def _strip_ext(name: str) -> str:
     return re.sub(r"\.[^/.]+$", "", name)
 
@@ -62,6 +91,52 @@ def _target_employee(user: dict, requested_employee_id) -> dict:
     if not emp:
         raise ApiError(404, "Target employee not found.")
     return emp
+
+
+CERTIFICATION = "CERTIFICATION"
+
+
+def _iso_date(value, label: str) -> Optional[str]:
+    raw = js_str(value or "").strip()[:10]
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw).isoformat()
+    except ValueError:
+        raise ApiError(400, f"{label} must be a date (YYYY-MM-DD).")
+
+
+def certification_details(b: dict, title: str) -> dict:
+    """The details of a professional certification: issuer, credential, issue and expiry dates."""
+    issuer = js_str(b.get("issuer") or "").strip()[:120]
+    credential = js_str(b.get("credentialId") or "").strip()[:80]
+    url = js_str(b.get("credentialUrl") or "").strip()[:300]
+    issued = _iso_date(b.get("issueDate"), "Issue date")
+    expires = _iso_date(b.get("expiryDate"), "Expiry date")
+    errors = []
+    if not issuer:
+        errors.append("Issuing organisation is required for a certification.")
+    if issued and issued > date.today().isoformat():
+        errors.append("Issue date cannot be in the future.")
+    if issued and expires and expires < issued:
+        errors.append("Expiry date cannot be before the issue date.")
+    if url and not re.match(r"^https?://\S+$", url):
+        errors.append("Credential link must start with http:// or https://.")
+    if errors:
+        raise ApiError(400, errors[0] if len(errors) == 1 else "Please fix the certification details.", errors=errors)
+    return {"name": js_str(b.get("certificationName") or "").strip()[:150] or title, "issuer": issuer, "credentialId": credential or None,
+            "credentialUrl": url or None, "issueDate": issued, "expiryDate": expires, "noExpiry": not expires}
+
+
+def certification_state(doc: dict) -> Optional[str]:
+    """VALID, EXPIRING (within 60 days), EXPIRED or None (not a certification)."""
+    if doc.get("category") != CERTIFICATION:
+        return None
+    expires = (doc.get("certification") or {}).get("expiryDate") or doc.get("expiryDate")
+    if not expires:
+        return "VALID"
+    days = (date.fromisoformat(expires[:10]) - date.today()).days
+    return "EXPIRED" if days < 0 else "EXPIRING" if days <= 60 else "VALID"
 
 
 def _new_document(user: dict, emp: dict, **fields) -> dict:
@@ -90,6 +165,7 @@ async def list_documents(
     user: dict = Depends(require_auth),
 ):
     docs = db_store.get_documents_for_user(user, category=category, status=status, employee_id=employeeId)
+    docs = [{**d, "certificationState": certification_state(d)} if d.get("category") == CERTIFICATION else d for d in docs]
     return {"total": len(docs), "documents": docs}
 
 
@@ -108,6 +184,8 @@ async def upload_document(request: Request, user: dict = Depends(require_auth)):
     if not upload:
         raise ApiError(400, "Please attach the document file.")
     _check_file(upload)
+    old = _replaced_document(user, emp, body.get("replacesId"))
+    cert = certification_details(body, title) if category == CERTIFICATION else None
 
     stored = None
     if upload:
@@ -127,14 +205,19 @@ async def upload_document(request: Request, user: dict = Depends(require_auth)):
         fileType=file_type,
         fileSize=file_size,
         fileUrl=f"/api/documents/files/{stored}" if stored else f"/api/documents/demo/{file_name}",
-        expiryDate=body.get("expiryDate"),
+        expiryDate=cert["expiryDate"] if cert else body.get("expiryDate"),
+        **({"certification": cert} if cert else {}),
     )
     if stored:
         new_doc["storedFileName"] = stored
 
-    audit(user, "DOCUMENT_UPLOADED", "DOCUMENTS", "Document", new_doc["_id"], {
+    audit(user, "DOCUMENT_REUPLOADED" if old else "DOCUMENT_UPLOADED", "DOCUMENTS", "Document", new_doc["_id"], {
         "title": title, "category": category, "employeeCode": emp.get("employeeCode"),
+        **({"replacesId": old["_id"]} if old else {}),
     })
+    if old:
+        line = _link_reupload(old, new_doc)
+        await notify_hr_reupload(emp, [line], "Document Management", get_app_base_url(request))
     return JSONResponse({"success": True, "document": new_doc}, status_code=201)
 
 
@@ -173,10 +256,20 @@ async def upload_multiple(request: Request, user: dict = Depends(require_auth)):
             parsed_meta = {}
 
     emp = _target_employee(user, body.get("employeeId"))
+    metas = [parsed_meta.get(u.filename) or parsed_meta.get(str(i)) or {} for i, u in enumerate(uploads)]
+    certs = []
+    for i, u in enumerate(uploads):
+        m = metas[i] if isinstance(metas[i], dict) else {}
+        cat = m.get("category") or default_category
+        certs.append(certification_details({**body, **m}, m.get("title") or _strip_ext(u.filename)) if cat == CERTIFICATION else None)
+    olds = [_replaced_document(user, emp, m.get("replacesId")) if isinstance(m, dict) else None for m in metas]
+    ids = [o["_id"] for o in olds if o]
+    if len(ids) != len(set(ids)):
+        raise ApiError(400, "The same document cannot be replaced twice in one upload.")
 
-    created = []
+    created, reuploads = [], []
     for idx, upload in enumerate(uploads):
-        meta = parsed_meta.get(upload.filename) or parsed_meta.get(str(idx)) or {}
+        meta = metas[idx] if isinstance(metas[idx], dict) else {}
         saved = await save_upload(upload, DOCUMENTS, MAX_FILE_BYTES)
         stored = saved["storedFileName"]
         doc = _new_document(
@@ -187,9 +280,13 @@ async def upload_multiple(request: Request, user: dict = Depends(require_auth)):
             fileType=saved["mimeType"],
             fileSize=format_bytes(saved["size"]),
             fileUrl=f"/api/documents/files/{stored}",
-            expiryDate=meta.get("expiryDate") or default_expiry,
+            expiryDate=(certs[idx] or {}).get("expiryDate") or meta.get("expiryDate") or default_expiry,
+            **({"certification": certs[idx]} if certs[idx] else {}),
         )
         doc["storedFileName"] = stored
+        db_store.update_document(doc["_id"], {"storedFileName": stored})
+        if olds[idx]:
+            reuploads.append(_link_reupload(olds[idx], doc))
         created.append(doc)
 
     audit(user, "DOCUMENTS_MULTIPLE_UPLOADED", "DOCUMENTS", "DocumentBatch", f"batch_{now_ms()}", {
@@ -197,7 +294,10 @@ async def upload_multiple(request: Request, user: dict = Depends(require_auth)):
         "totalSize": format_bytes(total_bytes),
         "employeeCode": emp.get("employeeCode"),
         "titles": [d.get("title") for d in created],
+        "reuploads": len(reuploads),
     })
+    if reuploads:
+        await notify_hr_reupload(emp, reuploads, "Document Management", get_app_base_url(request))
     return JSONResponse(
         {"success": True, "count": len(created), "documents": created, "totalSize": format_bytes(total_bytes)},
         status_code=201,
@@ -218,17 +318,20 @@ async def download_document(doc_id: str, user: dict = Depends(require_auth)):
         if response:
             return response
 
-    content = (
-        "%PDF-1.4\n% vetan.ai HRMS Enterprise Compliance Document Vault\n"
-        f"Document: {doc.get('title')}\nEmployee: {doc.get('employeeName')} ({doc.get('employeeCode')})\n"
-        f"Department: {doc.get('department')}\nCategory: {doc.get('category')}\nStatus: {doc.get('status')}\n"
-        f"Verified By: {doc.get('verifiedBy') or 'Pending'}\nTimestamp: {doc.get('uploadedAt')}\n"
-    )
-    return Response(
-        content.encode("utf-8"),
-        media_type=doc.get("fileType") or "application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{doc.get("fileName")}"'},
-    )
+    # No stored file (demo data, or an old onboarding entry that kept only the file name): a placeholder PDF.
+    content = placeholder_pdf([
+        f"Employee: {doc.get('employeeName')} ({doc.get('employeeCode')})",
+        f"Department: {doc.get('department') or '-'}",
+        f"Category: {doc.get('category')}",
+        f"Original file: {doc.get('fileName') or '-'}",
+        f"Status: {doc.get('status')}",
+        f"Verified by: {doc.get('verifiedBy') or 'Pending'}",
+        f"Uploaded: {doc.get('uploadedAt')}",
+        "",
+        "The original file is not stored in the HRMS. This page only describes the record.",
+    ], title=doc.get("title"))
+    name = Path(doc.get("fileName") or "document").stem + ".pdf"
+    return Response(content, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 async def _email_document_status(updated: dict, verified: bool, reason, user: dict) -> None:
@@ -263,6 +366,23 @@ async def _email_document_status(updated: dict, verified: bool, reason, user: di
         await send_mail({"to": email, **mail})
     except Exception as err:  # noqa: BLE001
         print("[Documents] status email error:", err)
+
+
+@router.put("/documents/{doc_id}/certification")
+async def update_certification(doc_id: str, request: Request, user: dict = Depends(require_auth)):
+    """Correct a certification's details (issuer, credential, dates). The owner or HR / admins."""
+    doc = db_store.documents.get(doc_id)
+    if not doc or doc.get("isDeleted"):
+        raise ApiError(404, "Document record not found.")
+    if not _can_access_document(user, doc):
+        raise ApiError(403, "Access denied: this document belongs to another employee.")
+    if doc.get("category") != CERTIFICATION:
+        raise ApiError(400, "This document is not a certification.")
+    b = await read_body(request)
+    cert = certification_details(b, doc.get("title") or "")
+    updated = db_store.update_document(doc_id, {"certification": cert, "expiryDate": cert["expiryDate"], "updatedAt": now_iso()})
+    audit(user, "CERTIFICATION_UPDATED", "DOCUMENTS", "Document", doc_id, {"issuer": cert["issuer"], "expiryDate": cert["expiryDate"]})
+    return {"document": {**updated, "certificationState": certification_state(updated)}}
 
 
 @router.post("/documents/{doc_id}/verify")
@@ -416,10 +536,8 @@ async def create_lifecycle_event(request: Request, user: dict = Depends(require_
         if not new_mgr:
             new_mgr = next((e for e in db_store.employees.values()
                             if f"{e.get('firstName') or ''} {e.get('lastName') or ''}".strip().lower() == new_value.lower()), None)
-        if not new_mgr:
-            raise ApiError(400, "Select the new reporting manager.")
-        if new_mgr["_id"] == emp["_id"]:
-            raise ApiError(400, "An employee cannot report to themselves.")
+        from app.routes.manager_transfer import check_transfer  # same rules as the manager-to-manager transfer
+        check_transfer(user, emp, new_mgr)
         previous_value = emp.get("reportingManagerName") or "None"
         label = f"{new_mgr.get('firstName')} {new_mgr.get('lastName')} ({new_mgr.get('designation')})"
         employee_updates = {"reportingManagerId": new_mgr["_id"], "reportingManagerName": label}

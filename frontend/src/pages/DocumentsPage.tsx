@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { documentService } from '../services/documentService';
 import { employeeService } from '../services/employeeService';
@@ -8,7 +8,8 @@ import {
 } from '../types/documents';
 import { Employee } from '../types/employee';
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from '../utils/uploadLimits';
-import { canWriteMaster } from '../utils/access';
+import { canWriteMaster, isReadOnlyRole } from '../utils/access';
+import { CertificationsSection } from '../components/documents/Certifications';
 
 import {
   FileText,
@@ -124,10 +125,21 @@ export const DocumentsPage: React.FC = () => {
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
 
+  // Re-upload of a document HR sent back (only the employee's own documents)
+  const reuploadInput = useRef<HTMLInputElement>(null);
+  const [reuploadTarget, setReuploadTarget] = useState<DocumentItem | null>(null);
+  const canReupload = (doc: DocumentItem) =>
+    !doc.isDeleted &&
+    !doc.replacedById &&
+    !!currentEmpId &&
+    doc.employeeId === currentEmpId &&
+    (doc.status === 'REJECTED' || (doc.status as string) === 'REVISION_REQUESTED');
+
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
+  const [section, setSection] = useState<'all' | 'certifications'>('all');
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] =
     useState<string>('ALL');
@@ -502,7 +514,8 @@ export const DocumentsPage: React.FC = () => {
 
     try {
       await documentService.viewDocument(
-        document._id
+        document._id,
+        document.fileName
       );
     } catch (error) {
       console.error(
@@ -517,6 +530,39 @@ export const DocumentsPage: React.FC = () => {
       );
     } finally {
       setProcessingDocumentId(null);
+    }
+  };
+
+  const startReupload = (doc: DocumentItem) => {
+    setReuploadTarget(doc);
+    reuploadInput.current?.click();
+  };
+
+  const handleReuploadFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    const target = reuploadTarget;
+    if (!file || !target) return;
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setErrorMsg(`${file.name} is larger than ${MAX_UPLOAD_LABEL}.`);
+      return;
+    }
+    setProcessingDocumentId(target._id);
+    setErrorMsg(null);
+    try {
+      await documentService.uploadDocument({
+        file,
+        category: target.category,
+        title: target.title,
+        replacesId: target._id,
+      });
+      showFeedback(`${target.title} re-uploaded. HR has been notified to review it.`);
+      await fetchDocs();
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : 'Unable to re-upload the document.');
+    } finally {
+      setProcessingDocumentId(null);
+      setReuploadTarget(null);
     }
   };
 
@@ -587,14 +633,23 @@ export const DocumentsPage: React.FC = () => {
         (doc) => doc.status === 'PENDING'
       ).length,
 
+      // a rejected document that was already re-uploaded needs no more action
       rejected: documents.filter(
-        (doc) => doc.status === 'REJECTED' || (doc.status as string) === 'REVISION_REQUESTED'
+        (doc) => (doc.status === 'REJECTED' || (doc.status as string) === 'REVISION_REQUESTED') && !doc.replacedById
       ).length,
     };
   }, [documents]);
 
   return (
     <div className="space-y-6">
+      <input
+        ref={reuploadInput}
+        type="file"
+        className="hidden"
+        accept=".pdf,.jpg,.jpeg,.png,.doc,.docx"
+        onChange={handleReuploadFile}
+        aria-label="Choose the corrected file"
+      />
       {/* Header */}
       <div className="bg-primary text-white p-6 rounded-2xl border border-accent/30 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -640,6 +695,21 @@ export const DocumentsPage: React.FC = () => {
         </div>
       )}
 
+      {/* Sections: every document, or the professional certifications register */}
+      <div role="tablist" aria-label="Document sections" className="flex gap-1 border-b border-slate-200">
+        {([['all', 'All documents'], ['certifications', 'Certifications']] as const).map(([id, label]) => (
+          <button key={id} role="tab" aria-selected={section === id} onClick={() => setSection(id)}
+            className={`px-4 py-2.5 text-xs font-semibold border-b-2 -mb-px cursor-pointer ${section === id ? 'border-primary text-primary' : 'border-transparent text-slate-500 hover:text-slate-800'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {section === 'certifications' && (
+        <CertificationsSection isHr={isAdminOrHr} readOnly={isReadOnlyRole(user?.role)} myId={currentEmpId} employees={employees} />
+      )}
+
+      {section === 'all' && (<>
       {/* Statistics */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-2xl p-4">
@@ -976,6 +1046,24 @@ export const DocumentsPage: React.FC = () => {
                           <Download className="w-4 h-4" />
                         </button>
 
+                        {canReupload(doc) && (
+                          <button
+                            onClick={() => startReupload(doc)}
+                            disabled={processingDocumentId === doc._id}
+                            title={doc.rejectionReason ? `Sent back: ${doc.rejectionReason}` : 'Upload a corrected copy'}
+                            className="px-2.5 py-1 text-xs font-bold text-white bg-primary hover:bg-primary-hover rounded-lg flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Re-upload</span>
+                          </button>
+                        )}
+
+                        {doc.replacedById && (
+                          <span className="px-2 py-0.5 text-[10px] font-bold text-slate-600 bg-slate-100 border border-slate-200 rounded-full whitespace-nowrap">
+                            Re-uploaded
+                          </span>
+                        )}
+
                         {doc.isDeleted ? (
                           isAdminOrHr && (
                             <button
@@ -1037,6 +1125,7 @@ export const DocumentsPage: React.FC = () => {
           </div>
         )}
       </div>
+      </>)}
 
       {/* Upload Modal */}
       {isUploadOpen && (
@@ -1131,7 +1220,7 @@ export const DocumentsPage: React.FC = () => {
                     required
                     className="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/25"
                   >
-                    {CATEGORY_OPTIONS.map(
+                    {CATEGORY_OPTIONS.filter((c) => c.id !== 'CERTIFICATION').map(
                       (category) => (
                         <option
                           key={category.id}

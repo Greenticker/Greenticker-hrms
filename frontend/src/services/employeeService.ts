@@ -1,5 +1,5 @@
-import { request, api, getAuthToken, API_BASE, ApiError } from './api';
-import { Employee, Department, Subdepartment, Designation, Location, OrgTreeNode, DirectoryEntry, Grade, ImportResponse } from '../types/employee';
+import { request, api } from './api';
+import { Employee, Department, Subdepartment, Designation, Location, OrgTreeNode, DirectoryEntry, Grade, GradeInput, PeersResponse } from '../types/employee';
 import { InviteInfo } from '../types/onboardingQueue';
 
 export interface EmployeesResponse {
@@ -12,7 +12,7 @@ export interface EmployeesResponse {
 
 export interface EmployeeDetailResponse {
   employee: Employee;
-  accessLevel: 'SELF' | 'ALL' | 'TEAM';
+  accessLevel: 'SELF' | 'ALL' | 'TEAM' | 'PEER';
   canEdit?: boolean;
   canEditMaster?: boolean;
   canEditSalary?: boolean;
@@ -36,39 +36,17 @@ export const employeeService = {
   },
 
   /** Company directory: public contact details of every colleague. */
+  /** Managers only: the other managers on their level. */
+  async getPeers(search?: string): Promise<PeersResponse> {
+    return request<PeersResponse>(`/employees/peers${search ? `?search=${encodeURIComponent(search)}` : ''}`);
+  },
+
   async getDirectory(params?: { search?: string; department?: string }): Promise<{ total: number; employees: DirectoryEntry[] }> {
     const query = new URLSearchParams();
     if (params?.search) query.append('search', params.search);
     if (params?.department && params.department !== 'ALL') query.append('department', params.department);
     const qs = query.toString() ? `?${query.toString()}` : '';
     return request<{ total: number; employees: DirectoryEntry[] }>(`/employees/directory${qs}`);
-  },
-
-  /** Downloads the CSV template for bulk employee import. */
-  async downloadImportTemplate(): Promise<void> {
-    const token = getAuthToken();
-    const res = await fetch(`${API_BASE}/employees/import-template`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      throw new ApiError(data.error || 'Could not download the template.', res.status, data);
-    }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'employee_import_template.csv';
-    a.click();
-    URL.revokeObjectURL(url);
-  },
-
-  async bulkImport(file: File, options?: { dryRun?: boolean; sendInvites?: boolean }): Promise<ImportResponse> {
-    const form = new FormData();
-    form.append('file', file);
-    form.append('dryRun', options?.dryRun ? 'true' : 'false');
-    form.append('sendInvites', options?.sendInvites === false ? 'false' : 'true');
-    return api.upload<ImportResponse>('/employees/bulk-import', form);
   },
 
   /** Ask for a new salary bank account; HR must verify it before payroll uses it. */
@@ -83,15 +61,26 @@ export const employeeService = {
     return request(`/employees/${id}/bank-change/review`, { method: 'POST', body: JSON.stringify({ decision, comment }) });
   },
 
-  async getGrades(): Promise<{ grades: Grade[] }> {
-    return request<{ grades: Grade[] }>('/grades');
+  async getGrades(): Promise<{ grades: Grade[]; tracks?: string[] }> {
+    return request<{ grades: Grade[]; tracks?: string[] }>('/grades');
   },
 
-  async createGrade(data: { code: string; name: string; rank?: number; description?: string }): Promise<{ success: boolean; grade: Grade }> {
+  async createGrade(data: GradeInput): Promise<{ success: boolean; grade: Grade }> {
     return request<{ success: boolean; grade: Grade }>('/grades', {
       method: 'POST',
       body: JSON.stringify(data),
     });
+  },
+
+  async updateGrade(id: string, data: GradeInput): Promise<{ success: boolean; grade: Grade }> {
+    return request<{ success: boolean; grade: Grade }>(`/grades/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+
+  async deleteGrade(id: string): Promise<{ success: boolean }> {
+    return request<{ success: boolean }>(`/grades/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
   async createEmployee(data: Partial<Employee> & { panNumber?: string; aadhaarNumber?: string }): Promise<{ success: boolean; employee: Employee; invite: InviteInfo }> {

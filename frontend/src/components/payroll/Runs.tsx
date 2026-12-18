@@ -215,8 +215,15 @@ export const RunsPanel: React.FC<{ month: string; setMonth: (m: string) => void;
     const c = await ask({ title: `Send ${name} payroll back?`, confirm: 'Send back', tone: 'dangerSolid', input: { label: 'What has to be corrected?', multiline: true } });
     if (c) act(() => payrollService.reject(month, c), 'Payroll sent back for correction.');
   };
+  const unpaid: { slipId: string; employeeName: string; employeeCode: string; netSalary: number; bankReady: boolean; released: boolean }[] = register?.unpaid || [];
+  const noBank = unpaid.filter((u) => !u.released);
+  const noBankNet = noBank.reduce((n, u) => n + u.netSalary, 0);
   const release = async () => {
-    const ref = await ask({ title: `Release ${name} salaries?`, body: `This records ${rs((run?.totals?.netSalary || 0) - heldNet)} as paid. It can't be undone.${held.length ? ` ${held.length} on hold (${rs(heldNet)}) will not be paid.` : ''}`, confirm: 'Release payment', input: { label: 'Bank payment or UTR reference' } });
+    const ref = await ask({
+      title: `Release ${name} salaries?`,
+      body: `This records ${rs((run?.totals?.netSalary || 0) - heldNet - noBankNet)} as paid. It can't be undone.${held.length ? ` ${held.length} on hold (${rs(heldNet)}) will not be paid.` : ''}${noBank.length ? ` ${noBank.length} without a verified bank account (${rs(noBankNet)}) will not be paid; you can pay them once their accounts are verified.` : ''}`,
+      confirm: 'Release payment', input: { label: 'Bank payment or UTR reference' },
+    });
     if (ref) act(() => payrollService.release(month, ref), 'Salary released; payslips are visible to employees.');
   };
   const askUnlock = async () => {
@@ -282,6 +289,27 @@ export const RunsPanel: React.FC<{ month: string; setMonth: (m: string) => void;
             {!isAccounts && <Btn small onClick={() => goTo('hold')}>View holds</Btn>}
           </div>
         </Note>
+      )}
+      {status === 'APPROVED' && noBank.length > 0 && (
+        <Note tone="warn">
+          {noBank.length === 1 ? `${noBank[0].employeeName} has` : `${noBank.length} employees have`} no verified bank account. {rs(noBankNet)} is left out of the bank file and will not be marked as paid at release.
+        </Note>
+      )}
+      {status === 'PAID' && unpaid.some((u) => u.released) && (
+        <Panel title="Not paid: no verified bank account" subtitle="These salaries were not paid at release. Pay each one once the employee's bank details are verified, and record the bank reference." flush>
+          <DataTable rows={unpaid.filter((u) => u.released)} rowKey={(u) => u.slipId} cols={[
+            { key: 'n', label: 'Employee', render: (u) => <Person name={u.employeeName} code={u.employeeCode} /> },
+            { key: 'net', label: 'Net pay', num: true, render: (u) => rs(u.netSalary) },
+            { key: 'b', label: 'Bank account', render: (u) => (u.bankReady ? <Pill s="VERIFIED" /> : <span className="text-xs text-slate-500">Not verified yet</span>) },
+            { key: 'a', label: '', num: true, render: (u) => isChecker && (
+              <Btn small tone="primary" disabled={busy || !u.bankReady} title={u.bankReady ? undefined : 'Verify the bank details on the employee profile first'}
+                onClick={async () => {
+                  const ref = await ask({ title: `Pay ${u.employeeName}'s ${name} salary?`, body: `Records ${rs(u.netSalary)} as paid to the verified account.`, confirm: 'Record payment', input: { label: 'Bank payment or UTR reference' } });
+                  if (ref) act(() => payrollService.payUnpaid(u.slipId, ref), 'Salary recorded as paid.');
+                }}>Pay</Btn>
+            ) },
+          ]} />
+        </Panel>
       )}
       {run?.rejectionComment && status === 'REJECTED' && <Note tone="bad">Sent back for correction: {run.rejectionComment}</Note>}
       {!!run?.conflicts?.length && <Note tone="bad">You cannot approve: you created the employee record of {run.conflicts.join(', ')}.</Note>}

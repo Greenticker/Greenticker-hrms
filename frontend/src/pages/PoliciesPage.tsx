@@ -7,6 +7,20 @@ import {
 import { getAuthToken, API_BASE } from '../services/api';
 
 const AUTHORS = ['HR', 'ADMIN', 'SUPER_ADMIN', 'ADMIN_1'];
+const READ_ALL = [...AUTHORS, 'AUDITORS'];
+
+/** When the yearly review of a published policy is due. */
+const ReviewDue: React.FC<{ p: any }> = ({ p }) => {
+  if (!p.nextReviewDate) return <>—</>;
+  const d = p.daysLeft as number;
+  const tone = p.reviewState === 'OVERDUE' ? 'text-rose-700' : p.reviewState === 'DUE_SOON' ? 'text-amber-700' : 'text-slate-600';
+  return (
+    <span className={tone}>
+      {fmtDate(p.nextReviewDate).slice(0, 10)}
+      <span className="block text-[11px]">{d < 0 ? `overdue by ${-d} day${d === -1 ? '' : 's'}` : d === 0 ? 'due today' : `in ${d} day${d === 1 ? '' : 's'}`}</span>
+    </span>
+  );
+};
 
 export const PoliciesPage: React.FC<{ gateMode?: boolean; onAcknowledged?: () => void }> = ({ onAcknowledged }) => {
   const { user } = useAuth();
@@ -19,8 +33,13 @@ export const PoliciesPage: React.FC<{ gateMode?: boolean; onAcknowledged?: () =>
   const [edit, setEdit] = useState<any>(null);
   const [report, setReport] = useState<any>(null);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const seesReviews = READ_ALL.includes(role);
+  const [reviews, setReviews] = useState<{ reviews: any[]; dueSoon: number; overdue: number } | null>(null);
 
-  const load = () => api.get<any>(`/policies?status=${status}`).then(setData).catch((e) => setMsg(errMsg(e)));
+  const load = () => {
+    api.get<any>(`/policies?status=${status}`).then(setData).catch((e) => setMsg(errMsg(e)));
+    if (seesReviews) api.get<any>('/policies/reviews').then(setReviews).catch(() => setReviews(null));
+  };
   useEffect(() => { load(); }, [status]);
 
   const act = async (fn: () => Promise<any>, ok: string, after?: () => void) => {
@@ -64,18 +83,38 @@ export const PoliciesPage: React.FC<{ gateMode?: boolean; onAcknowledged?: () =>
         </div>
       </PageHeader>
       <Msg msg={msg} />
+      {seesReviews && reviews && (
+        <div className={`rounded-xl border px-4 py-3 text-xs flex flex-wrap items-center gap-3 ${reviews.overdue ? 'bg-rose-50 border-rose-200 text-rose-900' : reviews.dueSoon ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
+          <span className="flex-1 min-w-64">
+            <b>Yearly policy review.</b> Every published policy is reviewed once a year; HR is reminded by e-mail a week before and the day before it is due.{' '}
+            {reviews.overdue > 0 && <b>{reviews.overdue} overdue. </b>}
+            {reviews.dueSoon > 0 ? `${reviews.dueSoon} due in the next 30 days.` : !reviews.overdue && 'Nothing due in the next 30 days.'}
+            {reviews.reviews[0] && ` Next: ${reviews.reviews[0].title}, ${fmtDate(reviews.reviews[0].nextReviewDate).slice(0, 10)}.`}
+          </span>
+          {canAuthor && (reviews.dueSoon > 0 || reviews.overdue > 0) && (
+            <button className={btn(SECONDARY)} onClick={() => act(() => api.post<any>('/policies/review-reminders/run').then((r) => { if (!r.reminders) throw new Error('No reminder is due right now: they go a week before and the day before the review date, once each.'); }), 'Reminders sent to HR.')}>Send due reminders now</button>
+          )}
+        </div>
+      )}
       <div className={card}>
         <Table rows={policies} empty="No policies." cols={[
           { key: 'title', label: 'Policy', render: (p) => <button className="underline decoration-dotted text-left" onClick={() => setOpen(p)}>{p.title}</button> },
           { key: 'version', label: 'Version' }, { key: 'category', label: 'Category' }, { key: 'effectiveDate', label: 'Effective' },
           { key: 'applies', label: 'Applies to', render: (p) => [(p.applicableLocations || []).join(', '), (p.applicableGrades || []).join(', ')].filter(Boolean).join(' · ') || 'Everyone' },
           { key: 'status', label: 'Status', render: (p) => <><Badge s={p.status} /> {p.viewOnly && <Badge s="VIEW ONLY" tone="grey" />}</> },
+          ...(seesReviews ? [{ key: 'review', label: 'Next review', render: (p: any) => <ReviewDue p={p} /> }] : []),
           { key: 'ack', label: 'My acknowledgement', render: (p) => (p.acknowledged ? <span className="text-emerald-700">✓ {fmtDate(p.acknowledgedAt)}</span> : p.status === 'PUBLISHED' && !canAuthor ? <span className="text-amber-700">Pending</span> : '—') },
         ]} />
       </div>
       {open && (
         <Modal title={`${open.title} (${open.version})`} onClose={() => setOpen(null)} wide>
           <p className="text-xs text-slate-500">Effective {open.effectiveDate} · {open.category} · <Badge s={open.status} /> {open.approvedBy && `· approved by ${open.approvedBy}`} {open.changeNote && `· ${open.changeNote}`}</p>
+          {seesReviews && open.nextReviewDate && (
+            <p className="text-xs text-slate-600">
+              Yearly review: last reviewed {fmtDate(open.lastReviewedAt).slice(0, 10)}, next due <ReviewDue p={open} />
+              {(open.reviewHistory || []).length > 0 && <span className="text-slate-500"> · {(open.reviewHistory || []).length} review(s) recorded</span>}
+            </p>
+          )}
           <div className="text-xs whitespace-pre-wrap bg-slate-50 rounded-xl p-3 max-h-80 overflow-y-auto select-text">{open.content}</div>
           {(open.fileUrl || open.fileName) && (
             <div className="flex gap-2">
@@ -92,6 +131,9 @@ export const PoliciesPage: React.FC<{ gateMode?: boolean; onAcknowledged?: () =>
             {canAuthor && ['DRAFT', 'REJECTED'].includes(open.status) && <button className={btn(PRIMARY)} onClick={() => act(() => api.post(`/policies/${open._id}/submit`), 'Sent for approval.')}>Send for approval</button>}
             {open.canApprove && <><button className={btn(GOOD)} onClick={() => act(() => api.post(`/policies/${open._id}/approve`, { decision: 'APPROVED' }), 'Published; applicable employees have been asked to acknowledge.')}>Approve & publish</button>
               <button className={btn(BAD)} onClick={() => { const c = window.prompt('Reason?'); if (c) act(() => api.post(`/policies/${open._id}/approve`, { decision: 'REJECTED', comment: c }), 'Returned to the author.'); }}>Reject</button></>}
+            {open.canMarkReviewed && (
+              <button className={btn(GOOD)} onClick={() => { const notes = window.prompt('Reviewed and still correct? Add a note for the record (optional). The next review will be due a year from today.', ''); if (notes !== null) act(() => api.post(`/policies/${open._id}/reviewed`, { notes }), 'Marked reviewed; the next review is due in a year.'); }}>Mark reviewed</button>
+            )}
             {canAuthor && open.status === 'PUBLISHED' && <button className={btn(SECONDARY)} onClick={() => setEdit({ ...open, mode: 'version', fromId: open._id, changeNote: '', applicableGradesText: (open.applicableGrades || []).join(', ') })}>New version</button>}
             {canAuthor && open.status !== 'DRAFT' && <button className={btn(SECONDARY)} onClick={() => api.get<any>(`/policies/${open._id}/acknowledgements`).then(setReport).catch((e) => setMsg(errMsg(e)))}>Acknowledgement report</button>}
             {canAuthor && ['DRAFT', 'REJECTED'].includes(open.status) && <button className={btn(BAD)} onClick={() => window.confirm('Delete this draft?') && act(() => api.delete(`/policies/${open._id}`), 'Draft deleted.')}>Delete draft</button>}

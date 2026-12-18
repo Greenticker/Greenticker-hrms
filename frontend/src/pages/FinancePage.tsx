@@ -4,6 +4,8 @@ import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { employeeService } from '../services/employeeService';
 import { Employee } from '../types/employee';
+import { BulkUploadButton } from '../components/common/BulkUpload';
+import { downloadFile } from '../services/payrollService';
 import { downloadApiFile, errMsg, fmtDate, fmtMoney, MsgState, okMsg } from '../components/common/ui';
 import {
   Btn, DataTable, Dialog, Empty, EmployeeSelect, Field, field, Message, MonthPicker, monthName, PageHead, Panel, Pill, TabBar, useAsk,
@@ -260,7 +262,14 @@ const Loans: React.FC<{ isFinance: boolean } & SetMsg> = ({ isFinance, setMsg })
       <Panel
         title="Loans and advances"
         subtitle="Instalments are deducted through payroll."
-        action={isFinance && <Btn small tone="primary" icon={Plus} onClick={() => { setFormError(null); setAdding(true); }}>Sanction loan or advance</Btn>}
+        action={isFinance && (
+          <span className="inline-flex gap-2">
+            <BulkUploadButton small kind="loans" title="Loans and salary advances"
+              description="Sanction loans or advances for many employees. EMIs are added to payroll for each month of the tenure, exactly as with the form."
+              onDone={load} />
+            <Btn small tone="primary" icon={Plus} onClick={() => { setFormError(null); setAdding(true); }}>Sanction loan or advance</Btn>
+          </span>
+        )}
         flush
       >
         <DataTable rows={loans} empty={<Empty title="No loans or advances" />} cols={[
@@ -310,10 +319,11 @@ const Recon: React.FC<{ isAccounts: boolean } & SetMsg> = ({ isAccounts, setMsg 
   return (
     <div className="space-y-4">
       {isAccounts && (
-        <Panel title="Reconcile a bank statement" subtitle="CSV with the columns accountNumber, amount, status and reference.">
+        <Panel title="Reconcile a bank statement" subtitle="Excel or CSV with the columns Account number, Amount, Status and Reference. Every row is checked; a statement with errors is not used."
+          action={<Btn small icon={Download} onClick={() => downloadFile('/bulk/bank-statement/template', 'bank_statement_template.xlsx').catch((e) => setMsg(errMsg(e)))}>Download template</Btn>}>
           <div className="flex flex-wrap items-end gap-4">
             <MonthPicker value={month} onChange={setMonth} />
-            <input type="file" accept=".csv" aria-label="Bank statement CSV" className="text-xs h-10 py-2" onChange={(e) => setFile(e.target.files?.[0] || null)} />
+            <input type="file" accept=".xlsx,.csv" aria-label="Bank statement file" className="text-xs h-10 py-2" onChange={(e) => setFile(e.target.files?.[0] || null)} />
             <Btn tone="primary" icon={Upload} disabled={!file} onClick={upload}>Reconcile</Btn>
           </div>
         </Panel>
