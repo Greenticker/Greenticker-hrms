@@ -13,6 +13,7 @@ const INACTIVE = ['TERMINATED', 'EXITED', 'INACTIVE'];
 
 const blankForm = (): EmployeeFormValues => ({
   firstName: '',
+  middleName: '',
   lastName: '',
   workEmail: '',
   personalEmail: '',

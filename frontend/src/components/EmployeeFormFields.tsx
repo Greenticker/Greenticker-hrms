@@ -9,6 +9,8 @@ import { Shift } from '../types/attendance';
  */
 export interface EmployeeFormValues {
   firstName: string;
+  /** Optional. */
+  middleName: string;
   lastName: string;
   workEmail: string;
   personalEmail: string;
@@ -50,10 +52,14 @@ export const EmployeeFormFields: React.FC<Props> = ({
   onAddDept, onAddSubdept, onAddDesignation,
 }) => (
   <div className="space-y-3">
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
       <div>
         <label className="block text-xs font-semibold text-slate-700">First Name *</label>
         <input type="text" required value={value.firstName} onChange={(e) => onChange({ firstName: e.target.value })} className={inp} placeholder="Liam" />
+      </div>
+      <div>
+        <label className="block text-xs font-semibold text-slate-700">Middle Name <span className="font-normal text-slate-500">(optional)</span></label>
+        <input type="text" value={value.middleName} onChange={(e) => onChange({ middleName: e.target.value })} className={inp} placeholder="James" />
       </div>
       <div>
         <label className="block text-xs font-semibold text-slate-700">Last Name *</label>

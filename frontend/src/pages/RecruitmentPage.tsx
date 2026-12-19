@@ -577,11 +577,13 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
   };
 
   const convertPrefill = (c: JobCandidate): Partial<EmployeeFormValues> => {
-    const [first = '', ...rest] = (c.fullName || '').trim().split(/\s+/);
+    // "Asha Kumari Rao" -> first Asha, middle Kumari, last Rao; two words -> first and last only
+    const parts = (c.fullName || '').trim().split(/\s+/).filter(Boolean);
     const job = jobOf(c);
     return {
-      firstName: first,
-      lastName: rest.join(' '),
+      firstName: parts[0] || '',
+      middleName: parts.length > 2 ? parts.slice(1, -1).join(' ') : '',
+      lastName: parts.length > 1 ? parts[parts.length - 1] : '',
       personalEmail: c.email || '',
       phone: c.phone || '',
       department: job?.department || '',

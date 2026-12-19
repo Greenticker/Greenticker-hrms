@@ -1186,10 +1186,12 @@ async def convert_to_employee(cand_id: str, request: Request, user: dict = Depen
     b = await read_body(request)
 
     parts = (cand.get("fullName") or "").strip().split()
-    first, last = (parts[0], " ".join(parts[1:])) if len(parts) > 1 else ((parts[0] if parts else ""), "-")
+    first, last = (parts[0], parts[-1]) if len(parts) > 1 else ((parts[0] if parts else ""), "-")
+    middle = " ".join(parts[1:-1])
     locs = {(loc.get("name") or "").lower() for loc in db_store.locations.values()}
     payload = {
         "firstName": b.get("firstName") or first,
+        "middleName": b.get("middleName") if "middleName" in b else middle,
         "lastName": b.get("lastName") or last,
         "workEmail": b.get("workEmail"),
         "personalEmail": b.get("personalEmail") or cand.get("email"),
