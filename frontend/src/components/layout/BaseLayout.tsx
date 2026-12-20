@@ -24,10 +24,16 @@ export const BaseLayout: React.FC<BaseLayoutProps> = ({
   // Below 1024px the sidebar is a drawer over the page, closed until the menu button opens it
   const desktopQuery = '(min-width: 1024px)';
   const [isDesktop, setIsDesktop] = useState(() => typeof window === 'undefined' || window.matchMedia(desktopQuery).matches);
-  const [isSidebarOpen, setIsSidebarOpen] = useState(isDesktop);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false); // phone/tablet drawer
+  // Desktop: the sidebar stays on the left and collapses to icons; remembered between visits
+  const [collapsed, setCollapsed] = useState(() => typeof window !== 'undefined' && localStorage.getItem('sidebarCollapsed') === '1');
+  const toggleCollapsed = () => setCollapsed((c) => {
+    localStorage.setItem('sidebarCollapsed', c ? '0' : '1');
+    return !c;
+  });
   useEffect(() => {
     const mq = window.matchMedia(desktopQuery);
-    const onChange = () => { setIsDesktop(mq.matches); setIsSidebarOpen(mq.matches); };
+    const onChange = () => { setIsDesktop(mq.matches); setIsSidebarOpen(false); };
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
@@ -53,15 +59,19 @@ export const BaseLayout: React.FC<BaseLayoutProps> = ({
       <Navbar
         onOpenNotifications={() => setIsNotificationsOpen(true)}
         currentSectionTitle={sectionTitle}
-        isSidebarOpen={isSidebarOpen}
-        onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
+        isSidebarOpen={isDesktop ? !collapsed : isSidebarOpen}
+        onToggleSidebar={() => (isDesktop ? toggleCollapsed() : setIsSidebarOpen(!isSidebarOpen))}
         onOpenProfile={() => selectTab('profile')}
       />
 
       <div className="flex-1 flex min-h-[calc(100vh-4rem)]">
         {drawerOpen && (
-          <div className="fixed inset-0 top-16 z-30 bg-slate-900/50 lg:hidden" onClick={() => setIsSidebarOpen(false)} aria-hidden="true" />
+          <div className="fixed inset-0 top-16 z-[46] bg-slate-900/50 lg:hidden" onClick={() => setIsSidebarOpen(false)} aria-hidden="true" />
         )}
+
+        {/* Desktop: on the left, collapsible. Phones and tablets: a drawer from the right. */}
+        <Sidebar activeTab={activeTab} onSelectTab={selectTab} isOpen={isDesktop || isSidebarOpen} isDrawer={!isDesktop}
+          collapsed={collapsed} onToggleCollapsed={toggleCollapsed} />
 
         <main className="flex-1 min-w-0 p-3 sm:p-6 lg:p-8">
           <div className="max-w-[1440px] mx-auto">
@@ -75,8 +85,6 @@ export const BaseLayout: React.FC<BaseLayoutProps> = ({
           </div>
         </main>
 
-        {/* The sidebar sits on the right on every screen size */}
-        <Sidebar activeTab={activeTab} onSelectTab={selectTab} isOpen={isSidebarOpen} isDrawer={!isDesktop} />
       </div>
 
       <ChatbotDrawer isOpen={isChatOpen} onToggle={() => setIsChatOpen(!isChatOpen)} onClose={() => setIsChatOpen(false)} />

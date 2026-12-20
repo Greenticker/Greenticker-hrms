@@ -37,14 +37,19 @@ import {
   CalendarClock,
   Search,
   X,
+  ChevronsLeft,
+  ChevronsRight,
 } from 'lucide-react';
 
 interface SidebarProps {
   activeTab: string;
   onSelectTab: (tabId: string) => void;
   isOpen?: boolean;
-  /** Small screens: slide over the page instead of taking room beside it. */
+  /** Small screens: slide over the page from the right instead of taking room beside it. */
   isDrawer?: boolean;
+  /** Desktop only: a narrow strip of icons. */
+  collapsed?: boolean;
+  onToggleCollapsed?: () => void;
 }
 
 interface NavItem {
@@ -78,7 +83,7 @@ const ALL_ENTERPRISE_ROLES: Role[] = [
 const STAFF_AND_EMPLOYEES: Role[] = ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'AUDITORS', 'IT', 'ADMIN', 'MANAGER', 'EMPLOYEE'];
 const REPORTING_ROLES: Role[] = ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'ADMIN'];
 
-export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen = true, isDrawer = false }) => {
+export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen = true, isDrawer = false, collapsed: collapsedProp = false, onToggleCollapsed }) => {
   const { user } = useAuth();
   const role: Role = user?.role || 'EMPLOYEE';
   const isEmployee = role === 'EMPLOYEE';
@@ -239,6 +244,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
     [isEmployee, role]
   );
 
+  const collapsed = collapsedProp && !isDrawer;
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState('');
   const searchTerm = query.trim().toLowerCase();
@@ -275,9 +281,30 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
     roles: ALL_ENTERPRISE_ROLES,
   };
 
+  // Collapsed: a group icon opens the sidebar with that group expanded
+  const expandToGroup = (groupId: string) => {
+    setOpenGroups((prev) => new Set(prev).add(groupId));
+    onToggleCollapsed?.();
+  };
+  const railButton = (key: string, label: string, Icon: NavItem['icon'], active: boolean, onClick: () => void) => (
+    <button
+      key={key}
+      onClick={onClick}
+      title={label}
+      aria-label={label}
+      aria-current={active ? 'page' : undefined}
+      className={`w-11 h-11 mx-auto flex items-center justify-center rounded-xl transition-colors cursor-pointer ${
+        active ? 'bg-primary text-white ring-1 ring-white/10' : 'text-slate-400 hover:bg-white/[0.08] hover:text-white'
+      }`}
+    >
+      <Icon className="w-[18px] h-[18px]" />
+    </button>
+  );
+
   const renderItem = (item: NavItem, nested = false) => {
     const Icon = item.icon;
     const isActive = activeTab === item.id;
+    if (collapsed) return railButton(item.id, item.label, Icon, isActive, () => onSelectTab(item.id));
     return (
       <button
         key={item.id}
@@ -317,15 +344,52 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
   const showProfile = isVisible(profileItem);
   const nothingFound = Boolean(searchTerm) && !showDashboard && visibleGroups.length === 0;
 
+  const collapseToggle = !isDrawer && onToggleCollapsed && (
+    <button
+      type="button"
+      onClick={onToggleCollapsed}
+      title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+      aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+      aria-expanded={!collapsed}
+      className={`flex items-center gap-2 rounded-xl text-xs font-semibold text-slate-300 hover:bg-white/[0.08] hover:text-white cursor-pointer transition-colors ${
+        collapsed ? 'w-11 h-11 mx-auto justify-center' : 'w-full px-3 py-2.5'
+      }`}
+    >
+      {collapsed ? <ChevronsRight className="w-[18px] h-[18px]" /> : <><ChevronsLeft className="w-[18px] h-[18px]" /> Collapse sidebar</>}
+    </button>
+  );
+
+  if (collapsed) {
+    return (
+      <aside
+        className="relative bg-navy text-slate-200 h-[calc(100vh-4rem)] sticky top-16 self-start select-none overflow-y-auto overflow-x-hidden shrink-0 w-[72px] border-r border-white/10 transition-[width] duration-200 ease-in-out"
+      >
+        <nav aria-label="Main" className="min-h-full flex flex-col gap-1 py-4">
+          {railButton('find', 'Find a page', Search, false, () => onToggleCollapsed?.())}
+          <div className="my-2 mx-4 h-px bg-white/10" />
+          {showDashboard && renderItem(dashboardItem)}
+          {showProfile && renderItem(profileItem)}
+          <div className="my-2 mx-4 h-px bg-white/10" />
+          {visibleGroups.map((group) =>
+            group.items.length === 1
+              ? renderItem(group.items[0])
+              : railButton(group.id, group.title, group.icon, group.items.some((i) => i.id === activeTab), () => expandToGroup(group.id))
+          )}
+          <div className="mt-auto pt-4">{collapseToggle}</div>
+        </nav>
+      </aside>
+    );
+  }
+
   return (
     <aside
       aria-hidden={!isOpen}
       className={isDrawer
-        ? `fixed right-0 top-16 z-40 bg-navy text-slate-200 h-[calc(100dvh-4rem)] w-64 max-w-[85vw] select-none overflow-y-auto overflow-x-hidden shadow-2xl transition-transform duration-200 ease-in-out ${
+        ? `fixed right-0 top-16 z-[47] bg-navy text-slate-200 h-[calc(100dvh-4rem)] w-64 max-w-[85vw] select-none overflow-y-auto overflow-x-hidden shadow-2xl transition-transform duration-200 ease-in-out ${
           isOpen ? 'translate-x-0' : 'translate-x-full invisible'
         }`
         : `relative bg-navy text-slate-200 h-[calc(100vh-4rem)] sticky top-16 self-start select-none overflow-y-auto overflow-x-hidden shrink-0 transition-[width] duration-200 ease-in-out ${
-          isOpen ? 'w-56 border-l border-white/10' : 'w-0 border-l-0 invisible'
+          isOpen ? 'w-56 border-r border-white/10' : 'w-0 border-r-0 invisible'
         }`}
     >
       <div className={`${isDrawer ? 'w-full' : 'w-56'} min-h-full flex flex-col pb-8`}>
@@ -422,7 +486,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
           {nothingFound && <p className="px-3 py-4 text-sm text-slate-400">No pages match "{query.trim()}"</p>}
         </nav>
 
-        <div className="mt-auto px-4 pt-5">
+        <div className="mt-auto px-4 pt-5 space-y-3">
+          {collapseToggle}
           <div className="rounded-xl border border-white/10 bg-white/[0.05] p-3.5 shadow-inner shadow-black/10">
             <div className="flex items-center gap-2.5">
               <span className="relative flex h-2.5 w-2.5">

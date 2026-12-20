@@ -252,7 +252,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           onClick={onToggleSidebar}
           aria-label={isSidebarOpen ? 'Close menu' : 'Open menu'}
           aria-expanded={isSidebarOpen}
-          className="p-2 -mr-1 rounded-lg text-white hover:bg-white/10 cursor-pointer"
+          className="lg:hidden p-2 -mr-1 rounded-lg text-white hover:bg-white/10 cursor-pointer"
         >
           {isSidebarOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
         </button>
