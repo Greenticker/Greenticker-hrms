@@ -1,3 +1,4 @@
+import { usePageTabs } from '../context/PageTabsContext';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
@@ -46,7 +47,8 @@ export const ExpensesPage: React.FC = () => {
     t.push({ id: 'limits', label: 'Claim limits' });
     return t;
   }, [hasEmployee, role]);
-  const [tab, setTab] = useState<Tab>(tabs[0].id);
+  // Shown as sub-items of Expense Claims in the sidebar
+  const [tab, setTab] = usePageTabs<Tab>('expenses', tabs);
   const [claims, setClaims] = useState<Claim[]>([]);
   const [limits, setLimits] = useState<Record<string, number>>({});
   const [msg, setMsg] = useState<MsgState>(null);
@@ -82,7 +84,6 @@ export const ExpensesPage: React.FC = () => {
       <PageHeader title="Expense claims" subtitle="Submit claims with the bill. Your manager approves, Finance verifies, and payment goes through payroll or a bank batch.">
         {tab === 'mine' && <button className={btn(PRIMARY)} onClick={() => setShow(true)}><Plus className="w-3 h-3 inline" /> New claim</button>}
       </PageHeader>
-      <Tabs tabs={tabs} value={tab} onChange={setTab} />
       <Msg msg={msg} />
       {tab === 'limits' ? (
         <LimitsPanel limits={limits} canEdit={CONFIG_ROLES.includes(role)} onSaved={(l) => { setLimits(l); setMsg(okMsg('Limits saved.')); }} setMsg={setMsg} />

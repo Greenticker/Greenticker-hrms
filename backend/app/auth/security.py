@@ -28,7 +28,50 @@ def generate_token(user: dict, idle_minutes: Optional[int] = None, session_start
         "sst": session_start or now,
         "exp": now + (idle_minutes * 60 if idle_minutes else JWT_EXPIRES_SECONDS),
     }
+    if user.get("actingAs") == "EMPLOYEE":
+        payload["act"] = "EMPLOYEE"
     return jwt.encode(payload, JWT_SECRET, algorithm="HS256")
+
+
+# Everyone but the Super Admin is also an employee: a person with a role (HR, Finance, ...) and an
+# employee record can switch to the Employee view, where they have exactly an employee's access.
+NO_EMPLOYEE_VIEW = ("SUPER_ADMIN", "EMPLOYEE")
+
+
+def can_act_as_employee(user: dict) -> bool:
+    return bool(user.get("employeeId")) and user.get("role") not in NO_EMPLOYEE_VIEW
+
+
+class ActingUser(dict):
+    """The signed-in user in the Employee view: role EMPLOYEE for every access check, while
+    changes the app makes to the account (password, flags, ...) still reach the stored user."""
+    _OWN = ("role", "baseRole", "actingAs")
+
+    def __init__(self, stored: dict):
+        super().__init__(stored)
+        self._stored = stored
+        dict.__setitem__(self, "baseRole", stored.get("role"))
+        dict.__setitem__(self, "actingAs", "EMPLOYEE")
+        dict.__setitem__(self, "role", "EMPLOYEE")
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        if key not in self._OWN:
+            self._stored[key] = value
+
+    def pop(self, key, *default):
+        if key not in self._OWN:
+            self._stored.pop(key, None)
+        return super().pop(key, *default)
+
+    def update(self, *args, **kwargs):
+        for k, v in dict(*args, **kwargs).items():
+            self[k] = v
+
+    def setdefault(self, key, default=None):
+        if key not in self:
+            self[key] = default
+        return self[key]
 
 
 def verify_token(token: str) -> Optional[dict]:
@@ -69,6 +112,9 @@ def require_auth(request: Request) -> dict:
         raise ApiError(401, "Your access ended on your last working day.")
     if user.get("mustChangePassword") and "/auth/" not in request.url.path:
         raise ApiError(403, "Your password has expired. Change it to continue.", code="PASSWORD_EXPIRED")
+
+    if decoded.get("act") == "EMPLOYEE" and can_act_as_employee(user):
+        user = ActingUser(user)
 
     # Auditors are read-only everywhere: any change through the API is refused, whatever the
     # endpoint's own role checks say. Only signing in/out, marking notifications read and the

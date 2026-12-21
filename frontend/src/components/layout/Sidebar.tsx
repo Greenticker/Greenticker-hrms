@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { usePageTabsState } from '../../context/PageTabsContext';
 import { Role } from '../../types/auth';
 import {
   LayoutDashboard,
@@ -60,6 +61,24 @@ interface NavItem {
   badge?: string;
 }
 
+interface NavLink {
+  /** A page, or page/sub-page */
+  target: string;
+  label: string;
+  roles: Role[];
+}
+
+interface NavModule {
+  id: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  roles: Role[];
+  /** The page it opens; its tabs become the sub-items. */
+  page?: string;
+  /** Related pages listed after the tabs. */
+  links?: NavLink[];
+}
+
 interface NavGroup {
   id: string;
   title: string;
@@ -117,13 +136,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
           },
           { id: 'lifecycle', label: 'Employee Lifecycle', icon: GitBranch, roles: ALL_ENTERPRISE_ROLES },
           {
-            id: 'exit_management',
-            label: 'Exit Management',
-            icon: UserMinus,
-            roles: REPORTING_ROLES,
-          },
-          { id: 'resignation', label: 'My Resignation', icon: LogOut, roles: ALL_ENTERPRISE_ROLES },
-          {
             id: 'documents',
             label: isEmployee ? 'My Documents' : 'Employee Documents',
             icon: FolderOpen,
@@ -131,45 +143,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
           },
           { id: 'holidays', label: 'Public Holidays', icon: CalendarHeart, roles: ALL_ENTERPRISE_ROLES },
           { id: 'announcements', label: 'Announcements', icon: Megaphone, roles: ALL_ENTERPRISE_ROLES },
-        ],
-      },
-      {
-        id: 'talent',
-        title: 'Hiring & Performance',
-        icon: Briefcase,
-        items: [
-          {
-            // Recruiters manage the pipeline; managers/employees see openings and referrals
-            id: 'recruitment',
-            label: 'Recruitment & Hiring',
-            icon: Briefcase,
-            roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'AUDITORS', 'ADMIN', 'MANAGER', 'EMPLOYEE'],
-          },
-          {
-            // Everyone with an employee record has "My Performance"; team/admin tabs appear by role
-            id: 'performance',
-            label: isEmployee ? 'My Performance' : 'Performance',
-            icon: Target,
-            roles: ALL_ENTERPRISE_ROLES,
-          },
-        ],
-      },
-      {
-        id: 'mywork',
-        title: 'Time, Claims & Benefits',
-        icon: CalendarDays,
-        items: [
-          { id: 'attendance', label: isEmployee ? 'My Attendance' : 'Attendance', icon: Clock, roles: ALL_ENTERPRISE_ROLES },
-          {
-            id: 'shifts',
-            label: 'Shifts',
-            icon: CalendarClock,
-            roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'ADMIN', 'MANAGER'],
-          },
-          { id: 'leave', label: isEmployee ? 'My Leave' : 'Leave', icon: CalendarDays, roles: ALL_ENTERPRISE_ROLES },
-          { id: 'expenses', label: isEmployee ? 'My Claims' : 'Expense Claims', icon: Receipt, roles: ALL_ENTERPRISE_ROLES },
-          { id: 'assets', label: isEmployee ? 'My Assets' : 'Assets', icon: Package, roles: ALL_ENTERPRISE_ROLES },
-          { id: 'insurance', label: isEmployee ? 'My Benefits' : 'Insurance & Benefits', icon: HeartPulse, roles: ALL_ENTERPRISE_ROLES },
         ],
       },
       {
@@ -243,6 +216,36 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
     ],
     [isEmployee, role]
   );
+
+  // After People: one entry per module. Its sub-items are the tabs the page reports for this
+  // user (Leave -> My Leave, Approvals (3) ...), plus fixed links to related pages.
+  const modules: NavModule[] = useMemo(
+    () => [
+      {
+        id: 'recruitment', page: 'recruitment', label: 'Hiring', icon: Briefcase,
+        roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'AUDITORS', 'ADMIN', 'MANAGER', 'EMPLOYEE'],
+      },
+      { id: 'performance', page: 'performance', label: 'Performance', icon: Target, roles: ALL_ENTERPRISE_ROLES },
+      { id: 'leave', page: 'leave', label: 'Leave', icon: CalendarDays, roles: ALL_ENTERPRISE_ROLES },
+      {
+        id: 'attendance', page: 'attendance', label: 'Attendance', icon: Clock, roles: ALL_ENTERPRISE_ROLES,
+        links: [{ target: 'shifts', label: 'Shifts', roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'ADMIN', 'MANAGER'] }],
+      },
+      { id: 'expenses', page: 'expenses', label: 'Expense Claims', icon: Receipt, roles: ALL_ENTERPRISE_ROLES },
+      { id: 'assets', page: 'assets', label: 'Assets', icon: Package, roles: ALL_ENTERPRISE_ROLES },
+      { id: 'insurance', page: 'insurance', label: 'Employee Benefits', icon: HeartPulse, roles: ALL_ENTERPRISE_ROLES },
+      {
+        id: 'exit', label: 'Exit Management', icon: UserMinus, roles: ALL_ENTERPRISE_ROLES,
+        links: [
+          { target: 'exit_management', label: 'Exits', roles: REPORTING_ROLES },
+          { target: 'resignation', label: 'My Resignation', roles: ALL_ENTERPRISE_ROLES },
+        ],
+      },
+    ],
+    []
+  );
+  const pageTabs = usePageTabsState();
+  const [openModules, setOpenModules] = useState<Set<string>>(new Set());
 
   const collapsed = collapsedProp && !isDrawer;
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
@@ -337,12 +340,99 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
     );
   };
 
+  const subItemsOf = (m: NavModule) => {
+    const tabs = m.page ? pageTabs?.tabs[m.page] || [] : [];
+    const cur = m.page ? pageTabs?.current[m.page] : undefined;
+    const fromPage = tabs.length > 1
+      ? tabs.map((t) => ({ key: `${m.page}/${t.id}`, target: `${m.page}/${t.id}`, label: t.label, active: activeTab === m.page && cur === t.id }))
+      : [];
+    const links = (m.links || [])
+      .filter((l) => l.roles.includes(role))
+      .map((l) => ({ key: l.target, target: l.target, label: l.label, active: activeTab === l.target }));
+    return [...fromPage, ...links];
+  };
+  const moduleTarget = (m: NavModule) => m.page || (m.links || []).find((l) => l.roles.includes(role))?.target;
+  const moduleActive = (m: NavModule) => activeTab === m.page || (m.links || []).some((l) => l.target === activeTab);
+  const visibleModules = modules.filter((m) => {
+    if (!m.roles.includes(role) || !moduleTarget(m)) return false;
+    if (!searchTerm) return true;
+    return m.label.toLowerCase().includes(searchTerm) || subItemsOf(m).some((x) => x.label.toLowerCase().includes(searchTerm));
+  });
+  // The module holding the open page starts expanded
+  useEffect(() => {
+    const owner = modules.find((m) => activeTab === m.page || (m.links || []).some((l) => l.target === activeTab));
+    if (owner) setOpenModules((prev) => (prev.has(owner.id) ? prev : new Set(prev).add(owner.id)));
+  }, [activeTab, modules]);
+
+  const renderModule = (m: NavModule) => {
+    const Icon = m.icon;
+    const active = moduleActive(m);
+    const subs = subItemsOf(m);
+    const expanded = subs.length > 0 && (Boolean(searchTerm) || openModules.has(m.id));
+    const onClick = () => {
+      if (active && subs.length) {
+        setOpenModules((prev) => { const n = new Set(prev); if (n.has(m.id)) n.delete(m.id); else n.add(m.id); return n; });
+        return;
+      }
+      setOpenModules((prev) => new Set(prev).add(m.id));
+      const t = moduleTarget(m);
+      if (t) onSelectTab(t);
+    };
+    return (
+      <div key={m.id}>
+        <button
+          onClick={onClick}
+          aria-expanded={subs.length ? expanded : undefined}
+          aria-current={active && !subs.length ? 'page' : undefined}
+          className={`group w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-all duration-200 cursor-pointer ${
+            active ? 'bg-white/[0.09] text-white ring-1 ring-white/10' : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+          }`}
+        >
+          <span className="flex items-center gap-2.5 truncate">
+            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+              active ? 'bg-accent/20 text-primary-light' : 'bg-white/[0.06] text-slate-400 group-hover:text-primary-light'
+            }`}>
+              <Icon className="w-[17px] h-[17px]" />
+            </span>
+            <span className="truncate">{m.label}</span>
+          </span>
+          {subs.length > 0 && (
+            <ChevronDown className={`w-4 h-4 shrink-0 text-slate-500 transition-transform duration-200 ${expanded ? 'rotate-180 text-slate-300' : ''}`} />
+          )}
+        </button>
+        {expanded && (
+          <div className="ml-[27px] pl-3 mt-1.5 mb-2 border-l border-white/15 space-y-1">
+            {subs.map((x) => (
+              <button
+                key={x.key}
+                onClick={() => onSelectTab(x.target)}
+                aria-current={x.active ? 'page' : undefined}
+                className={`w-full text-left px-3 py-2 rounded-xl text-[13px] font-medium truncate transition-colors cursor-pointer ${
+                  x.active ? 'bg-primary text-white font-semibold ring-1 ring-white/10' : 'text-slate-300 hover:bg-white/[0.08] hover:text-white'
+                }`}
+              >
+                {x.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const visibleGroups = groups
     .map((g) => ({ ...g, items: g.items.filter(isVisible) }))
     .filter((g) => g.items.length > 0);
   const showDashboard = isVisible(dashboardItem);
   const showProfile = isVisible(profileItem);
-  const nothingFound = Boolean(searchTerm) && !showDashboard && visibleGroups.length === 0;
+  const nothingFound = Boolean(searchTerm) && !showDashboard && visibleGroups.length === 0 && visibleModules.length === 0;
+  // People first, then the modules, then the remaining groups
+  type Entry = { kind: 'group'; g: (typeof visibleGroups)[number] } | { kind: 'module'; m: NavModule };
+  const entries: Entry[] = [
+    ...visibleGroups.filter((g) => g.id === 'people').map((g) => ({ kind: 'group' as const, g })),
+    ...visibleModules.map((m) => ({ kind: 'module' as const, m })),
+    ...visibleGroups.filter((g) => g.id !== 'people').map((g) => ({ kind: 'group' as const, g })),
+  ];
 
   const collapseToggle = !isDrawer && onToggleCollapsed && (
     <button
@@ -370,11 +460,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
           {showDashboard && renderItem(dashboardItem)}
           {showProfile && renderItem(profileItem)}
           <div className="my-2 mx-4 h-px bg-white/10" />
-          {visibleGroups.map((group) =>
-            group.items.length === 1
+          {entries.map((e) => {
+            if (e.kind === 'module') {
+              const t = moduleTarget(e.m);
+              return railButton(e.m.id, e.m.label, e.m.icon, moduleActive(e.m), () => t && onSelectTab(t));
+            }
+            const group = e.g;
+            return group.items.length === 1
               ? renderItem(group.items[0])
-              : railButton(group.id, group.title, group.icon, group.items.some((i) => i.id === activeTab), () => expandToGroup(group.id))
-          )}
+              : railButton(group.id, group.title, group.icon, group.items.some((i) => i.id === activeTab), () => expandToGroup(group.id));
+          })}
           <div className="mt-auto pt-4">{collapseToggle}</div>
         </nav>
       </aside>
@@ -427,14 +522,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
             </div>
           )}
 
-          {visibleGroups.length > 0 && (
+          {entries.length > 0 && (
             <div>
               <div className="flex items-center gap-3 px-2 pb-2.5">
                 <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-slate-400">Navigation</p>
                 <span className="h-px flex-1 bg-gradient-to-r from-white/15 to-transparent" />
               </div>
               <div className="space-y-1">
-                {visibleGroups.map((group) => {
+                {entries.map((entry) => {
+                  if (entry.kind === 'module') return renderModule(entry.m);
+                  const group = entry.g;
                   // A group with only one page for this role shows as a plain link
                   if (group.items.length === 1 && !searchTerm) return renderItem(group.items[0]);
 

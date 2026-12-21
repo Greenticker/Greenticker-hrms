@@ -770,7 +770,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
             </div>
 
             <div
-              onClick={() => onNavigateTab('leave')}
+              onClick={() => onNavigateTab('leave/approvals')}
               className="group relative overflow-hidden bg-white p-5 rounded-2xl border border-slate-200 shadow-sm cursor-pointer transition-all duration-200 hover:-translate-y-0.5 hover:border-blue-300 hover:shadow-lg"
             >
               <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-primary to-accent" />
@@ -877,7 +877,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
             </div>
 
             <div
-              onClick={() => onNavigateTab('leave')}
+              onClick={() => onNavigateTab('leave/approvals')}
               className="bg-white p-5 rounded-xl border border-slate-200 shadow-xs cursor-pointer hover:border-amber-300 hover:shadow-sm transition"
             >
               <div className="flex items-center justify-between">

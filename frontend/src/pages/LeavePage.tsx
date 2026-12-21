@@ -1,3 +1,4 @@
+import { usePageTabs } from '../context/PageTabsContext';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { leaveService, BalanceRow, LeaveRequestItem, LeaveSettings, LeaveType, YearEndRow, ApplyInput } from '../services/leaveService';
@@ -48,7 +49,6 @@ export const LeavePage: React.FC = () => {
   const seesAll = LEAVE_READ_ALL.includes(role);
   const readOnly = isReadOnlyRole(role);
 
-  const [tab, setTab] = useState<Tab>('mine');
   const [types, setTypes] = useState<LeaveType[]>([]);
   const [settings, setSettings] = useState<LeaveSettings | null>(null);
   const [balances, setBalances] = useState<BalanceRow[]>([]);
@@ -202,6 +202,8 @@ export const LeavePage: React.FC = () => {
     ['all', 'All Requests', seesAll],
     ['settings', 'Leave Settings', isHr || role === 'AUDITORS'],
   ];
+  // Shown as sub-items of Leave in the sidebar
+  const [tab, setTab] = usePageTabs<Tab>('leave', tabs.filter(([, , show]) => show).map(([id, label]) => ({ id, label })), 'mine');
 
   return (
     <div className="space-y-6">
@@ -229,13 +231,6 @@ export const LeavePage: React.FC = () => {
         </div>
       )}
 
-      <div className="flex gap-2 flex-wrap">
-        {tabs.filter(([, , show]) => show).map(([id, label]) => (
-          <button key={id} onClick={() => setTab(id)} className={`px-4 py-2 rounded-xl text-xs font-semibold border cursor-pointer ${tab === id ? 'bg-primary text-white border-primary' : 'bg-white text-slate-600 border-slate-200'}`}>
-            {label}
-          </button>
-        ))}
-      </div>
 
       {tab === 'mine' && (
         <div className="space-y-4">

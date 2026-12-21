@@ -467,6 +467,22 @@ async def register_company(request: Request):
     return _token_response(user, status=201, include_employee=False, orgSetupCompleted=False, orgSetupStep=1)
 
 
+@router.post("/auth/view")
+async def switch_view(request: Request, user: dict = Depends(require_auth)):
+    """Switch between a person's role (HR, Finance, ...) and their Employee view."""
+    from app.auth.security import ActingUser, can_act_as_employee
+    stored = db_store.find_user_by_id(user["_id"])
+    if not stored or not can_act_as_employee(stored):
+        raise ApiError(403, "Only people who have a role and an employee record can switch views.")
+    view = (await read_body(request)).get("view")
+    if view not in ("EMPLOYEE", "ROLE"):
+        raise ApiError(400, "Choose the EMPLOYEE or ROLE view.")
+    start = (request.state.jwt_payload or {}).get("sst")
+    target = ActingUser(stored) if view == "EMPLOYEE" else stored
+    audit(stored, "VIEW_SWITCHED", "AUTH", "User", stored["_id"], {"view": view, "role": stored.get("role")})
+    return _token_response(target, session_start=start)
+
+
 @router.get("/auth/me")
 async def me(user: dict = Depends(require_auth)):
     return {"user": user_payload(user)}

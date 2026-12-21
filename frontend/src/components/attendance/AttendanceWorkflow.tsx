@@ -1,3 +1,4 @@
+import { usePageTabs } from '../../context/PageTabsContext';
 import React, { useEffect, useState } from 'react';
 import { request, api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
@@ -52,12 +53,12 @@ const thisMonth = () => new Date().toISOString().slice(0, 7);
 const ATT_ADMIN = ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2'];
 const DEVICE_ADMIN = ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2'];
 
-export const AttendanceWorkflow: React.FC = () => {
+/** Attendance's sub-pages (sidebar): "Today" shows `today` (check-in and log), the rest the request panel. */
+export const AttendanceWorkflow: React.FC<{ today: React.ReactNode }> = ({ today }) => {
   const { user } = useAuth();
   const role = user?.role || 'EMPLOYEE';
   const readOnly = isReadOnlyRole(role);
   const isHr = canWriteMaster(role);
-  const [tab, setTab] = useState<'requests' | 'approvals' | 'summary' | 'tools'>('requests');
   const [mine, setMine] = useState<AttRequest[]>([]);
   const [approvals, setApprovals] = useState<AttRequest[]>([]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -129,23 +130,23 @@ export const AttendanceWorkflow: React.FC = () => {
     </div>
   );
 
-  const tabs: [typeof tab, string, boolean][] = [
+  type AttTab = 'today' | 'requests' | 'approvals' | 'summary' | 'tools';
+  const tabs: [AttTab, string, boolean][] = [
+    ['today', 'Today', true],
     ['requests', 'My requests', !readOnly],
     ['approvals', `Approvals (${approvals.length})`, approvals.length > 0 || role === 'MANAGER' || isHr],
     ['summary', 'Month summary', true],
     ['tools', 'HR tools', ATT_ADMIN.includes(role) || role === 'AUDITORS'],
   ];
 
+  const shown = tabs.filter(([, , s]) => s);
+  const [tab] = usePageTabs<AttTab>('attendance', shown.map(([id, label]) => ({ id, label })), 'today');
+  if (tab === 'today') return <>{today}</>;
+
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex gap-2 flex-wrap">
-          {tabs.filter(([, , s]) => s).map(([id, label]) => (
-            <button key={id} onClick={() => setTab(id)} className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${tab === id ? 'bg-primary text-white' : 'bg-slate-100 text-slate-600'}`}>
-              {label}
-            </button>
-          ))}
-        </div>
+        <h2 className="text-sm font-semibold text-slate-900">{shown.find(([id]) => id === tab)?.[1]}</h2>
         {tab === 'requests' && !readOnly && (
           <button onClick={() => { setErrors([]); setForm({ kind: 'REGULARIZATION', date: new Date().toISOString().slice(0, 10), checkInTime: '09:00', checkOutTime: '18:00', hours: '', reason: '' }); }} className={btn('bg-primary text-white')}>
             Raise request

@@ -19,6 +19,8 @@ interface AuthContextType {
   changePassword: (currentPassword: string, newPassword: string) => Promise<User>;
   signup: (firstName: string, lastName: string, email: string, password: string, role?: Role) => Promise<User>;
   switchRole: (targetRole: Role) => Promise<User>;
+  /** Switch between the person's role (HR, Finance, ...) and their Employee view. */
+  switchView: (view: 'ROLE' | 'EMPLOYEE') => Promise<User>;
   logout: () => void;
   refreshUser: () => Promise<void>;
   updateOnboardingStatus: (completed: boolean, step: number) => void;
@@ -149,6 +151,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return data.user;
   };
 
+  const switchView = async (view: 'ROLE' | 'EMPLOYEE'): Promise<User> => {
+    const data = await request<AuthResponse>('/auth/view', { method: 'POST', body: JSON.stringify({ view }) });
+    setAuthToken(data.accessToken);
+    setToken(data.accessToken);
+    setUser(data.user);
+    return data.user;
+  };
+
   const logout = () => {
     setAuthToken(null);
     setToken(null);
@@ -181,6 +191,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         changePassword,
         signup,
         switchRole,
+        switchView,
         logout,
         refreshUser,
         updateOnboardingStatus,

@@ -1,3 +1,4 @@
+import { usePageTabs } from '../context/PageTabsContext';
 import React, { useEffect, useMemo, useState } from 'react';
 import jsPDF from 'jspdf';
 import { useAuth } from '../context/AuthContext';
@@ -27,12 +28,13 @@ export const InsurancePage: React.FC = () => {
     if (PREMIUM_READ.includes(role)) t.push({ id: 'premiums', label: 'Premium payments' });
     return t.length ? t : [{ id: 'mine' as Tab, label: 'My benefits' }];
   }, [hasEmployee, role]);
-  const [tab, setTab] = useState<Tab>(tabs[0].id);
+  // Shown as sub-items of Employee Benefits in the sidebar
+  const [tab, setTab] = usePageTabs<Tab>('insurance', tabs);
   const [msg, setMsg] = useState<MsgState>(null);
+  useEffect(() => setMsg(null), [tab]);
   return (
     <div className="space-y-5">
       <PageHeader title="Insurance & benefits" subtitle="Group mediclaim, accident and term-life cover. Medical details are visible only to you and HR." />
-      <Tabs tabs={tabs} value={tab} onChange={(t) => { setTab(t); setMsg(null); }} />
       <Msg msg={msg} />
       {tab === 'mine' && <MyBenefits setMsg={setMsg} readOnly={isReadOnlyRole(role)} />}
       {tab === 'claims' && <Claims setMsg={setMsg} isHr={HR.includes(role)} />}

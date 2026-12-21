@@ -11,6 +11,7 @@ import { Form16Tab, Form27ATab } from '../components/payroll/TaxForms';
 // Same access as payroll: these roles see everyone's figures. Finance records challans and filings.
 const READ_ALL = ['HR', 'FINANCE', 'AUDITORS'];
 const VERIFIERS = ['HR', 'FINANCE'];
+const NO_MY_TAX = ['HR'];
 
 type Area = 'staff' | 'mine';
 type Tab = 'declaration' | 'myform16' | 'proofs' | 'preview' | 'form16' | 'form27a' | 'calculator';
@@ -28,9 +29,11 @@ export const TaxPage: React.FC = () => {
   const role = user?.role || '';
   const readAll = READ_ALL.includes(role);
   const hasEmployee = !!(user?.employee || user?.employeeId);
+  // HR manages everyone's tax and gets no "My tax" view of its own
+  const hasMyTax = hasEmployee && !NO_MY_TAX.includes(role);
   const [picked, setArea] = useState<Area>('staff');
-  const area: Area = readAll && (picked === 'staff' || !hasEmployee) ? 'staff' : 'mine';
-  const tabs = area === 'staff' ? STAFF_TABS : [...(hasEmployee ? MY_TABS : []), ...(readAll ? [] : [CALCULATOR])];
+  const area: Area = readAll && (picked === 'staff' || !hasMyTax) ? 'staff' : 'mine';
+  const tabs = area === 'staff' ? STAFF_TABS : [...(hasMyTax ? MY_TABS : []), ...(readAll ? [] : [CALCULATOR])];
   const [pickedTab, setTab] = useState<Tab | null>(null);
   const tab = tabs.find((t) => t.id === pickedTab)?.id || tabs[0]?.id;
 
@@ -42,8 +45,8 @@ export const TaxPage: React.FC = () => {
   if (!tab) return <Panel><Empty title="There is nothing here for your role" /></Panel>;
   return (
     <div className="space-y-5">
-      <PageHead title="Tax" subtitle={area === 'staff' ? 'Verify proofs, check yearly tax, and print Form 16 and Form 27A.' : hasEmployee ? 'Choose your regime, declare investments and print your Form 16.' : 'Work out income tax in both regimes.'}>
-        {readAll && hasEmployee && (
+      <PageHead title="Tax" subtitle={area === 'staff' ? 'Verify proofs, check yearly tax, and print Form 16 and Form 27A.' : hasMyTax ? 'Choose your regime, declare investments and print your Form 16.' : 'Work out income tax in both regimes.'}>
+        {readAll && hasMyTax && (
           <Segmented label="Tax view" options={[{ id: 'staff', label: 'Manage tax' }, { id: 'mine', label: 'My tax' }]} value={area} onChange={setArea} />
         )}
       </PageHead>

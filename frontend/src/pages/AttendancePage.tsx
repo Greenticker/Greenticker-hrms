@@ -331,8 +331,7 @@ export const AttendancePage: React.FC = () => {
       )}
 
       {/* Clock-In Widget, 2x2 Metric Cards & Geofence in the Same Row */}
-      <AttendanceWorkflow />
-
+      <AttendanceWorkflow today={<>
       <div className={`grid grid-cols-1 ${canPunch ? 'lg:grid-cols-3' : 'lg:grid-cols-2'} gap-6 items-stretch`}>
         {/* Column 1: Clock-In / Check-Out Widget (anyone with an employee record, except read-only roles) */}
         {canPunch && (
@@ -728,6 +727,7 @@ export const AttendancePage: React.FC = () => {
           </div>
         )}
       </div>
+      </>} />
 
       {/* Regularize Modal */}
       {regularizeRecord && (

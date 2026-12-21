@@ -6,6 +6,7 @@
 import React, { useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { BaseLayout } from './components/layout/BaseLayout';
+import { PageTabsProvider } from './context/PageTabsContext';
 import { LoginPage } from './pages/LoginPage';
 import { SignupPage } from './pages/SignupPage';
 import { RegisterCompanyPage } from './pages/RegisterCompanyPage';
@@ -153,11 +154,31 @@ function checkIsSetupRoute(): boolean {
   );
 }
 
+/** The page in the address bar: #/payroll, #/leave/approvals, #/employee/<id>; none means the dashboard. */
+type Route = { tab: string; employeeId: string | null; sub: string | null };
+const SLUG = /^[a-z0-9_-]+$/;
+function readRoute(): Route {
+  const hash = typeof window === 'undefined' ? '' : window.location.hash || '';
+  if (!hash.startsWith('#/') || hash.includes('token=')) return { tab: 'dashboard', employeeId: null, sub: null };
+  const [tab, id] = decodeURIComponent(hash.slice(2)).split('/');
+  if (tab === 'employee' && id) return { tab: 'employee_detail', employeeId: id, sub: null };
+  if (!SLUG.test(tab || '')) return { tab: 'dashboard', employeeId: null, sub: null };
+  return { tab, employeeId: null, sub: id && SLUG.test(id) ? id : null };
+}
+function routeHash(tab: string, employeeId: string | null, sub: string | null): string {
+  if (tab === 'employee_detail' && employeeId) return `#/employee/${encodeURIComponent(employeeId)}`;
+  if (!tab || tab === 'dashboard') return '';
+  return sub ? `#/${tab}/${sub}` : `#/${tab}`;
+}
+
 function MainApp() {
   const { user, isLoading, refreshUser, logout } = useAuth();
   const [authView, setAuthView] = useState<'login' | 'signup' | 'register-company'>('login');
-  const [activeTab, setActiveTabRaw] = useState<string>('dashboard');
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(null);
+  // Start on the page in the address bar, so a refresh stays where the user was
+  const [activeTab, setActiveTabRaw] = useState<string>(() => readRoute().tab);
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<string | null>(() => readRoute().employeeId);
+  // A page's sub-page (its tab), chosen in the sidebar: #/leave/approvals
+  const [activeSub, setActiveSub] = useState<string | null>(() => readRoute().sub);
   // Invite links open /setup-password?token=... (the app has no router, so detect it here).
   const [inSetupRoute, setInSetupRoute] = useState<boolean>(() => checkIsSetupRoute());
   // Password-reset links open /reset-password?token=...
@@ -172,7 +193,42 @@ function MainApp() {
     return () => window.removeEventListener('popstate', onLocationChange);
   }, []);
 
-  const setActiveTab = (tabId: string) => setActiveTabRaw(TAB_ALIASES[tabId] ?? tabId);
+  /** 'leave' opens Leave on its first sub-page; 'leave/approvals' opens that sub-page. */
+  const setActiveTab = (target: string) => {
+    const [tabId, sub = null] = target.split('/');
+    setActiveTabRaw(TAB_ALIASES[tabId] ?? tabId);
+    setActiveSub(sub);
+  };
+
+  // Keep the address bar on the current page (and Back / Forward moving between pages)
+  const signedIn = !!user;
+  React.useEffect(() => {
+    if (!signedIn || inSetupRoute || inResetRoute) return;
+    const want = routeHash(activeTab, selectedEmployeeId, activeSub);
+    if ((window.location.hash || '') !== want) {
+      window.history.pushState(null, '', `${window.location.pathname}${window.location.search}${want}`);
+    }
+  }, [activeTab, selectedEmployeeId, activeSub, signedIn, inSetupRoute, inResetRoute]);
+  // Signed out: forget the page, so the next person to sign in starts on the dashboard
+  React.useEffect(() => {
+    if (isLoading || signedIn || inSetupRoute || inResetRoute) return;
+    setActiveTabRaw('dashboard');
+    setSelectedEmployeeId(null);
+    setActiveSub(null);
+    if ((window.location.hash || '').startsWith('#/')) {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    }
+  }, [isLoading, signedIn, inSetupRoute, inResetRoute]);
+  React.useEffect(() => {
+    const onBackForward = () => {
+      const r = readRoute();
+      setActiveTabRaw(TAB_ALIASES[r.tab] ?? r.tab);
+      setSelectedEmployeeId(r.employeeId);
+      setActiveSub(r.sub);
+    };
+    window.addEventListener('popstate', onBackForward);
+    return () => window.removeEventListener('popstate', onBackForward);
+  }, []);
 
   // Shown before any auth check so it works even if someone else is signed in on this browser.
   if (inResetRoute) {
@@ -341,6 +397,7 @@ function MainApp() {
 
   // Main Authenticated Workspace
   return (
+    <PageTabsProvider page={activeTab} sub={activeSub} setSub={setActiveSub}>
     <BaseLayout
       activeTab={
         activeTab === 'employee_detail'
@@ -356,6 +413,7 @@ function MainApp() {
     >
       {renderPage()}
     </BaseLayout>
+    </PageTabsProvider>
   );
 }
 

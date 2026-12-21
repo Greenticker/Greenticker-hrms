@@ -1,3 +1,4 @@
+import { usePageTabs } from '../context/PageTabsContext';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { modulesService } from '../services/modulesService';
@@ -208,7 +209,6 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
   const seesRequisitions = canRaise || isApprover || role === 'AUDITORS';
   const seesCandidates = canSeePipeline || isManager;
 
-  const [tab, setTab] = useState<Tab>(seesRequisitions ? 'requisitions' : 'referrals');
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const flash = (text: string, ok = true) => {
     setNotice({ ok, text });
@@ -270,12 +270,18 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
 
   const pendingOfferApprovals = candidates.filter((c) => c.offer?.status === 'PENDING_APPROVAL');
   const tabs: { id: Tab; label: string; show: boolean }[] = [
-    { id: 'requisitions', label: `Requisitions (${requisitions.length})`, show: seesRequisitions },
+    { id: 'requisitions', label: isManager ? 'Raise Requisition' : `Requisitions (${requisitions.length})`, show: seesRequisitions },
     { id: 'candidates', label: `Candidates (${candidates.length})`, show: seesCandidates },
     { id: 'interviews', label: `My Interviews (${myInterviews.length})`, show: isManager || isRecruiter || myInterviews.length > 0 },
     { id: 'approvals', label: `Offer Approvals (${pendingOfferApprovals.length})`, show: isApprover },
-    { id: 'referrals', label: isRecruiter ? `Referrals (${referrals.length})` : `My Referrals (${referrals.length})`, show: true },
+    { id: 'referrals', label: isRecruiter ? `Referrals (${referrals.length})` : 'Refer', show: true },
   ];
+  // Shown as sub-items of Hiring in the sidebar
+  const [tab, setTab] = usePageTabs<Tab>(
+    'recruitment',
+    tabs.filter((t) => t.show).map(({ id, label }) => ({ id, label })),
+    seesRequisitions ? 'requisitions' : 'referrals',
+  );
 
   // ---------------------------------------------------------------- modals state
   const [busy, setBusy] = useState(false);
@@ -994,21 +1000,6 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
         </div>
       )}
 
-      <div className="flex items-center gap-2 flex-wrap">
-        {tabs
-          .filter((t) => t.show)
-          .map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={`px-4 py-2 rounded-xl text-xs font-semibold border cursor-pointer ${
-                tab === t.id ? 'bg-primary text-white border-primary' : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-      </div>
 
       {loading && <p className="text-xs text-slate-500">Loading recruitment data...</p>}
 

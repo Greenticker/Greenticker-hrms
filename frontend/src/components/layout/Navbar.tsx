@@ -21,7 +21,22 @@ export const Navbar: React.FC<NavbarProps> = ({
   onToggleSidebar,
   onOpenProfile,
 }) => {
-  const { user, logout, switchRole } = useAuth();
+  const { user, logout, switchRole, switchView } = useAuth();
+  // People with a role (HR, Finance, ...) are also employees and switch between the two views
+  const canSwitchView = !!user?.canSwitchView && !!user.baseRole;
+  const inEmployeeView = user?.actingAs === 'EMPLOYEE';
+  const changeView = async (view: 'ROLE' | 'EMPLOYEE') => {
+    if ((view === 'EMPLOYEE') === inEmployeeView) return;
+    setIsSwitching(true);
+    try {
+      await switchView(view);
+      // Start the other view on its dashboard
+      window.location.replace(window.location.pathname);
+    } catch (err) {
+      console.error('Failed to switch view', err);
+      setIsSwitching(false);
+    }
+  };
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isSwitching, setIsSwitching] = useState(false);
 
@@ -141,6 +156,25 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* Zone 3: Actions (Notifications, Profile) */}
       <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+        {canSwitchView && (
+          <div className="hidden md:flex items-center p-1 bg-navy rounded-xl border border-white/20" role="group" aria-label="View">
+            {([['ROLE', getRoleLabel(user!.baseRole!)], ['EMPLOYEE', 'Employee']] as const).map(([v, label]) => {
+              const on = (v === 'EMPLOYEE') === inEmployeeView;
+              return (
+                <button
+                  key={v}
+                  type="button"
+                  disabled={isSwitching}
+                  aria-pressed={on}
+                  onClick={() => changeView(v)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${on ? 'bg-white text-primary' : 'text-slate-200 hover:text-white'}`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <button
           onClick={onOpenNotifications}
           className="relative p-2 text-slate-200 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
@@ -196,6 +230,20 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </span>
                 </div>
               </div>
+
+              {canSwitchView && (
+                <div className="px-4 py-3 border-b border-slate-100 md:hidden">
+                  <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">View</p>
+                  <button
+                    type="button"
+                    disabled={isSwitching}
+                    onClick={() => changeView(inEmployeeView ? 'ROLE' : 'EMPLOYEE')}
+                    className="w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-primary bg-primary-subtle hover:bg-primary-subtle/70 cursor-pointer"
+                  >
+                    {inEmployeeView ? `Switch to ${getRoleLabel(user!.baseRole!)} view` : 'Switch to Employee view'}
+                  </button>
+                </div>
+              )}
 
               <div className="px-4 py-3 border-b border-slate-100">
                 <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">

@@ -106,6 +106,12 @@ def user_payload(user: dict, include_employee: bool = True, **overrides: Any) ->
         "orgSetupStep": user.get("orgSetupStep") if user.get("orgSetupStep") is not None else 4,
         "permissions": permissions_for(user.get("role")),
     }
+    # Role holders are also employees: which view they are in, and whether they can switch
+    from app.auth.security import can_act_as_employee
+    if user.get("actingAs") == "EMPLOYEE":
+        payload.update(baseRole=user.get("baseRole"), actingAs="EMPLOYEE", canSwitchView=True)
+    elif can_act_as_employee(user):
+        payload.update(baseRole=user.get("role"), actingAs="ROLE", canSwitchView=True)
     # Policy acknowledgement gate: a new hire must acknowledge all mandatory policies before
     # they can use the rest of the portal. Only the EMPLOYEE role is gated.
     try:

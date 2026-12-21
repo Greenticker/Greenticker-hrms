@@ -1,3 +1,4 @@
+import { usePageTabs } from '../context/PageTabsContext';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Award, BarChart3, CalendarRange, ClipboardList, MessageSquareHeart, Search, Settings2, Target, UserCheck, Users } from 'lucide-react';
 import { NoteComposer, NotesList } from '../components/performance/FeedbackNotes';
@@ -190,7 +191,6 @@ const SheetList: React.FC<{
 export const PerformancePage: React.FC = () => {
   const [ctx, setCtx] = useState<PmsContext | null>(null);
   const [library, setLibrary] = useState<KpiLibraryItem[]>([]);
-  const [tab, setTab] = useState<Tab>('mine');
   const [mySheet, setMySheet] = useState<GoalSheet | null | undefined>(undefined);
   const [openSheet, setOpenSheet] = useState<GoalSheet | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -202,7 +202,6 @@ export const PerformancePage: React.FC = () => {
       const [c, lib] = await Promise.all([pmsService.getContext(), pmsService.getKpiLibrary()]);
       setCtx(c);
       setLibrary(lib.kpis);
-      setTab((t) => (t === 'mine' && !c.employeeId ? (c.hasTeam ? 'team' : c.canViewAll ? 'all' : c.isHR ? 'setup' : 'mine') : t));
     } catch (err: any) {
       setError(err?.message || 'Could not load Performance Management.');
     }
@@ -257,6 +256,20 @@ export const PerformancePage: React.FC = () => {
     }
   };
 
+  // Shown as sub-items of Performance in the sidebar
+  const visibleTabs: { id: Tab; label: string }[] = !ctx ? [] : ([
+    ['mine', 'My Performance', !!ctx.employeeId],
+    ['feedback', ctx.pendingFeedback > 0 ? `Give Feedback (${ctx.pendingFeedback})` : 'Give Feedback', !!ctx.employeeId && !!ctx.activeCycle],
+    ['team', 'My Team', ctx.hasTeam],
+    ['review', 'For Review', ctx.hasReviewees],
+    ['all', 'All Employees', ctx.canViewAll],
+    ['yearend', 'Year-end', ctx.canViewAll],
+    ['reports', 'Reports', ctx.canViewAll || ctx.hasTeam || ctx.hasReviewees],
+    ['setup', 'Setup', ctx.isHR],
+  ] as [Tab, string, boolean][]).filter(([, , show]) => show).map(([id, label]) => ({ id, label }));
+  const firstTab: Tab = ctx?.employeeId ? 'mine' : ctx?.hasTeam ? 'team' : ctx?.canViewAll ? 'all' : ctx?.isHR ? 'setup' : 'mine';
+  const [tab, setTab] = usePageTabs<Tab>('performance', visibleTabs, firstTab);
+
   if (!ctx) {
     return error ? (
       <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">{error}</div>
@@ -270,16 +283,6 @@ export const PerformancePage: React.FC = () => {
   const currentPhase = cycle?.phases.find((p) => p.start <= today && today <= p.end);
   const nextPhase = cycle?.phases.find((p) => p.start > today);
 
-  const tabs: [Tab, string, React.ComponentType<{ className?: string }>, boolean][] = [
-    ['mine', 'My Performance', Target, !!ctx.employeeId],
-    ['feedback', 'Give Feedback', MessageSquareHeart, !!ctx.employeeId && !!cycle],
-    ['team', 'My Team', Users, ctx.hasTeam],
-    ['review', 'For Review', UserCheck, ctx.hasReviewees],
-    ['all', 'All Employees', ClipboardList, ctx.canViewAll],
-    ['yearend', 'Year-end', Award, ctx.canViewAll],
-    ['reports', 'Reports', BarChart3, ctx.canViewAll || ctx.hasTeam || ctx.hasReviewees],
-    ['setup', 'Setup', Settings2, ctx.isHR],
-  ];
 
   const switchTab = (t: Tab) => {
     setTab(t);
@@ -312,29 +315,6 @@ export const PerformancePage: React.FC = () => {
             Goal revision window open until {fmtDate(cycle.revisionWindow.closesOn)}
           </div>
         )}
-      </div>
-
-      {/* Tabs */}
-      <div className="bg-white rounded-xl border border-slate-200 p-1.5 shadow-xs flex items-center gap-1 overflow-x-auto">
-        {tabs
-          .filter(([, , , visible]) => visible)
-          .map(([id, label, Icon]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => switchTab(id)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap cursor-pointer ${
-                tab === id ? 'bg-primary text-white' : 'text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" /> {label}
-              {id === 'feedback' && ctx.pendingFeedback > 0 && (
-                <span className="ml-0.5 min-w-5 h-5 px-1.5 rounded-full bg-amber-400 text-slate-900 text-[10px] font-bold flex items-center justify-center">
-                  {ctx.pendingFeedback}
-                </span>
-              )}
-            </button>
-          ))}
       </div>
 
       {error && <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">{error}</div>}

@@ -53,6 +53,10 @@ export interface User {
   permissions: string[];
   employee?: EmployeeProfile;
   pendingPolicyAcks?: number;
+  /** People with a role are also employees: their role, the view they are in, and whether they can switch. */
+  baseRole?: Role;
+  actingAs?: 'ROLE' | 'EMPLOYEE';
+  canSwitchView?: boolean;
 }
 
 export interface AuthResponse {

@@ -1,3 +1,4 @@
+import { usePageTabs } from '../context/PageTabsContext';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
@@ -33,8 +34,10 @@ export const AssetsPage: React.FC = () => {
     return t;
   }, [hasEmployee, role]);
   // Asset admins (e.g. the IT head) land on the asset master, everyone else on their own assets
-  const [tab, setTab] = useState<Tab>(isAdmin && tabs.some((t) => t.id === 'all') ? 'all' : tabs[0].id);
+  // Shown as sub-items of Assets in the sidebar
+  const [tab, setTab] = usePageTabs<Tab>('assets', tabs, isAdmin && tabs.some((t) => t.id === 'all') ? 'all' : undefined);
   const [msg, setMsg] = useState<MsgState>(null);
+  useEffect(() => setMsg(null), [tab]);
   const [assets, setAssets] = useState<any[]>([]);
   const [emps, setEmps] = useState<Employee[]>([]);
   const [open, setOpen] = useState<any>(null);
@@ -64,7 +67,6 @@ export const AssetsPage: React.FC = () => {
       <PageHeader title="Assets" subtitle="Request, issue, acknowledge, return and track company assets. Records are never deleted; write-offs need Finance approval.">
         {tab === 'all' && canCreate && <div className="flex flex-wrap items-center gap-2">{isAdmin && <BulkUploadButton kind="asset-allocations" title="Asset allocation" buttonLabel="Allocate from Excel" description="Allocate assets in stock to employees: one row per asset with the asset tag and the employee code. The template lists the assets in stock and the approved requests." onDone={load} />}<BulkUploadButton kind="assets" title="Assets" description="Record purchased assets in stock. Asset tags and serial numbers must be unique." onDone={load} /><button className={btn(PRIMARY)} onClick={() => setCreate({ type: 'LAPTOP', name: '', assetTag: '', serialNumber: '', vendor: '', cost: '', purchaseDate: '', invoiceNumber: '', depreciationMethod: 'SLM' })}>Record asset</button></div>}
       </PageHeader>
-      <Tabs tabs={tabs} value={tab} onChange={(t) => { setTab(t); setMsg(null); }} />
       <Msg msg={msg} />
       {(tab === 'mine' || tab === 'all') && (
         <div className={card}>
