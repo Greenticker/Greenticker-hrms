@@ -5,7 +5,7 @@ import { leaveService, BalanceRow, LeaveRequestItem, LeaveSettings, LeaveType, Y
 import { employeeService } from '../services/employeeService';
 import { BulkUploadButton } from '../components/common/BulkUpload';
 import { Employee } from '../types/employee';
-import { apiErrorMessages, canWriteMaster, isReadOnlyRole } from '../utils/access';
+import { apiErrorMessages, canWriteMaster, isReadOnlyRole, moduleRoles } from '../utils/access';
 import { ChevronLeft, ChevronRight, Lock, Plus, Settings2, Users, X } from 'lucide-react';
 
 type Tab = 'mine' | 'approvals' | 'calendar' | 'all' | 'settings';
@@ -19,7 +19,8 @@ const STATUS_STYLE: Record<string, string> = {
 const inputCls = 'w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary/25';
 const btn = (tone: string) => `px-3 py-1.5 rounded-lg font-semibold text-xs cursor-pointer disabled:opacity-50 ${tone}`;
 const today = () => new Date().toISOString().slice(0, 10);
-const LEAVE_READ_ALL = ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'AUDITORS'];
+const LEAVE_HR = moduleRoles('leave', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'], 'write');
+const LEAVE_READ_ALL = moduleRoles('leave', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'AUDITORS']);
 
 const Modal: React.FC<{ title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }> = ({ title, onClose, children, wide }) => (
   <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4" role="dialog" aria-modal="true">
@@ -45,7 +46,7 @@ const Errors: React.FC<{ list: string[] }> = ({ list }) =>
 export const LeavePage: React.FC = () => {
   const { user } = useAuth();
   const role = user?.role || 'EMPLOYEE';
-  const isHr = canWriteMaster(role);
+  const isHr = LEAVE_HR.includes(role);
   const seesAll = LEAVE_READ_ALL.includes(role);
   const readOnly = isReadOnlyRole(role);
 

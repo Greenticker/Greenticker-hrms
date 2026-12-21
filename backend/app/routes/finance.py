@@ -27,12 +27,16 @@ from app.utils.workflow import (
     actor_name, add_payroll_input, employee_name, is_in_team, manager_of, my_employee_id,
     notify_employee, notify_roles, payroll_month_locked,
 )
+from app.auth.module_access import module_guard
+from app.auth.role_sets import module_roles
 
 router = APIRouter()
+require_role = module_guard("accounting")  # role lists here follow the module's settings in Admin > Roles
 
-ACCOUNTS = ("ACCOUNTS",)
-FINANCE = ("FINANCE",)
-FIN_READ = ("FINANCE", "ACCOUNTS", "AUDITORS")
+ACCOUNTS = module_roles("accounting", ("ACCOUNTS",), mode="write")
+# Finance approves what Accounts prepared (maker-checker): a setting never adds approvers
+FINANCE = module_roles("accounting", ("FINANCE",), mode="write", grant=False)
+FIN_READ = module_roles("accounting", ("FINANCE", "ACCOUNTS", "AUDITORS"), mode="read")
 CONFIG = ("ADMIN", "SUPER_ADMIN", "FINANCE")
 
 DEFAULT_LIMITS = {"TRAVEL": 50000, "FOOD": 5000, "ACCOMMODATION": 40000, "LEARNING": 30000, "MEDICAL": 15000,
@@ -101,7 +105,7 @@ async def get_settings(user: dict = Depends(require_auth)):
 
 
 @router.put("/finance/settings")
-async def save_settings(request: Request, user: dict = Depends(require_role(*CONFIG))):
+async def save_settings(request: Request, user: dict = Depends(require_role(CONFIG))):
     b = await read_body(request)
     s = settings()
     old = dict(s["claimLimits"])
@@ -123,7 +127,7 @@ async def save_settings(request: Request, user: dict = Depends(require_role(*CON
 # ------------------------------------------------------------------ GL mapping (maker-checker)
 
 @router.get("/finance/gl-mappings")
-async def list_mappings(user: dict = Depends(require_role(*FIN_READ))):
+async def list_mappings(user: dict = Depends(require_role(FIN_READ))):
     changes = sorted(modules_store.glMappingChanges.values(), key=lambda c: c["requestedAt"], reverse=True)
     for c in changes:
         c["canApprove"] = c["status"] == "PENDING" and user.get("role") in FINANCE and c["requestedByUserId"] != user["_id"]
@@ -153,7 +157,7 @@ async def propose_mapping(request: Request, user: dict = Depends(require_role("A
 
 
 @router.post("/finance/gl-mappings/changes/{change_id}/decide")
-async def decide_mapping(change_id: str, request: Request, user: dict = Depends(require_role(*FINANCE))):
+async def decide_mapping(change_id: str, request: Request, user: dict = Depends(require_role(FINANCE))):
     c = modules_store.glMappingChanges.get(change_id)
     if not c:
         raise ApiError(404, "Change not found.")
@@ -201,7 +205,7 @@ def _journal_view(j: dict, user: dict) -> dict:
 
 
 @router.post("/finance/journals/payroll")
-async def payroll_journal(request: Request, user: dict = Depends(require_role(*ACCOUNTS))):
+async def payroll_journal(request: Request, user: dict = Depends(require_role(ACCOUNTS))):
     month = _month((await read_body(request)).get("month"))
     slips = [p for p in modules_store.payslips.values() if p.get("month") == month]
     if not slips or any(p.get("status") not in ("APPROVED", "PAID") for p in slips):
@@ -262,7 +266,7 @@ async def payroll_journal(request: Request, user: dict = Depends(require_role(*A
 
 
 @router.post("/finance/journals")
-async def manual_journal(request: Request, user: dict = Depends(require_role(*ACCOUNTS))):
+async def manual_journal(request: Request, user: dict = Depends(require_role(ACCOUNTS))):
     b = await read_body(request)
     month = _month(b.get("month"))
     if period_closed(month):
@@ -292,7 +296,7 @@ async def manual_journal(request: Request, user: dict = Depends(require_role(*AC
 
 
 @router.post("/finance/provisions")
-async def month_end_provisions(request: Request, user: dict = Depends(require_role(*ACCOUNTS))):
+async def month_end_provisions(request: Request, user: dict = Depends(require_role(ACCOUNTS))):
     """Bonus 8.33% of basic, gratuity 4.81% of basic, leave encashment 1.25 days' basic per employee."""
     month = _month((await read_body(request)).get("month"))
     if period_closed(month):
@@ -326,13 +330,13 @@ async def month_end_provisions(request: Request, user: dict = Depends(require_ro
 
 
 @router.get("/finance/journals")
-async def list_journals(month: Optional[str] = None, user: dict = Depends(require_role(*FIN_READ))):
+async def list_journals(month: Optional[str] = None, user: dict = Depends(require_role(FIN_READ))):
     rows = [j for j in modules_store.journals.values() if not month or j["month"] == month]
     return {"journals": [_journal_view(j, user) for j in sorted(rows, key=lambda j: j["createdAt"], reverse=True)]}
 
 
 @router.post("/finance/journals/{jid}/approve")
-async def approve_journal(jid: str, user: dict = Depends(require_role(*FINANCE))):
+async def approve_journal(jid: str, user: dict = Depends(require_role(FINANCE))):
     j = modules_store.journals.get(jid)
     if not j:
         raise ApiError(404, "Journal not found.")
@@ -350,7 +354,7 @@ async def approve_journal(jid: str, user: dict = Depends(require_role(*FINANCE))
 
 
 @router.post("/finance/journals/{jid}/reject")
-async def reject_journal(jid: str, request: Request, user: dict = Depends(require_role(*FINANCE))):
+async def reject_journal(jid: str, request: Request, user: dict = Depends(require_role(FINANCE))):
     j = modules_store.journals.get(jid)
     if not j or j["status"] != "DRAFT":
         raise ApiError(404, "Draft journal not found.")
@@ -363,7 +367,7 @@ async def reject_journal(jid: str, request: Request, user: dict = Depends(requir
 
 
 @router.post("/finance/journals/{jid}/reverse")
-async def reverse_journal(jid: str, request: Request, user: dict = Depends(require_role(*ACCOUNTS))):
+async def reverse_journal(jid: str, request: Request, user: dict = Depends(require_role(ACCOUNTS))):
     j = modules_store.journals.get(jid)
     if not j or j["status"] != "POSTED":
         raise ApiError(400, "Only posted journals can be reversed.")
@@ -385,7 +389,7 @@ async def reverse_journal(jid: str, request: Request, user: dict = Depends(requi
 
 
 @router.get("/finance/journals/{jid}/export")
-async def export_journal(jid: str, format: str = "tally", user: dict = Depends(require_role(*FIN_READ))):
+async def export_journal(jid: str, format: str = "tally", user: dict = Depends(require_role(FIN_READ))):
     j = modules_store.journals.get(jid)
     if not j:
         raise ApiError(404, "Journal not found.")
@@ -430,12 +434,12 @@ def _last_day(month: str) -> int:
 # ------------------------------------------------------------------ period close
 
 @router.get("/finance/periods")
-async def list_periods(user: dict = Depends(require_role(*FIN_READ))):
+async def list_periods(user: dict = Depends(require_role(FIN_READ))):
     return {"periods": sorted(modules_store.accountingPeriods.values(), key=lambda p: p["_id"], reverse=True)}
 
 
 @router.post("/finance/periods/{month}/close")
-async def close_period(month: str, user: dict = Depends(require_role(*ACCOUNTS))):
+async def close_period(month: str, user: dict = Depends(require_role(ACCOUNTS))):
     month = _month(month)
     if period_closed(month):
         raise ApiError(409, f"{month} is already closed.")
@@ -448,7 +452,7 @@ async def close_period(month: str, user: dict = Depends(require_role(*ACCOUNTS))
 
 
 @router.post("/finance/periods/{month}/reopen")
-async def reopen_period(month: str, request: Request, user: dict = Depends(require_role(*FINANCE))):
+async def reopen_period(month: str, request: Request, user: dict = Depends(require_role(FINANCE))):
     p = modules_store.accountingPeriods.get(_month(month))
     if not p or p["status"] != "CLOSED":
         raise ApiError(400, "This period is not closed.")
@@ -475,7 +479,7 @@ BANK_STATEMENT_COLUMNS = [
 
 
 @router.post("/finance/bank-recon")
-async def bank_recon(request: Request, user: dict = Depends(require_role(*ACCOUNTS))):
+async def bank_recon(request: Request, user: dict = Depends(require_role(ACCOUNTS))):
     """Upload the bank statement (.xlsx or .csv: account number, amount, status, reference) for a salary month.
     The whole file is refused if any row is invalid, so a reconciliation is never based on part of a statement."""
     fields, files = await read_fields_and_files(request)
@@ -529,13 +533,16 @@ async def bank_recon(request: Request, user: dict = Depends(require_role(*ACCOUN
 
 
 @router.get("/finance/bank-recon")
-async def list_recons(user: dict = Depends(require_role(*FIN_READ))):
+async def list_recons(user: dict = Depends(require_role(FIN_READ))):
     return {"recons": sorted(modules_store.bankRecons.values(), key=lambda r: r["at"], reverse=True)}
 
 
 # ------------------------------------------------------------------ expense claims
 
-CLAIM_READ_ALL = ("FINANCE", "ACCOUNTS", "AUDITORS")
+CLAIM_READ_ALL = module_roles("expense_claims", ("FINANCE", "ACCOUNTS", "AUDITORS"), mode="read")
+CLAIM_APPROVER = module_roles("expense_claims", ("FINANCE",), mode="write", grant=False)
+LOAN_READ = module_roles("employee_adv_loan", ("FINANCE", "ACCOUNTS", "AUDITORS", "HR"), mode="read")
+LOAN_SANCTION = module_roles("employee_adv_loan", ("FINANCE",), mode="write")
 STATUS_ALIASES = {"PENDING": "PENDING_MANAGER", "APPROVED": "VERIFIED", "REIMBURSED": "PAID"}
 
 
@@ -549,7 +556,7 @@ def _can_manager_decide(user: dict, c: dict) -> bool:
 
 
 def _can_finance_decide(user: dict, c: dict) -> bool:
-    return _claim_status(c) == "PENDING_FINANCE" and user.get("role") in FINANCE and c["employeeId"] != my_employee_id(user)
+    return _claim_status(c) == "PENDING_FINANCE" and user.get("role") in CLAIM_APPROVER and c["employeeId"] != my_employee_id(user)
 
 
 def _claim_view(c: dict, user: dict) -> dict:
@@ -687,7 +694,7 @@ async def manager_decision(claim_id: str, request: Request, user: dict = Depends
 
 
 @router.put("/expenses/{claim_id}/finance-decision")
-async def finance_decision(claim_id: str, request: Request, user: dict = Depends(require_role(*FINANCE))):
+async def finance_decision(claim_id: str, request: Request, user: dict = Depends(require_role(CLAIM_APPROVER))):
     c = modules_store.expenseClaims.get(claim_id)
     if not c:
         raise ApiError(404, "Claim not found.")
@@ -725,7 +732,7 @@ async def finance_decision(claim_id: str, request: Request, user: dict = Depends
 # payment batches: Accounts prepares, Finance releases (different users)
 
 @router.post("/finance/payment-batches")
-async def prepare_batch(request: Request, user: dict = Depends(require_role(*ACCOUNTS))):
+async def prepare_batch(request: Request, user: dict = Depends(require_role(ACCOUNTS))):
     ids = (await read_body(request)).get("claimIds") or []
     claims = [modules_store.expenseClaims.get(i) for i in ids]
     bad = [i for i, c in zip(ids, claims) if not c or _claim_status(c) != "VERIFIED" or c.get("paymentMode") != "BANK" or c.get("batchId")]
@@ -746,13 +753,13 @@ async def prepare_batch(request: Request, user: dict = Depends(require_role(*ACC
 
 
 @router.get("/finance/payment-batches")
-async def list_batches(user: dict = Depends(require_role(*FIN_READ))):
+async def list_batches(user: dict = Depends(require_role(FIN_READ))):
     return {"batches": [{**b, "canRelease": b["status"] == "PREPARED" and user.get("role") in FINANCE and b["preparedByUserId"] != user["_id"]}
                         for b in sorted(modules_store.paymentBatches.values(), key=lambda b: b["preparedAt"], reverse=True)]}
 
 
 @router.post("/finance/payment-batches/{bid}/release")
-async def release_batch(bid: str, request: Request, user: dict = Depends(require_role(*FINANCE))):
+async def release_batch(bid: str, request: Request, user: dict = Depends(require_role(FINANCE))):
     b = modules_store.paymentBatches.get(bid)
     if not b:
         raise ApiError(404, "Batch not found.")
@@ -792,7 +799,7 @@ def _loan_view(l: dict) -> dict:
 async def list_loans(employeeId: Optional[str] = None, user: dict = Depends(require_auth)):
     me = my_employee_id(user)
     rows = list(modules_store.loans.values())
-    if user.get("role") not in FIN_READ + ("HR",):
+    if user.get("role") not in LOAN_READ:
         if employeeId and employeeId != me:
             raise ApiError(403, "Access denied: you can only see your own loans.")
         rows = [l for l in rows if l["employeeId"] == me]
@@ -842,6 +849,6 @@ def save_loan(user: dict, fields: dict) -> dict:
 
 
 @router.post("/finance/loans")
-async def sanction_loan(request: Request, user: dict = Depends(require_role(*FINANCE))):
+async def sanction_loan(request: Request, user: dict = Depends(require_role(LOAN_SANCTION))):
     loan = save_loan(user, check_loan(user, await read_body(request)))
     return JSONResponse({"loan": _loan_view(loan)}, status_code=201)

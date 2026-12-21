@@ -40,13 +40,17 @@ from app.utils.workflow import (
     PAYROLL_INPUT_KINDS, actor_name, add_payroll_input, employee_name, my_employee_id, notify_employee, notify_roles,
     payroll_inputs_for, payroll_month_locked,
 )
+from app.auth.module_access import module_guard
+from app.auth.role_sets import module_roles
 
 router = APIRouter()
+require_role = module_guard("payroll")  # role lists here follow the module's settings in Admin > Roles
 
 # HR and Finance have the same payroll access: either role can prepare (maker) and approve/lock (checker).
-MAKER = ("HR", "FINANCE")
-CHECKER = ("HR", "FINANCE")
-READ_ALL = ("HR", "FINANCE", "AUDITORS")
+MAKER = module_roles("payroll", ("HR", "FINANCE"), mode="write")
+# Approving is never granted by a role setting (only taken away), so a setting cannot make a new approver
+CHECKER = module_roles("payroll", ("HR", "FINANCE"), mode="write", grant=False)
+READ_ALL = module_roles("payroll", ("HR", "FINANCE", "AUDITORS"), mode="read")
 MANUAL_INPUT_KINDS = (
     "LEAVE_ENCASHMENT", "PAYABLE_UNITS",
     "ARREARS", "VARIABLE_PAY", "ADHOC_PAYMENT",
@@ -176,7 +180,7 @@ def _it_month_label(m: str) -> str:
 
 
 @router.get("/payroll/income-tax-preview/{employee_id}")
-async def income_tax_preview(employee_id: str, user: dict = Depends(require_role(*READ_ALL))):
+async def income_tax_preview(employee_id: str, user: dict = Depends(require_role(READ_ALL))):
     """Annual (Apr->Mar) month-wise salary breakup for an employee, tagging each month as
     actual (processed payroll) or projected, for the income-tax preview."""
     from app.utils.payroll_engine import _fy_months
@@ -222,7 +226,7 @@ async def get_settings(user: dict = Depends(require_auth)):
 
 
 @router.put("/payroll/settings")
-async def save_settings(request: Request, user: dict = Depends(require_role(*MAKER))):
+async def save_settings(request: Request, user: dict = Depends(require_role(MAKER))):
     b = await read_body(request)
     s = payroll_settings()
     st = s["statutory"]
@@ -264,13 +268,13 @@ async def save_settings(request: Request, user: dict = Depends(require_role(*MAK
 
 
 @router.get("/payroll/structures")
-async def list_structures(user: dict = Depends(require_role(*READ_ALL))):
+async def list_structures(user: dict = Depends(require_role(READ_ALL))):
     return {"structures": list(modules_store.salaryStructures.values()), "catalog": PAYROLL_COMPONENT_CATALOG}
 
 
 @router.post("/payroll/structures")
 @router.put("/payroll/structures/{structure_id}")
-async def save_structure(request: Request, structure_id: Optional[str] = None, user: dict = Depends(require_role(*MAKER))):
+async def save_structure(request: Request, structure_id: Optional[str] = None, user: dict = Depends(require_role(MAKER))):
     b = await read_body(request)
     existing = modules_store.salaryStructures.get(structure_id) if structure_id else None
     if structure_id and not existing:
@@ -301,7 +305,7 @@ async def save_structure(request: Request, structure_id: Optional[str] = None, u
 
 
 @router.put("/payroll/structures/{structure_id}/assign")
-async def assign_structure(structure_id: str, request: Request, user: dict = Depends(require_role(*MAKER))):
+async def assign_structure(structure_id: str, request: Request, user: dict = Depends(require_role(MAKER))):
     if structure_id not in modules_store.salaryStructures:
         raise ApiError(404, "Structure not found.")
     b = await read_body(request)
@@ -319,7 +323,7 @@ async def assign_structure(structure_id: str, request: Request, user: dict = Dep
 
 @router.get("/payroll/structures/preview")
 async def preview_structure(ctc: float, structureId: Optional[str] = None, employeeId: Optional[str] = None,
-                            user: dict = Depends(require_role(*READ_ALL))):
+                            user: dict = Depends(require_role(READ_ALL))):
     emp = dict(db_store.employees.get(employeeId or "") or {"_id": "preview", "firstName": "Sample", "lastName": "Employee",
                                                           "joiningDate": "2020-01-01", "location": ""})
     emp["salaryStructureId"] = structureId
@@ -342,7 +346,7 @@ def _revision_rows(status: Optional[str] = None) -> list:
 
 
 @router.get("/payroll/salary-revisions")
-async def list_revisions(status: Optional[str] = None, user: dict = Depends(require_role(*READ_ALL))):
+async def list_revisions(status: Optional[str] = None, user: dict = Depends(require_role(READ_ALL))):
     me = user["_id"]
     rows = _revision_rows(status)
     for r in rows:
@@ -389,7 +393,7 @@ def _propose(user: dict, emp_id: str, new_salary, effective, reason: str) -> dic
 
 
 @router.post("/payroll/salary-revisions")
-async def propose_revision(request: Request, user: dict = Depends(require_role(*MAKER))):
+async def propose_revision(request: Request, user: dict = Depends(require_role(MAKER))):
     b = await read_body(request)
     rev = _propose(user, b.get("employeeId"), b.get("newAnnualSalary"), b.get("effectiveFrom"), js_str(b.get("reason") or "").strip())
     notify_roles(CHECKER, "Salary revision awaiting approval", f"{employee_name(b.get('employeeId'))}: CTC revision effective {rev['effectiveFrom']}.", "PAYROLL")
@@ -397,7 +401,7 @@ async def propose_revision(request: Request, user: dict = Depends(require_role(*
 
 
 @router.post("/payroll/bulk-revision")
-async def bulk_revision(request: Request, user: dict = Depends(require_role(*MAKER))):
+async def bulk_revision(request: Request, user: dict = Depends(require_role(MAKER))):
     b = await read_body(request)
     revisions = b.get("revisions")
     if not isinstance(revisions, list) or not revisions:
@@ -418,7 +422,7 @@ async def bulk_revision(request: Request, user: dict = Depends(require_role(*MAK
 
 
 @router.post("/payroll/salary-revisions/{employee_id}/{revision_id}/decide")
-async def decide_revision(employee_id: str, revision_id: str, request: Request, user: dict = Depends(require_role(*CHECKER))):
+async def decide_revision(employee_id: str, revision_id: str, request: Request, user: dict = Depends(require_role(CHECKER))):
     emp = db_store.employees.get(employee_id)
     rev = next((r for r in (emp or {}).get("salaryRevisions") or [] if r.get("_id") == revision_id), None)
     if not rev:
@@ -447,7 +451,7 @@ async def decide_revision(employee_id: str, revision_id: str, request: Request, 
 # ------------------------------------------------------------------ inputs
 
 @router.get("/payroll/inputs")
-async def list_inputs(month: str, user: dict = Depends(require_role(*READ_ALL))):
+async def list_inputs(month: str, user: dict = Depends(require_role(READ_ALL))):
     month = _month(month)
     from app.utils.pay_schedules import sync_schedules
     sync_schedules(month)
@@ -491,12 +495,12 @@ def save_input(user: dict, fields: dict) -> dict:
 
 
 @router.post("/payroll/inputs")
-async def add_input(request: Request, user: dict = Depends(require_role(*MAKER))):
+async def add_input(request: Request, user: dict = Depends(require_role(MAKER))):
     return {"input": save_input(user, check_input(user, await read_body(request)))}
 
 
 @router.delete("/payroll/inputs/{input_id}")
-async def remove_input(input_id: str, user: dict = Depends(require_role(*MAKER))):
+async def remove_input(input_id: str, user: dict = Depends(require_role(MAKER))):
     row = modules_store.payrollInputs.get(input_id)
     if not row or row.get("status") == "CANCELLED":
         raise ApiError(404, "Input not found.")
@@ -608,7 +612,7 @@ def _build(month: str, user: dict) -> tuple:
 
 
 @router.post("/payroll/preview")
-async def preview(request: Request, user: dict = Depends(require_role(*MAKER, *CHECKER))):
+async def preview(request: Request, user: dict = Depends(require_role(MAKER, CHECKER))):
     month = _month((await read_body(request)).get("month"))
     rows, exceptions, totals = _build(month, user)
     return {"month": month, "monthName": _month_name(month), "rows": rows, "exceptions": exceptions, "totals": totals,
@@ -616,7 +620,7 @@ async def preview(request: Request, user: dict = Depends(require_role(*MAKER, *C
 
 
 @router.post("/payroll/run")
-async def run_payroll(request: Request, user: dict = Depends(require_role(*MAKER))):
+async def run_payroll(request: Request, user: dict = Depends(require_role(MAKER))):
     """Maker step: saves the month's payslips as drafts waiting for Finance approval."""
     month = _month((await read_body(request)).get("month"))
     if payroll_month_locked(month):
@@ -662,7 +666,7 @@ async def list_runs(user: dict = Depends(require_auth)):
 
 
 @router.post("/payroll/approve")
-async def approve_payroll(request: Request, user: dict = Depends(require_role(*CHECKER))):
+async def approve_payroll(request: Request, user: dict = Depends(require_role(CHECKER))):
     """Checker step: approve and lock. Never the preparer, never for an employee you created."""
     b = await read_body(request)
     month = _month(b.get("month"))
@@ -691,7 +695,7 @@ async def approve_payroll(request: Request, user: dict = Depends(require_role(*C
 
 
 @router.post("/payroll/reject")
-async def reject_payroll(request: Request, user: dict = Depends(require_role(*CHECKER))):
+async def reject_payroll(request: Request, user: dict = Depends(require_role(CHECKER))):
     b = await read_body(request)
     month = _month(b.get("month"))
     comment = js_str(b.get("comment") or "").strip()
@@ -711,7 +715,7 @@ async def reject_payroll(request: Request, user: dict = Depends(require_role(*CH
 
 
 @router.post("/payroll/unlock-request")
-async def request_unlock(request: Request, user: dict = Depends(require_role(*MAKER))):
+async def request_unlock(request: Request, user: dict = Depends(require_role(MAKER))):
     b = await read_body(request)
     month = _month(b.get("month"))
     reason = js_str(b.get("reason") or "").strip()
@@ -730,7 +734,7 @@ async def request_unlock(request: Request, user: dict = Depends(require_role(*MA
 
 
 @router.post("/payroll/unlock/{month}/approve")
-async def approve_unlock(month: str, user: dict = Depends(require_role(*CHECKER))):
+async def approve_unlock(month: str, user: dict = Depends(require_role(CHECKER))):
     lock = modules_store.payrollLocks.get(month) or {}
     req = lock.get("unlockRequest")
     if not req:
@@ -788,7 +792,7 @@ async def register(month: str, user: dict = Depends(require_auth)):
 
 
 @router.get("/payroll/bank-advice")
-async def bank_advice(month: str, user: dict = Depends(require_role(*CHECKER))):
+async def bank_advice(month: str, user: dict = Depends(require_role(CHECKER))):
     month = _month(month)
     if _run(month).get("status") not in ("APPROVED", "PAID"):
         raise ApiError(400, "The bank advice can only be generated after the payroll is approved.")
@@ -834,7 +838,7 @@ async def bank_advice(month: str, user: dict = Depends(require_role(*CHECKER))):
 
 
 @router.post("/payroll/release")
-async def release_payment(request: Request, user: dict = Depends(require_role(*CHECKER))):
+async def release_payment(request: Request, user: dict = Depends(require_role(CHECKER))):
     b = await read_body(request)
     month = _month(b.get("month"))
     run = _run(month)
@@ -874,7 +878,7 @@ async def release_payment(request: Request, user: dict = Depends(require_role(*C
 
 
 @router.post("/payroll/payslips/{slip_id}/pay")
-async def pay_unpaid_salary(slip_id: str, request: Request, user: dict = Depends(require_role(*CHECKER))):
+async def pay_unpaid_salary(slip_id: str, request: Request, user: dict = Depends(require_role(CHECKER))):
     """Pay a salary that was left unpaid at release because there was no verified bank account."""
     p = modules_store.payslips.get(slip_id)
     if not p or not awaiting_bank(p):
@@ -900,7 +904,7 @@ async def pay_unpaid_salary(slip_id: str, request: Request, user: dict = Depends
 
 
 @router.get("/payroll/statutory/{kind}")
-async def statutory_file(kind: str, month: str, user: dict = Depends(require_role(*READ_ALL))):
+async def statutory_file(kind: str, month: str, user: dict = Depends(require_role(READ_ALL))):
     month = _month(month)
     slips = _approved(month)
     if not slips:
@@ -931,7 +935,7 @@ async def statutory_file(kind: str, month: str, user: dict = Depends(require_rol
 
 
 @router.get("/payroll/statutory-sheet/{kind}")
-async def statutory_sheet(kind: str, month: str, user: dict = Depends(require_role(*READ_ALL))):
+async def statutory_sheet(kind: str, month: str, user: dict = Depends(require_role(READ_ALL))):
     """Rows for the PF (EPFO ECR) and ESIC (MC_Template) Excel files; the browser writes the workbook."""
     month = _month(month)
     if kind not in ("pf", "esic"):
@@ -985,7 +989,7 @@ async def salary_structure(employeeId: Optional[str] = None, user: dict = Depend
 # employee's salary, so only READ_ALL roles see it; Finance records challans and the filing.
 
 @router.get("/tax/form24q")
-async def form24q(fy: Optional[str] = None, quarter: str = "Q1", user: dict = Depends(require_role(*READ_ALL))):
+async def form24q(fy: Optional[str] = None, quarter: str = "Q1", user: dict = Depends(require_role(READ_ALL))):
     return {"statement": quarter_data(check_fy(fy), check_quarter(quarter), company_identity(user))}
 
 

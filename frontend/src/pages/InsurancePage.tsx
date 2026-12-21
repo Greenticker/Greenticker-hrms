@@ -3,16 +3,18 @@ import React, { useEffect, useMemo, useState } from 'react';
 import jsPDF from 'jspdf';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
-import { isReadOnlyRole } from '../utils/access';
+import { isReadOnlyRole, moduleRoles } from '../utils/access';
 import {
   Badge, BAD, btn, card, errMsg, fmtMoney, GOOD, inputCls, Modal, Msg, MsgState, okMsg, openApiFile, PageHeader, PRIMARY, saveCsv, SECONDARY, Table, Tabs,
 } from '../components/common/ui';
 
 type Tab = 'mine' | 'claims' | 'policies' | 'enrollments' | 'files' | 'premiums';
-const HR = ['HR'];
-const MANAGE = ['HR', 'ADMIN', 'SUPER_ADMIN', 'ADMIN_1'];
-const READ_ALL = ['HR', 'ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'AUDITORS'];
-const PREMIUM_READ = ['FINANCE', 'ACCOUNTS', 'AUDITORS', 'HR'];
+const HR = moduleRoles('insurance', ['HR'], 'write');
+const MANAGE = moduleRoles('insurance', ['HR', 'ADMIN', 'SUPER_ADMIN', 'ADMIN_1'], 'write');
+const READ_ALL = moduleRoles('insurance', ['HR', 'ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'AUDITORS']);
+const PREMIUM_READ = moduleRoles('insurance', ['FINANCE', 'ACCOUNTS', 'AUDITORS', 'HR']);
+const PREMIUM = moduleRoles('insurance', ['FINANCE'], 'write');
+const FILES_READ = moduleRoles('insurance', ['HR', 'AUDITORS']);
 const RELATIONS = ['SPOUSE', 'CHILD', 'PARENT', 'PARENT_IN_LAW'];
 
 export const InsurancePage: React.FC = () => {
@@ -24,7 +26,7 @@ export const InsurancePage: React.FC = () => {
     if (hasEmployee) t.push({ id: 'mine', label: 'My benefits' }, { id: 'claims', label: 'Claims' });
     if (READ_ALL.includes(role) || PREMIUM_READ.includes(role)) t.push({ id: 'policies', label: 'Policies' });
     if (READ_ALL.includes(role)) t.push({ id: 'enrollments', label: 'Enrolments & dependents' });
-    if (HR.includes(role) || role === 'AUDITORS') t.push({ id: 'files', label: 'Exited members' });
+    if (FILES_READ.includes(role)) t.push({ id: 'files', label: 'Exited members' });
     if (PREMIUM_READ.includes(role)) t.push({ id: 'premiums', label: 'Premium payments' });
     return t.length ? t : [{ id: 'mine' as Tab, label: 'My benefits' }];
   }, [hasEmployee, role]);
@@ -41,7 +43,7 @@ export const InsurancePage: React.FC = () => {
       {tab === 'policies' && <Policies setMsg={setMsg} canManage={MANAGE.includes(role)} />}
       {tab === 'enrollments' && <Enrollments setMsg={setMsg} isHr={HR.includes(role)} />}
       {tab === 'files' && <Files setMsg={setMsg} isHr={HR.includes(role)} />}
-      {tab === 'premiums' && <Premiums setMsg={setMsg} isFinance={role === 'FINANCE'} />}
+      {tab === 'premiums' && <Premiums setMsg={setMsg} isFinance={PREMIUM.includes(role)} />}
     </div>
   );
 };

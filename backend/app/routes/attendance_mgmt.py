@@ -33,12 +33,18 @@ from app.utils.workflow import (
     actor_name, add_payroll_input, cancel_payroll_inputs, employee_name, is_in_team, manager_of, my_employee_id,
     notify_employee, notify_roles,
 )
+from app.auth.module_access import module_guard
+from app.auth.role_sets import module_roles
 
 router = APIRouter()
+require_role = module_guard("attendance")  # role lists here follow the module's settings in Admin > Roles
 
-ATT_ADMIN_ROLES = MASTER_WRITE_ROLES + ("ADMIN_2",)          # HR + admins manage attendance
-DEVICE_ROLES = ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "ADMIN_2")  # device configuration
-ATT_READ_ALL = ATT_ADMIN_ROLES + ("AUDITORS",)
+ATT_HR = module_roles("attendance", MASTER_WRITE_ROLES, mode="write")
+ATT_ADMIN_ROLES = module_roles("attendance", MASTER_WRITE_ROLES + ("ADMIN_2",), mode="write")  # HR + admins manage attendance
+DEVICE_ROLES = module_roles("attendance", ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "ADMIN_2"), grant=False)  # device configuration
+ATT_READ_ALL = module_roles("attendance", ATT_ADMIN_ROLES + ("AUDITORS",), mode="read")
+# A month unlock is approved by someone other than the requester: a setting never adds approvers
+UNLOCK_APPROVERS = module_roles("attendance", ("SUPER_ADMIN", "ADMIN", "HR", "ADMIN_1"), grant=False)
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 PRESENT_STATUSES = ("PRESENT", "LATE", "WORK_FROM_HOME", "HALF_DAY")
 
@@ -65,7 +71,7 @@ async def get_settings(_: dict = Depends(require_auth)):
 
 
 @router.put("/attendance/settings")
-async def save_settings(request: Request, user: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
+async def save_settings(request: Request, user: dict = Depends(require_role(ATT_ADMIN_ROLES))):
     b = await read_body(request)
     s = settings()
     old = dict(s)
@@ -156,7 +162,7 @@ async def list_locks(_: dict = Depends(require_auth)):
 
 
 @router.post("/attendance/lock")
-async def lock_month(request: Request, user: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
+async def lock_month(request: Request, user: dict = Depends(require_role(ATT_ADMIN_ROLES))):
     month = js_str((await read_body(request)).get("month") or "")[:7]
     if not re.match(r"^\d{4}-\d{2}$", month):
         raise ApiError(400, "Month must be YYYY-MM.")
@@ -170,7 +176,7 @@ async def lock_month(request: Request, user: dict = Depends(require_role(*ATT_AD
 
 
 @router.post("/attendance/unlock-request")
-async def request_unlock(request: Request, user: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
+async def request_unlock(request: Request, user: dict = Depends(require_role(ATT_ADMIN_ROLES))):
     b = await read_body(request)
     month = js_str(b.get("month") or "")[:7]
     reason = js_str(b.get("reason") or "").strip()
@@ -188,7 +194,7 @@ async def request_unlock(request: Request, user: dict = Depends(require_role(*AT
 
 
 @router.post("/attendance/unlock/{month}/approve")
-async def approve_unlock(month: str, user: dict = Depends(require_role("SUPER_ADMIN", "ADMIN", "HR", "ADMIN_1"))):
+async def approve_unlock(month: str, user: dict = Depends(require_role(UNLOCK_APPROVERS))):
     lock = modules_store.attendanceLocks.get(month)
     req = (lock or {}).get("unlockRequest")
     if not req:
@@ -212,7 +218,7 @@ def _can_decide(user: dict, req: dict) -> bool:
     me = my_employee_id(user)
     if not me or me == req["employeeId"]:
         return False
-    return me == req.get("approverId") or user.get("role") in MASTER_WRITE_ROLES
+    return me == req.get("approverId") or user.get("role") in ATT_HR
 
 
 def _req_view(req: dict, user: dict) -> dict:
@@ -428,12 +434,12 @@ def _hash(key: str) -> str:
 
 
 @router.get("/attendance/devices")
-async def list_devices(_: dict = Depends(require_role(*DEVICE_ROLES, "HR", "AUDITORS"))):
+async def list_devices(_: dict = Depends(require_role(DEVICE_ROLES, "HR", "AUDITORS"))):
     return {"devices": [{k: v for k, v in d.items() if k != "keyHash"} for d in modules_store.attendanceDevices.values()]}
 
 
 @router.post("/attendance/devices")
-async def add_device(request: Request, user: dict = Depends(require_role(*DEVICE_ROLES))):
+async def add_device(request: Request, user: dict = Depends(require_role(DEVICE_ROLES))):
     b = await read_body(request)
     name = js_str(b.get("name") or "").strip()
     if not name:
@@ -518,7 +524,7 @@ async def device_punches(request: Request):
 
 
 @router.post("/attendance/device-punches/upload")
-async def upload_punch_file(request: Request, user: dict = Depends(require_role(*DEVICE_ROLES, "HR"))):
+async def upload_punch_file(request: Request, user: dict = Depends(require_role(DEVICE_ROLES, "HR"))):
     """Manual import of a device export (CSV: employeeCode,timestamp)."""
     _, files = await read_fields_and_files(request)
     upload = (files.get("file") or [None])[0]
@@ -602,7 +608,7 @@ async def month_summary(month: str, user: dict = Depends(require_auth)):
 
 
 @router.post("/attendance/finalize")
-async def finalize_month(request: Request, user: dict = Depends(require_role(*MASTER_WRITE_ROLES))):
+async def finalize_month(request: Request, user: dict = Depends(require_role(ATT_HR))):
     """Freeze the month's attendance summary and send LOP days to payroll (overtime goes on approval)."""
     b = await read_body(request)
     month = js_str(b.get("month") or "")[:7]

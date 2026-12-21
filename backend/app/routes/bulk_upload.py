@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response
 
 from app.auth.employee_access import MASTER_WRITE_ROLES, mask_pan, mask_tail, relation_to
+from app.auth.role_sets import ModuleRoles
 from app.auth.security import require_auth
 from app.errors import ApiError
 from app.routes.common import audit, read_fields_and_files
@@ -50,7 +51,12 @@ class Upload:
     context: Callable = dict                             # -> per-upload cache shared by check / save
 
     def allowed(self, user: dict) -> bool:
-        return self.can(user) if self.can else user.get("role") in self.roles
+        if self.can:
+            return self.can(user)
+        # an upload changes data: a role list bound to a module needs write access there
+        if isinstance(self.roles, ModuleRoles):
+            return self.roles.allows(user.get("role"), "write")
+        return user.get("role") in self.roles
 
 
 REGISTRY: dict = {}
@@ -494,7 +500,7 @@ def _holiday_spec() -> Upload:
             Column("type", "Type", choices=("MANDATORY", "RESTRICTED", "OPTIONAL"), hint="Blank means MANDATORY. RESTRICTED and OPTIONAL both mean an optional holiday."),
             Column("locations", "Locations", hint="Blank for every location, or names separated by commas (see the Locations sheet).", example="Pune HQ, Mumbai Office"),
             Column("description", "Description"),
-        ], roles=("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1"), check=check,
+        ], roles=P.HOLIDAY_ADMINS, check=check,
         save=lambda u, f, c: (P.save_holiday(u, f), "Added")[1],
         label=lambda v: f"{v.get('name') or ''} {v.get('date') or ''}".strip(),
         unique=lambda f: [((f["date"], f["name"].lower(), tuple(sorted(f["locations"]))), "holiday")],
@@ -757,7 +763,7 @@ def _attendance_spec() -> Upload:
             Column("checkInTime", "Check-in", type="time", example="09:30"),
             Column("checkOutTime", "Check-out", type="time", example="18:30"),
             Column("status", "Status", choices=("PRESENT", "ABSENT", "HALF_DAY", "WORK_FROM_HOME"), hint="Blank means PRESENT."),
-        ], roles=MASTER_WRITE_ROLES, check=check, context=context, max_rows=5000,
+        ], roles=AM.ATT_HR, check=check, context=context, max_rows=5000,
         save=lambda u, f, c: ("Updated" if (f["employeeId"], f["date"]) in c["records"] else "Added", AM.save_attendance_row(u, f, c["records"]))[0],
         label=lambda v: f"{_who(v)} {v.get('date') or ''}".strip(),
         unique=lambda f: [((f["employeeId"], f["date"]), "employee and date")],
@@ -833,13 +839,13 @@ def _pms_specs() -> list:
             Column("unit", "Unit", True, example="₹ Cr"),
             Column("direction", "Better when", True, choices=("Higher", "Lower")),
             Column("mandatory", "Mandatory", type="yesno"),
-        ], roles=(PM.HR_ROLE,), check=kpi_check, save=lambda u, f, c: (PM.save_kpi(u, f), "Added")[1],
+        ], roles=PM.HR_ROLE, check=kpi_check, save=lambda u, f, c: (PM.save_kpi(u, f), "Added")[1],
             label=lambda v: v.get("kpi") or "", unique=lambda f: [((f["department"].lower(), f["kpi"].lower()), "department and KPI")]),
         Upload("competencies", "Competencies", "PERFORMANCE", [
             Column("name", "Competency", True, example="Customer focus"),
             Column("description", "Description"),
             Column("appliesTo", "Applies to", choices=("Everyone", "Managers only"), hint="Blank means everyone."),
-        ], roles=(PM.HR_ROLE,), check=comp_check, save=lambda u, f, c: (PM.save_competency(u, f), "Added")[1],
+        ], roles=PM.HR_ROLE, check=comp_check, save=lambda u, f, c: (PM.save_competency(u, f), "Added")[1],
             label=lambda v: v.get("name") or "", unique=lambda f: [(f["name"].lower(), "competency")]),
     ]
 

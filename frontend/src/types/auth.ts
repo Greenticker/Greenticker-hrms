@@ -57,6 +57,8 @@ export interface User {
   baseRole?: Role;
   actingAs?: 'ROLE' | 'EMPLOYEE';
   canSwitchView?: boolean;
+  /** Module access the administrators set for this role in Admin > Roles (module -> READ_WRITE | READ_ONLY | NO_ACCESS). */
+  roleSettings?: Record<string, 'READ_WRITE' | 'READ_ONLY' | 'NO_ACCESS'>;
 }
 
 export interface AuthResponse {

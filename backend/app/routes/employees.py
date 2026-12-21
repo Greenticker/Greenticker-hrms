@@ -28,10 +28,12 @@ from app.routes.common import EMAIL_RE, audit, issue_invite, read_body, unusable
 from app.routes.onboarding import ensure_onboarding_submission
 from app.stores.db_store import db_store
 from app.utils.jsutil import add_months_date, is_finite_number, js_str, now_iso, num, today_str, truthy
+from app.auth.module_access import module_guard
 
 router = APIRouter()
+require_role = module_guard("core_hr")  # role lists here follow the module's settings in Admin > Roles
 
-require_master_write = require_role(*MASTER_WRITE_ROLES)
+require_master_write = require_role(MASTER_WRITE_ROLES)
 
 PAN_RE = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
 AADHAAR_RE = re.compile(r"^[2-9][0-9]{11}$")

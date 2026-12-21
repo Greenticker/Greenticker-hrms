@@ -23,12 +23,16 @@ from app.stores.pms_store import (
 )
 from app.utils import pms_calc
 from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36, today_str
+from app.auth.module_access import module_guard
+from app.auth.role_sets import module_roles
 
 router = APIRouter(prefix="/performance")
+require_role = module_guard("performance")  # role lists here follow the module's settings in Admin > Roles
 
-HR_ROLE = "HR"
+# HR runs the performance cycle (role list: a setting can add or remove roles)
+HR_ROLE = module_roles("performance", ("HR",), mode="write")
 # Sheet 7_Roles: HR and Management see everyone (Management = Super Admin / Admin / HR here)
-VIEW_ALL_ROLES = ("SUPER_ADMIN", "ADMIN", "HR")
+VIEW_ALL_ROLES = module_roles("performance", ("SUPER_ADMIN", "ADMIN", "HR"), mode="read")
 MODULE = "PERFORMANCE"
 
 
@@ -74,7 +78,7 @@ def notify_employee(employee_id: Optional[str], title: str, message: str) -> Non
 
 def notify_hr(title: str, message: str) -> None:
     for u in db_store.users.values():
-        if u.get("role") == HR_ROLE and u.get("isActive", True):
+        if u.get("role") in HR_ROLE and u.get("isActive", True):
             db_store.notifications.insert(0, {
                 "_id": f"notif_{now_ms()}_{rand_base36(5)}", "recipientUserId": u["_id"], "title": title,
                 "message": message, "type": "PERFORMANCE", "isRead": False, "createdAt": now_iso(),
@@ -149,7 +153,7 @@ def _revision_open(cycle: Optional[dict]) -> bool:
 
 def _relation(sheet: dict, user: dict) -> dict:
     me = user.get("employeeId")
-    is_hr = user.get("role") == HR_ROLE
+    is_hr = user.get("role") in HR_ROLE
     return {
         "owner": bool(me) and sheet.get("employeeId") == me,
         # No manager on record (top of the org): HR stands in for the manager step
@@ -280,12 +284,12 @@ async def context(user: dict = Depends(require_auth)):
     return {
         "activeCycle": cycle,
         "revisionOpen": _revision_open(cycle),
-        "isHR": user.get("role") == HR_ROLE,
+        "isHR": user.get("role") in HR_ROLE,
         "canViewAll": _can_view_all(user),
         "employeeId": me if pms_store.employee(me) else None,
         "eligible": bool(cycle) and not ineligible_reason(me, cycle),
         "ineligibleReason": ineligible_reason(me, cycle) if cycle else None,
-        "hasTeam": pms_store.has_reports(me) or (user.get("role") == HR_ROLE),
+        "hasTeam": pms_store.has_reports(me) or (user.get("role") in HR_ROLE),
         "pendingFeedback": sum(
             1 for a in pms_store.pms360Assignments.values()
             if cycle and a["cycleId"] == cycle["_id"] and a["raterId"] == me and a["status"] == "PENDING"
@@ -652,7 +656,7 @@ async def list_goal_sheets(scope: str = "team", cycleId: Optional[str] = None, u
         people = [e for e in employees if me and pms_store.manager_id(pms_store.manager_id(e["_id"])) == me]
     else:
         people = [e for e in employees if me and e.get("reportingManagerId") == me]
-        if user.get("role") == HR_ROLE:
+        if user.get("role") in HR_ROLE:
             # HR acts as manager for people with no manager on record
             people += [e for e in employees if not e.get("reportingManagerId") and e["_id"] != me]
     # Only people taking part in this cycle (anyone who already has a sheet stays visible)

@@ -23,10 +23,13 @@ from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36, today_str
 from app.utils.income_tax import METRO_CITIES, PARAMETERS as TAX
 from app.utils.payroll_engine import fy_of, monthly_components, payroll_settings, pf_contribution
 from app.utils.workflow import actor_name, employee_name, my_employee_id, notify_employee, notify_roles
+from app.auth.module_access import module_guard
+from app.auth.role_sets import module_roles
 
 router = APIRouter()
+require_role = module_guard("payroll")  # role lists here follow the module's settings in Admin > Roles
 
-VERIFIER_ROLES = ("HR", "FINANCE")
+VERIFIER_ROLES = module_roles("payroll", ("HR", "FINANCE"), mode="write")
 
 # section: (label, annual cap or None, regimes it counts in)
 SECTIONS = {
@@ -281,14 +284,14 @@ async def upload_proof(request: Request, user: dict = Depends(require_auth)):
 
 
 @router.get("/tax/declarations")
-async def list_declarations(fy: Optional[str] = None, user: dict = Depends(require_role(*VERIFIER_ROLES, "AUDITORS"))):
+async def list_declarations(fy: Optional[str] = None, user: dict = Depends(require_role(VERIFIER_ROLES, "AUDITORS"))):
     fy = fy or fy_of(today_str())
     rows = [_view(d) for d in modules_store.investmentDeclarations.values() if d.get("fy") == fy]
     return {"fy": fy, "declarations": rows}
 
 
 @router.post("/tax/declarations/{employee_id}/proofs/{proof_id}/verify")
-async def verify_proof(employee_id: str, proof_id: str, request: Request, user: dict = Depends(require_role(*VERIFIER_ROLES))):
+async def verify_proof(employee_id: str, proof_id: str, request: Request, user: dict = Depends(require_role(VERIFIER_ROLES))):
     if employee_id == my_employee_id(user):
         raise ApiError(403, "You cannot verify your own investment proofs.")
     b = await read_body(request)
@@ -315,7 +318,7 @@ async def verify_proof(employee_id: str, proof_id: str, request: Request, user: 
 
 
 @router.put("/tax/windows")
-async def set_windows(request: Request, user: dict = Depends(require_role(*VERIFIER_ROLES))):
+async def set_windows(request: Request, user: dict = Depends(require_role(VERIFIER_ROLES))):
     b = await read_body(request)
     s = payroll_settings()
     old = {k: s.get(k) for k in ("declarationWindow", "proofWindow")}
@@ -337,7 +340,7 @@ async def set_windows(request: Request, user: dict = Depends(require_role(*VERIF
 @router.get("/tax/declarations/{employee_id}/proofs/{proof_id}/file")
 async def proof_file(employee_id: str, proof_id: str, user: dict = Depends(require_auth)):
     from app.routes.common import stored_file_response
-    if employee_id != my_employee_id(user) and user.get("role") not in VERIFIER_ROLES + ("AUDITORS",):
+    if employee_id != my_employee_id(user) and user.get("role") not in module_roles("payroll", VERIFIER_ROLES + ("AUDITORS",), mode="read"):
         raise ApiError(403, "Access denied.")
     for decl in modules_store.investmentDeclarations.values():
         if decl.get("employeeId") != employee_id:

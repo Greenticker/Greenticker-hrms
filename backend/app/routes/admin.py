@@ -145,7 +145,7 @@ def _public(s: dict) -> dict:
 
 
 @router.get("/admin/settings")
-async def get_settings(user: dict = Depends(require_role(*USER_ADMINS, "AUDITORS"))):
+async def get_settings(user: dict = Depends(require_role(USER_ADMINS, "AUDITORS"))):
     return {"settings": _public(system_settings()), "canEdit": user.get("role") in SA, "roles": ROLES}
 
 
@@ -157,7 +157,7 @@ async def public_settings(user: dict = Depends(require_auth)):
 
 
 @router.put("/admin/settings/{section}")
-async def save_section(section: str, request: Request, user: dict = Depends(require_role(*SA))):
+async def save_section(section: str, request: Request, user: dict = Depends(require_role(SA))):
     """Super Admin only, every change logged. Workflows in particular: approvers cannot change the
     rules that govern their own approvals."""
     s = system_settings()
@@ -244,7 +244,7 @@ async def save_section(section: str, request: Request, user: dict = Depends(requ
 
 
 @router.post("/admin/integrations/{name}/test")
-async def test_integration(name: str, user: dict = Depends(require_role(*SA))):
+async def test_integration(name: str, user: dict = Depends(require_role(SA))):
     import os
     s = system_settings()["integrations"]
     if name not in s:
@@ -270,40 +270,124 @@ async def test_integration(name: str, user: dict = Depends(require_role(*SA))):
 
 # ------------------------------------------------------------------ roles & permissions
 
+# Who may change role permissions. Admins may, within limits that stop them widening their own
+# access: they never change an admin role or the Super Admin, nor salary, audit-log or system settings.
+PERMISSION_EDITORS = ("SUPER_ADMIN", "ADMIN", "ADMIN_1", "ADMIN_2")
+ADMIN_ROLES = ("ADMIN", "ADMIN_1", "ADMIN_2")
+EDITABLE_ROLES = ("ADMIN", "ADMIN_1", "ADMIN_2", "HR", "FINANCE", "ACCOUNTS", "AUDITORS", "IT")
+FIXED_MODULES = ("system_config",)                       # system settings stay with the Super Admin
+SUPER_ADMIN_ONLY_MODULES = ("payroll", "audit_log")      # salary data and the audit trail
+ROLE_LABELS = {"SUPER_ADMIN": "Super Admin", "ADMIN": "Admin", "ADMIN_1": "Admin 1", "ADMIN_2": "Admin 2", "HR": "HR",
+               "FINANCE": "Finance", "ACCOUNTS": "Accounts", "AUDITORS": "Auditors", "IT": "IT"}
+MODULE_LABELS = {
+    "core_hr": "Core HR (employees, documents, org masters)", "asset": "Assets", "employee_adv_loan": "Employee advances & loans",
+    "report_analytics": "Reports & analytics", "audit_log": "Audit log", "ticketing": "Helpdesk tickets",
+    "announcements": "Announcements", "leave": "Leave & holidays", "attendance": "Attendance & shifts",
+    "self_onboarding": "Onboarding", "payroll": "Payroll & tax", "recruitment": "Hiring", "performance": "Performance",
+    "learning": "Learning", "insurance": "Employee benefits", "timesheet": "Timesheets", "exit_mgmt": "Exit management",
+    "accounting": "Accounting", "expense_claims": "Expense claims", "policies": "Policies",
+    "system_config": "System configuration",
+}
+
+
+def _edit_refusal(editor_role: str, role: str, module: Optional[str], access: Optional[str]) -> Optional[str]:
+    """Why this editor may not set this permission, or None."""
+    from app.auth.module_access import NO_ADMIN_MODULES
+    if role == "SUPER_ADMIN":
+        return "The Super Admin's permissions cannot be changed."
+    if role not in EDITABLE_ROLES:
+        return "Managers and employees get their access from their team, not from role settings."
+    if module in FIXED_MODULES:
+        return "System configuration stays with the Super Admin."
+    if editor_role != "SUPER_ADMIN":
+        if role in ADMIN_ROLES:
+            return "Only the Super Admin can change the permissions of an admin role."
+        if module in SUPER_ADMIN_ONLY_MODULES:
+            return "Only the Super Admin can change who has access to payroll and the audit log."
+    if access is None:
+        return None
+    if role == "AUDITORS" and access == "READ_WRITE":
+        return "Auditors are read-only by design."
+    if role in ADMIN_ROLES and module in NO_ADMIN_MODULES and access not in ("NO_ACCESS", "DEFAULT"):
+        return "Admins cannot be given salary (payroll) access."
+    return None
+
+
 @router.get("/admin/roles")
-async def roles_matrix(user: dict = Depends(require_role(*USER_ADMINS, "AUDITORS"))):
-    from app.auth.module_access import MATRIX, read_roles, write_roles
+async def roles_matrix(user: dict = Depends(require_role(USER_ADMINS, "AUDITORS", "HR", "FINANCE", "ACCOUNTS"))):
+    from app.auth.module_access import MATRIX, default_read_roles, default_write_roles
+    from app.auth.role_sets import module_allows
+    editor = user.get("role")
+    can_edit = editor in PERMISSION_EDITORS
+    roles = ("SUPER_ADMIN",) + EDITABLE_ROLES
+
+    def level(module: str, role: str, apply: bool) -> str:
+        w, r = default_write_roles(module), default_read_roles(module)
+        if not apply:
+            return "READ_WRITE" if role in w else "READ_ONLY" if role in r else "NO_ACCESS"
+        return "READ_WRITE" if module_allows(module, w, role, "write") else "READ_ONLY" if module_allows(module, r, role, "read") else "NO_ACCESS"
+
     out = []
     for module in MATRIX:
-        w, r = write_roles(module), read_roles(module)
-        out.append({"module": module, "access": {role: ("READ_WRITE" if role in w else "READ_ONLY" if role in r else "NO_ACCESS") for role in PRIVILEGED}})
-    return {"matrix": out, "overrides": module_overrides(), "canEdit": user.get("role") in SA}
+        out.append({
+            "module": module, "label": MODULE_LABELS.get(module, module.replace("_", " ")),
+            "access": {role: level(module, role, True) for role in roles},
+            "defaults": {role: level(module, role, False) for role in roles},
+            "editable": {role: can_edit and _edit_refusal(editor, role, module, None) is None for role in roles},
+        })
+    return {"matrix": out, "overrides": module_overrides(), "canEdit": can_edit,
+            "roles": [{"role": r, "label": ROLE_LABELS.get(r, r)} for r in roles]}
 
 
 @router.put("/admin/roles/{role}/permissions")
-async def set_permissions(role: str, request: Request, user: dict = Depends(require_role(*SA))):
-    from app.auth.module_access import MATRIX, NO_ADMIN_MODULES
-    if role not in PRIVILEGED:
+async def set_permissions(role: str, request: Request, user: dict = Depends(require_role(PERMISSION_EDITORS))):
+    from app.auth.module_access import MATRIX
+    if role not in ("SUPER_ADMIN",) + EDITABLE_ROLES:
         raise ApiError(400, "Unknown role.")
-    if role == "SUPER_ADMIN":
-        raise ApiError(403, "Super Admin cannot change the permissions of their own role.")
     b = await read_body(request)
-    overrides = system_settings()["rolePermissions"]
-    old = json.loads(json.dumps(overrides))
-    for module, access in (b or {}).items():
+    if not isinstance(b, dict) or not b:
+        raise ApiError(400, "Nothing to change.")
+    for module, access in b.items():
         if module not in MATRIX or access not in ("READ_WRITE", "READ_ONLY", "NO_ACCESS", "DEFAULT"):
             raise ApiError(400, f"Invalid permission {module}={access}.")
-        if role == "AUDITORS" and access == "READ_WRITE":
-            raise ApiError(400, "Auditors are read-only by design.")
-        if role in ("ADMIN", "ADMIN_1", "ADMIN_2") and module in NO_ADMIN_MODULES and access != "NO_ACCESS" and access != "DEFAULT":
-            raise ApiError(400, "Admins cannot be given salary (payroll) access.")
+        why = _edit_refusal(user.get("role"), role, module, access)
+        if why:
+            raise ApiError(403, why)
+    overrides = system_settings()["rolePermissions"]
+    old = json.loads(json.dumps(overrides))
+    for module, access in b.items():
         if access == "DEFAULT":
             overrides.get(module, {}).pop(role, None)
+            if module in overrides and not overrides[module]:
+                overrides.pop(module)
         else:
             overrides.setdefault(module, {})[role] = access
-    audit(user, "ROLE_PERMISSIONS_CHANGED", "ADMIN", "Role", role,
-          {"changes": [{"field": m, "oldValue": (old.get(m) or {}).get(role), "newValue": (overrides.get(m) or {}).get(role)} for m in b]})
+    changes = [{"field": m, "oldValue": (old.get(m) or {}).get(role) or "DEFAULT", "newValue": (overrides.get(m) or {}).get(role) or "DEFAULT"}
+               for m in b if (old.get(m) or {}).get(role) != (overrides.get(m) or {}).get(role)]
+    if changes:
+        audit(user, "ROLE_PERMISSIONS_CHANGED", "ADMIN", "Role", role, {"changes": changes})
     return {"overrides": overrides}
+
+
+@router.post("/admin/roles/{role}/reset")
+async def reset_permissions(role: str, user: dict = Depends(require_role(PERMISSION_EDITORS))):
+    """Back to the defaults for every module this editor may change."""
+    from app.auth.module_access import MATRIX
+    if role not in EDITABLE_ROLES:
+        raise ApiError(400, "Unknown role.")
+    overrides = system_settings()["rolePermissions"]
+    changes = []
+    for module in MATRIX:
+        cur = (overrides.get(module) or {}).get(role)
+        if cur is None or _edit_refusal(user.get("role"), role, module, "DEFAULT"):
+            continue
+        overrides[module].pop(role, None)
+        if not overrides[module]:
+            overrides.pop(module)
+        changes.append({"field": module, "oldValue": cur, "newValue": "DEFAULT"})
+    if changes:
+        audit(user, "ROLE_PERMISSIONS_CHANGED", "ADMIN", "Role", role, {"changes": changes, "reset": True})
+    return {"overrides": overrides, "reset": len(changes)}
 
 
 # ------------------------------------------------------------------ users
@@ -317,12 +401,12 @@ def _user_row(u: dict) -> dict:
 
 
 @router.get("/admin/users")
-async def list_users(user: dict = Depends(require_role(*USER_ADMINS, "AUDITORS"))):
+async def list_users(user: dict = Depends(require_role(USER_ADMINS, "AUDITORS"))):
     return {"users": sorted((_user_row(u) for u in db_store.users.values()), key=lambda r: r["email"] or ""), "roles": ROLES}
 
 
 @router.post("/admin/users")
-async def create_user(request: Request, user: dict = Depends(require_role(*USER_ADMINS))):
+async def create_user(request: Request, user: dict = Depends(require_role(USER_ADMINS))):
     b = await read_body(request)
     emp_id, role = b.get("employeeId"), b.get("role")
     emp = db_store.employees.get(emp_id or "")
@@ -359,7 +443,7 @@ async def create_user(request: Request, user: dict = Depends(require_role(*USER_
 
 
 @router.put("/admin/users/{uid}/role")
-async def change_role(uid: str, request: Request, user: dict = Depends(require_role(*USER_ADMINS))):
+async def change_role(uid: str, request: Request, user: dict = Depends(require_role(USER_ADMINS))):
     target = db_store.users.get(uid)
     if not target:
         raise ApiError(404, "User not found.")
@@ -387,7 +471,7 @@ async def change_role(uid: str, request: Request, user: dict = Depends(require_r
 
 
 @router.post("/admin/users/{uid}/role/approve")
-async def approve_role(uid: str, request: Request, user: dict = Depends(require_role(*SA))):
+async def approve_role(uid: str, request: Request, user: dict = Depends(require_role(SA))):
     target = db_store.users.get(uid)
     pending = (target or {}).get("pendingRoleChange")
     if not pending:
@@ -405,7 +489,7 @@ async def approve_role(uid: str, request: Request, user: dict = Depends(require_
 
 
 @router.put("/admin/users/{uid}/status")
-async def set_status(uid: str, request: Request, user: dict = Depends(require_role(*USER_ADMINS))):
+async def set_status(uid: str, request: Request, user: dict = Depends(require_role(USER_ADMINS))):
     target = db_store.users.get(uid)
     if not target:
         raise ApiError(404, "User not found.")
@@ -421,7 +505,7 @@ async def set_status(uid: str, request: Request, user: dict = Depends(require_ro
 
 
 @router.post("/admin/users/{uid}/unlock")
-async def unlock(uid: str, user: dict = Depends(require_role(*USER_ADMINS))):
+async def unlock(uid: str, user: dict = Depends(require_role(USER_ADMINS))):
     target = db_store.users.get(uid)
     if not target:
         raise ApiError(404, "User not found.")
@@ -433,7 +517,7 @@ async def unlock(uid: str, user: dict = Depends(require_role(*USER_ADMINS))):
 
 
 @router.put("/admin/users/{uid}/mfa")
-async def set_mfa(uid: str, request: Request, user: dict = Depends(require_role(*USER_ADMINS))):
+async def set_mfa(uid: str, request: Request, user: dict = Depends(require_role(USER_ADMINS))):
     target = db_store.users.get(uid)
     if not target:
         raise ApiError(404, "User not found.")
@@ -444,7 +528,7 @@ async def set_mfa(uid: str, request: Request, user: dict = Depends(require_role(
 
 
 @router.get("/admin/role-conflicts")
-async def role_conflicts(user: dict = Depends(require_role(*USER_ADMINS, "AUDITORS"))):
+async def role_conflicts(user: dict = Depends(require_role(USER_ADMINS, "AUDITORS"))):
     by_emp: dict = {}
     findings = []
     for u in db_store.users.values():
@@ -480,7 +564,7 @@ def _bindings():
 
 
 @router.get("/admin/backup")
-async def backup(user: dict = Depends(require_role(*SA))):
+async def backup(user: dict = Depends(require_role(SA))):
     bindings, entries_of = _bindings()
     data = {"_meta": {"createdAt": now_iso(), "createdBy": user.get("email"), "format": "vetan-hrms-backup-v1"}}
     counts = {}
@@ -494,7 +578,7 @@ async def backup(user: dict = Depends(require_role(*SA))):
 
 
 @router.post("/admin/restore")
-async def restore(request: Request, user: dict = Depends(require_role(*SA))):
+async def restore(request: Request, user: dict = Depends(require_role(SA))):
     b = await read_body(request)
     if b.get("confirm") != "RESTORE":
         raise ApiError(400, 'Type RESTORE to confirm; this replaces all current data.')

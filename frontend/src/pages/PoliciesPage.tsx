@@ -5,9 +5,10 @@ import {
   Badge, BAD, btn, card, downloadApiFile, errMsg, fmtDate, GOOD, inputCls, Modal, Msg, MsgState, okMsg, PageHeader, PRIMARY, saveCsv, SECONDARY, Table,
 } from '../components/common/ui';
 import { getAuthToken, API_BASE } from '../services/api';
+import { moduleRoles } from '../utils/access';
 
-const AUTHORS = ['HR', 'ADMIN', 'SUPER_ADMIN', 'ADMIN_1'];
-const READ_ALL = [...AUTHORS, 'AUDITORS'];
+const AUTHORS = moduleRoles('policies', ['HR', 'ADMIN', 'SUPER_ADMIN', 'ADMIN_1'], 'write');
+const READ_ALL = moduleRoles('policies', [...AUTHORS, 'AUDITORS']);
 
 /** When the yearly review of a published policy is due. */
 const ReviewDue: React.FC<{ p: any }> = ({ p }) => {

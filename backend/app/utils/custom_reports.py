@@ -13,11 +13,12 @@ from app.errors import ApiError
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, num, today_str
+from app.auth.role_sets import module_roles
 
 ALL_SCOPE = ("HR", "AUDITORS", "SUPER_ADMIN", "ADMIN")
 INACTIVE = ("EXITED", "TERMINATED", "INACTIVE")
-SALARY_ROLES = ("HR", "FINANCE", "AUDITORS")
-PII_ROLES = ("HR", "FINANCE", "AUDITORS")
+SALARY_ROLES = module_roles("payroll", ("HR", "FINANCE", "AUDITORS"), mode="read")
+PII_ROLES = module_roles("core_hr", ("HR", "FINANCE", "AUDITORS"), mode="read", grant=False)
 
 MAX_COLUMNS, MAX_FILTERS, MAX_MONTHS = 30, 20, 12
 PERIODS = ("THIS_MONTH", "LAST_MONTH", "LAST_3_MONTHS", "THIS_FY", "LAST_FY", "CUSTOM")
@@ -230,6 +231,9 @@ SOURCES = {
         "start": ["assetTag", "assetName", "assetType", "assetStatus", "name", "department"],
     },
 }
+# Saved reports follow the Reports & Analytics settings of Admin > Roles
+for _src in SOURCES.values():
+    _src["roles"] = module_roles("report_analytics", _src["roles"], mode="read")
 
 
 def _may_see(role: Optional[str], f: F) -> bool:

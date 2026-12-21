@@ -18,7 +18,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from app.auth.module_access import read_roles, write_roles
+from app.auth.module_access import default_read_roles, default_write_roles
 from app.auth.security import require_auth, require_role
 from app.errors import ApiError
 from app.routes.common import audit, read_body
@@ -30,16 +30,19 @@ from app.utils.fnf_statement import (approved_slip, cumulative, final_month, fin
                                      month_label, salary_lines, tax_computation)
 from app.utils.salary_controls import slip_held
 from app.utils.tds_statement import company_identity
+from app.auth.module_access import module_guard
+from app.auth.role_sets import module_roles
 
 router = APIRouter()
+require_role = module_guard("exit_mgmt")  # role lists here follow the module's settings in Admin > Roles
 
 # Official role matrix, Exit Management module (app/auth/module_access.py)
-EXIT_VIEW_ROLES = read_roles("exit_mgmt")
-EXIT_MANAGE_ROLES = write_roles("exit_mgmt")
+EXIT_VIEW_ROLES = module_roles("exit_mgmt", default_read_roles("exit_mgmt"), mode="read")
+EXIT_MANAGE_ROLES = module_roles("exit_mgmt", default_write_roles("exit_mgmt"), mode="write")
 # Settlement amounts and payout are payroll work (Payroll module: read & write)
-SETTLEMENT_ROLES = write_roles("payroll")
-FNF_MAKER = ("HR",)          # HR prepares the F&F figures
-FNF_CHECKER = ("FINANCE",)   # Finance approves and pays (a different person)
+SETTLEMENT_ROLES = module_roles("payroll", default_write_roles("payroll"), mode="write")
+FNF_MAKER = module_roles("payroll", ("HR",), mode="write")                  # HR prepares the F&F figures
+FNF_CHECKER = module_roles("payroll", ("FINANCE",), mode="write", grant=False)  # Finance approves and pays (a different person)
 SYSTEM_ACTOR = {"_id": "system", "email": "system", "role": "SYSTEM", "firstName": "System"}
 SEPARATION_TYPES = ("RESIGNATION", "TERMINATION", "RETIREMENT", "MUTUAL_SEPARATION", "END_OF_CONTRACT", "ABSCONDED")
 CLEARANCE_KEYS = ("department", "itAssets", "finance", "admin")
@@ -376,13 +379,13 @@ async def withdraw_resignation(rid: str, user: dict = Depends(require_auth)):
 # ------------------------------------------------------------- HR: exits
 
 @router.get("/resignations")
-async def list_resignations(_: dict = Depends(require_role(*EXIT_VIEW_ROLES))):
+async def list_resignations(_: dict = Depends(require_role(EXIT_VIEW_ROLES))):
     rows = sorted(modules_store.resignations.values(), key=lambda r: r.get("submittedOn") or "", reverse=True)
     return {"resignations": rows}
 
 
 @router.get("/full-final")
-async def full_final(user: dict = Depends(require_role(*EXIT_VIEW_ROLES))):
+async def full_final(user: dict = Depends(require_role(EXIT_VIEW_ROLES))):
     deactivate_due_exits()
     return {
         "settlements": [_with_permissions(s, user) for s in modules_store.get_full_final_settlements()],
@@ -392,7 +395,7 @@ async def full_final(user: dict = Depends(require_role(*EXIT_VIEW_ROLES))):
 
 
 @router.post("/full-final")
-async def initiate_exit(request: Request, user: dict = Depends(require_role(*EXIT_MANAGE_ROLES))):
+async def initiate_exit(request: Request, user: dict = Depends(require_role(EXIT_MANAGE_ROLES))):
     """Start an employee's exit (optionally from their resignation): first stage, every clearance pending."""
     body = await read_body(request)
     emp = db_store.employees.get(js_str(body.get("employeeId") or ""))
@@ -489,7 +492,7 @@ async def initiate_exit(request: Request, user: dict = Depends(require_role(*EXI
 
 
 @router.put("/full-final/{sep_id}/clearances/{key}")
-async def set_clearance(sep_id: str, key: str, request: Request, user: dict = Depends(require_role(*EXIT_VIEW_ROLES))):
+async def set_clearance(sep_id: str, key: str, request: Request, user: dict = Depends(require_role(EXIT_VIEW_ROLES))):
     sep = modules_store.fullFinalSettlements.get(sep_id)
     if not sep:
         raise ApiError(404, "Exit record not found.")
@@ -520,7 +523,7 @@ async def set_clearance(sep_id: str, key: str, request: Request, user: dict = De
 
 
 @router.post("/full-final/{sep_id}/approve")
-async def approve_exit(sep_id: str, request: Request, user: dict = Depends(require_role(*EXIT_MANAGE_ROLES))):
+async def approve_exit(sep_id: str, request: Request, user: dict = Depends(require_role(EXIT_MANAGE_ROLES))):
     """Final exit approval: requires every clearance, then starts Full & Final settlement."""
     sep = modules_store.fullFinalSettlements.get(sep_id)
     if not sep:
@@ -576,12 +579,12 @@ def _settling(sep_id: str, user: dict) -> dict:
 
 
 @router.get("/full-final/{sep_id}/settlement-suggestion")
-async def settlement_suggestion(sep_id: str, bonus: float = 0, user: dict = Depends(require_role(*SETTLEMENT_ROLES, "AUDITORS"))):
+async def settlement_suggestion(sep_id: str, bonus: float = 0, user: dict = Depends(require_role(SETTLEMENT_ROLES, "AUDITORS"))):
     return suggest_settlement(_settling(sep_id, user), max(0, bonus))
 
 
 @router.put("/full-final/{sep_id}/settlement")
-async def save_settlement(sep_id: str, request: Request, user: dict = Depends(require_role(*FNF_MAKER))):
+async def save_settlement(sep_id: str, request: Request, user: dict = Depends(require_role(FNF_MAKER))):
     sep = _settling(sep_id, user)
     from app.routes.assets import pending_assets
     if pending_assets(sep.get("employeeId") or ""):
@@ -618,7 +621,7 @@ async def save_settlement(sep_id: str, request: Request, user: dict = Depends(re
 
 
 @router.post("/full-final/{sep_id}/disburse")
-async def disburse_settlement(sep_id: str, request: Request, user: dict = Depends(require_role(*FNF_CHECKER))):
+async def disburse_settlement(sep_id: str, request: Request, user: dict = Depends(require_role(FNF_CHECKER))):
     sep = _settling(sep_id, user)
     if (sep.get("fnf") or {}).get("preparedByUserId") == user["_id"]:
         raise ApiError(403, "Maker-checker: the person who prepared the settlement cannot also pay it.")
@@ -658,7 +661,7 @@ async def disburse_settlement(sep_id: str, request: Request, user: dict = Depend
 
 
 @router.get("/full-final/{sep_id}/report")
-async def fnf_report(sep_id: str, user: dict = Depends(require_role(*EXIT_VIEW_ROLES, *SETTLEMENT_ROLES, "AUDITORS"))):
+async def fnf_report(sep_id: str, user: dict = Depends(require_role(EXIT_VIEW_ROLES, SETTLEMENT_ROLES, "AUDITORS"))):
     """The Provisional Full & Final Settlement statement: header, settlement details, the financial
     year's month-wise salary and the income tax computation. Available once the exit has final approval."""
     sep = modules_store.fullFinalSettlements.get(sep_id)

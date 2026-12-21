@@ -18,8 +18,11 @@ from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36
 from app.utils.workflow import actor_name, employee_name, my_employee_id, notify_user
+from app.auth.module_access import module_guard
+from app.auth.role_sets import fixed, module_roles
 
 router = APIRouter()
+require_role = module_guard("ticketing")  # role lists here follow the module's settings in Admin > Roles
 
 QUEUES = {
     "HR": ("HR",),
@@ -37,8 +40,8 @@ CATEGORY_QUEUE = {
 }
 CONFIDENTIAL_QUEUES = ("ICC",)
 OPEN_STATES = ("OPEN", "IN_PROGRESS", "REOPENED")
-CONFIG_ROLES = ("SUPER_ADMIN",)
-READ_ALL_ROLES = ("SUPER_ADMIN", "AUDITORS")   # every non-confidential ticket, read-only
+CONFIG_ROLES = fixed("SUPER_ADMIN")
+READ_ALL_ROLES = module_roles("ticketing", ("SUPER_ADMIN", "AUDITORS"), mode="read")   # every non-confidential ticket, read-only
 
 
 def settings() -> dict:
@@ -147,7 +150,7 @@ async def get_settings(user: dict = Depends(require_auth)):
 
 
 @router.put("/helpdesk/settings")
-async def save_settings(request: Request, user: dict = Depends(require_role(*CONFIG_ROLES))):
+async def save_settings(request: Request, user: dict = Depends(require_role(CONFIG_ROLES))):
     b = await read_body(request)
     s = settings()
     old = {"slaHours": dict(s["slaHours"]), "iccMemberUserIds": list(s["iccMemberUserIds"])}
@@ -337,7 +340,7 @@ async def close(tid: str, request: Request, user: dict = Depends(require_auth)):
 
 
 @router.post("/helpdesk/escalations/run")
-async def run_escalations(user: dict = Depends(require_role(*CONFIG_ROLES, "ADMIN", "ADMIN_1"))):
+async def run_escalations(user: dict = Depends(require_role(CONFIG_ROLES, "ADMIN", "ADMIN_1"))):
     _migrate()
     before = {t["_id"]: t.get("escalationLevel", 0) for t in modules_store.tickets.values()}
     for t in modules_store.tickets.values():

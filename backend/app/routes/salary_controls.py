@@ -11,8 +11,10 @@ from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, now_iso, today_str
 from app.utils.salary_controls import HOLD, NO_BANK, STOP, add_control, adopt_hold_inputs, bank_ready, held_slips
 from app.utils.workflow import actor_name, employee_name, my_employee_id, notify_employee, payroll_month_locked
+from app.auth.module_access import module_guard
 
 router = APIRouter()
+require_role = module_guard("payroll")  # role lists here follow the module's settings in Admin > Roles
 
 
 def _previous(month: str) -> str:
@@ -43,14 +45,14 @@ def _open(control_id: str, kind: str, user: dict) -> dict:
 
 
 @router.get("/payroll/salary-controls")
-async def list_controls(user: dict = Depends(require_role(*READ_ALL))):
+async def list_controls(user: dict = Depends(require_role(READ_ALL))):
     adopt_hold_inputs()
     rows = [_view(c) for c in modules_store.salaryControls.values()]
     return {"controls": sorted(rows, key=lambda c: c["createdAt"], reverse=True)}
 
 
 @router.post("/payroll/salary-controls")
-async def create_control(request: Request, user: dict = Depends(require_role(*MAKER))):
+async def create_control(request: Request, user: dict = Depends(require_role(MAKER))):
     b = await read_body(request)
     adopt_hold_inputs()
     emp_id, kind = b.get("employeeId"), b.get("type")
@@ -91,7 +93,7 @@ async def create_control(request: Request, user: dict = Depends(require_role(*MA
 
 
 @router.post("/payroll/salary-controls/{control_id}/release")
-async def release_hold(control_id: str, request: Request, user: dict = Depends(require_role(*CHECKER))):
+async def release_hold(control_id: str, request: Request, user: dict = Depends(require_role(CHECKER))):
     """End a hold. Months still to be released go out with everyone else's salary; months already
     released are marked as paid now, against the bank reference given here."""
     c = _open(control_id, HOLD, user)
@@ -120,7 +122,7 @@ async def release_hold(control_id: str, request: Request, user: dict = Depends(r
 
 
 @router.post("/payroll/salary-controls/{control_id}/resume")
-async def resume_processing(control_id: str, request: Request, user: dict = Depends(require_role(*MAKER))):
+async def resume_processing(control_id: str, request: Request, user: dict = Depends(require_role(MAKER))):
     """Put the employee back in the payroll from a month. The stopped months stay unpaid."""
     c = _open(control_id, STOP, user)
     start = _month((await read_body(request)).get("fromMonth"))

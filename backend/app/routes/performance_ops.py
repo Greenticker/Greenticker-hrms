@@ -27,8 +27,10 @@ from app.stores.db_store import db_store
 from app.stores.pms_store import CHECKIN_PERIODS, DIRECTIONS, pms_store, stamp, validate_lines
 from app.utils import pms_calc
 from app.utils.jsutil import now_iso, now_ms, rand_base36, today_str
+from app.auth.module_access import module_guard
 
 router = APIRouter(prefix="/performance")
+require_role = module_guard("performance")  # role lists here follow the module's settings in Admin > Roles
 
 INACTIVE = ("INACTIVE", "TERMINATED", "EXITED")
 TRAINING_NEED_MAX = 2  # competency rated 2 or below is a training need
@@ -255,7 +257,7 @@ def _kind(due: str, today: str) -> Optional[str]:
 
 def _users_for(who: str) -> list:
     if who == "HR":
-        return [u for u in db_store.users.values() if u.get("role") == HR_ROLE and u.get("isActive", True)]
+        return [u for u in db_store.users.values() if u.get("role") in HR_ROLE and u.get("isActive", True)]
     u = pms_store.user_for_employee(who)
     return [u] if u else []
 

@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { User, Role, AuthResponse } from '../types/auth';
 import { request, setAuthToken, getAuthToken } from '../services/api';
+import { setRoleSettings } from '../utils/access';
 
 export interface MfaChallenge {
   mfaRequired: true;
@@ -178,6 +179,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
     }
   };
+
+  // Role checks across the app read the role settings of the signed-in user (utils/access.ts)
+  setRoleSettings(user?.roleSettings);
 
   return (
     <AuthContext.Provider

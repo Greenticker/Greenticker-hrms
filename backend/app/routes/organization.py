@@ -12,11 +12,14 @@ from app.routes.common import LOGOS, audit, read_body, save_upload
 from app.services.mailer import send_mail
 from app.stores.db_store import db_store
 from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36, truthy
+from app.auth.module_access import module_guard
+from app.auth.role_sets import fixed
 
 router = APIRouter()
+require_role = module_guard("core_hr")  # role lists here follow the module's settings in Admin > Roles
 
 # Org masters (departments, sub-departments, designations, locations, grades)
-require_org_write = require_role(*MASTER_WRITE_ROLES)
+require_org_write = require_role(MASTER_WRITE_ROLES)
 
 
 def _encode_uri_component(value: str) -> str:
@@ -474,7 +477,7 @@ async def get_profile(user: dict = Depends(require_auth)):
 
 
 @router.put("/organization/profile")
-async def update_profile(request: Request, user: dict = Depends(require_role("ADMIN"))):
+async def update_profile(request: Request, user: dict = Depends(require_role(fixed("ADMIN")))):
     org = db_store.organizations.get(user.get("organizationId"))
     if not org:
         raise ApiError(404, "Organization not found.")
@@ -500,7 +503,7 @@ async def update_profile(request: Request, user: dict = Depends(require_role("AD
 
 
 @router.post("/organization/logo")
-async def upload_logo(logo: Optional[UploadFile] = File(None), user: dict = Depends(require_role("ADMIN"))):
+async def upload_logo(logo: Optional[UploadFile] = File(None), user: dict = Depends(require_role(fixed("ADMIN")))):
     org = db_store.organizations.get(user.get("organizationId"))
     if not org:
         raise ApiError(404, "Organization not found.")
@@ -517,7 +520,7 @@ async def upload_logo(logo: Optional[UploadFile] = File(None), user: dict = Depe
 
 
 @router.post("/organization/complete-setup")
-async def complete_setup(user: dict = Depends(require_role("ADMIN"))):
+async def complete_setup(user: dict = Depends(require_role(fixed("ADMIN")))):
     user["orgSetupCompleted"] = True
     return {"success": True, "user": {**user, "orgSetupCompleted": True}}
 

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { Badge, btn, card, errMsg, fmtDate, inputCls, Msg, MsgState, okMsg, PageHeader, PRIMARY, saveCsv, SECONDARY, Table, Tabs } from '../components/common/ui';
+import { moduleRoles } from '../utils/access';
 
 type Tab = 'logs' | 'logins' | 'reviews';
 
@@ -18,8 +19,8 @@ export const AuditLogsPage: React.FC<{ onNavigateTab?: (tab: string) => void }> 
   const role = user?.role || '';
   const tabs = useMemo(() => {
     const t: { id: Tab; label: string }[] = [{ id: 'logs', label: 'Audit trail' }];
-    if (['SUPER_ADMIN', 'AUDITORS', 'ADMIN', 'ADMIN_1', 'ADMIN_2'].includes(role)) t.push({ id: 'logins', label: 'Login history' });
-    if (['SUPER_ADMIN', 'AUDITORS'].includes(role)) t.push({ id: 'reviews', label: 'Reviews' });
+    if (moduleRoles('audit_log', ['SUPER_ADMIN', 'AUDITORS', 'ADMIN', 'ADMIN_1', 'ADMIN_2']).includes(role)) t.push({ id: 'logins', label: 'Login history' });
+    if (moduleRoles('audit_log', ['SUPER_ADMIN', 'AUDITORS']).includes(role)) t.push({ id: 'reviews', label: 'Reviews' });
     return t;
   }, [role]);
   const [tab, setTab] = useState<Tab>('logs');

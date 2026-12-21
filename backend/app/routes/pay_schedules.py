@@ -21,8 +21,10 @@ from app.utils.pay_schedules import (
     MAX_MONTHS, SCHEDULE_KINDS, amount_for, last_month, months_between, progress, resync_open_months, shift,
 )
 from app.utils.workflow import PAYROLL_INPUT_KINDS, PAYROLL_SPECIAL_KINDS, actor_name, employee_name, my_employee_id, payroll_month_locked
+from app.auth.module_access import module_guard
 
 router = APIRouter()
+require_role = module_guard("payroll")  # role lists here follow the module's settings in Admin > Roles
 
 
 def _amount(value, kind: str, what: str = "Monthly amount") -> float:
@@ -134,7 +136,7 @@ def _maker_check(user: dict, s: dict) -> None:
 
 
 @router.get("/payroll/schedules")
-async def list_schedules(user: dict = Depends(require_role(*READ_ALL))):
+async def list_schedules(user: dict = Depends(require_role(READ_ALL))):
     rows = sorted((_view(s) for s in modules_store.paySchedules.values()), key=lambda r: (r["status"] != "ACTIVE", r["employeeName"], r["startMonth"]))
     return {"schedules": rows, "kinds": [{"kind": k, "label": PAYROLL_INPUT_KINDS[k][0], "earning": PAYROLL_INPUT_KINDS[k][1],
                                           "zeroAllowed": k in PAYROLL_SPECIAL_KINDS} for k in SCHEDULE_KINDS],
@@ -142,7 +144,7 @@ async def list_schedules(user: dict = Depends(require_role(*READ_ALL))):
 
 
 @router.get("/payroll/schedules/{schedule_id}")
-async def get_schedule(schedule_id: str, user: dict = Depends(require_role(*READ_ALL))):
+async def get_schedule(schedule_id: str, user: dict = Depends(require_role(READ_ALL))):
     s = _get(schedule_id)
     end = last_month(s) or shift(max(s["startMonth"], now_iso()[:7]), 11)
     paid = {r["month"]: r for r in modules_store.payrollInputs.values()
@@ -154,12 +156,12 @@ async def get_schedule(schedule_id: str, user: dict = Depends(require_role(*READ
 
 
 @router.post("/payroll/schedules", status_code=201)
-async def create_schedule(request: Request, user: dict = Depends(require_role(*MAKER))):
+async def create_schedule(request: Request, user: dict = Depends(require_role(MAKER))):
     return {"schedule": _view(save_schedule(user, check_schedule(user, await read_body(request))))}
 
 
 @router.put("/payroll/schedules/{schedule_id}")
-async def update_schedule(schedule_id: str, request: Request, user: dict = Depends(require_role(*MAKER))):
+async def update_schedule(schedule_id: str, request: Request, user: dict = Depends(require_role(MAKER))):
     s = _get(schedule_id)
     _maker_check(user, s)
     f = check_schedule(user, await read_body(request), s)
@@ -183,7 +185,7 @@ def _override_month(s: dict, month: str) -> str:
 
 
 @router.put("/payroll/schedules/{schedule_id}/months/{month}")
-async def override_month(schedule_id: str, month: str, request: Request, user: dict = Depends(require_role(*MAKER))):
+async def override_month(schedule_id: str, month: str, request: Request, user: dict = Depends(require_role(MAKER))):
     """One month differs: {"amount": 2500} or {"skip": true}, with an optional note."""
     s = _get(schedule_id)
     _maker_check(user, s)
@@ -199,7 +201,7 @@ async def override_month(schedule_id: str, month: str, request: Request, user: d
 
 
 @router.delete("/payroll/schedules/{schedule_id}/months/{month}")
-async def clear_override(schedule_id: str, month: str, user: dict = Depends(require_role(*MAKER))):
+async def clear_override(schedule_id: str, month: str, user: dict = Depends(require_role(MAKER))):
     s = _get(schedule_id)
     _maker_check(user, s)
     month = _override_month(s, month)
@@ -211,7 +213,7 @@ async def clear_override(schedule_id: str, month: str, user: dict = Depends(requ
 
 
 @router.post("/payroll/schedules/{schedule_id}/stop")
-async def stop_schedule(schedule_id: str, request: Request, user: dict = Depends(require_role(*MAKER))):
+async def stop_schedule(schedule_id: str, request: Request, user: dict = Depends(require_role(MAKER))):
     """Stops the schedule from a month on (default: the first month that is not locked). Paid months stay paid."""
     s = _get(schedule_id)
     _maker_check(user, s)
@@ -231,7 +233,7 @@ async def stop_schedule(schedule_id: str, request: Request, user: dict = Depends
 
 
 @router.delete("/payroll/schedules/{schedule_id}")
-async def delete_schedule(schedule_id: str, user: dict = Depends(require_role(*MAKER))):
+async def delete_schedule(schedule_id: str, user: dict = Depends(require_role(MAKER))):
     """Only a schedule that has not paid anything yet can be deleted; otherwise stop it."""
     s = _get(schedule_id)
     _maker_check(user, s)

@@ -2,7 +2,7 @@ import { usePageTabs } from '../context/PageTabsContext';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
-import { isReadOnlyRole } from '../utils/access';
+import { isReadOnlyRole, moduleRoles } from '../utils/access';
 import {
   Badge, BAD, btn, card, errMsg, fmtMoney, GOOD, inputCls, Modal, Msg, MsgState, okMsg, openApiFile, PageHeader, PRIMARY, SECONDARY, Table, Tabs,
 } from '../components/common/ui';
@@ -33,8 +33,8 @@ interface Claim {
 }
 
 type Tab = 'mine' | 'approvals' | 'all' | 'limits';
-const ALL_ROLES = ['FINANCE', 'ACCOUNTS', 'AUDITORS'];
-const CONFIG_ROLES = ['ADMIN', 'SUPER_ADMIN', 'FINANCE'];
+const ALL_ROLES = moduleRoles('expense_claims', ['FINANCE', 'ACCOUNTS', 'AUDITORS']);
+const CONFIG_ROLES = moduleRoles('accounting', ['ADMIN', 'SUPER_ADMIN', 'FINANCE'], 'write');
 
 export const ExpensesPage: React.FC = () => {
   const { user } = useAuth();

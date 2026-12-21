@@ -106,6 +106,9 @@ def user_payload(user: dict, include_employee: bool = True, **overrides: Any) ->
         "orgSetupStep": user.get("orgSetupStep") if user.get("orgSetupStep") is not None else 4,
         "permissions": permissions_for(user.get("role")),
     }
+    # Module access the administrators set for this role (Admin > Roles), over the defaults
+    from app.auth.role_sets import role_settings
+    payload["roleSettings"] = {m: a[user.get("role")] for m, a in role_settings().items() if isinstance(a, dict) and a.get(user.get("role"))}
     # Role holders are also employees: which view they are in, and whether they can switch
     from app.auth.security import can_act_as_employee
     if user.get("actingAs") == "EMPLOYEE":

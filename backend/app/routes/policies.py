@@ -13,11 +13,14 @@ from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, now_iso, now_ms, rand_int, today_str, truthy
 from app.utils.policy_reviews import REVIEW_EVERY_MONTHS, review_info, run_review_reminders
+from app.auth.module_access import module_guard
+from app.auth.role_sets import module_roles
 
 router = APIRouter()
+require_role = module_guard("policies")  # role lists here follow the module's settings in Admin > Roles
 
 # POSH is strictly confidential (Rule 21): executive administration and HR only
-POSH_VIEW_ROLES = ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "HR")
+POSH_VIEW_ROLES = module_roles("policies", ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "HR"), mode="read", grant=False)
 
 
 # ---------------------------------------------------------------- policies
@@ -25,8 +28,12 @@ POSH_VIEW_ROLES = ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "HR")
 # -> ARCHIVED when a newer version is published. Published text never changes: edits need a new
 # version, and employees must acknowledge the new version again. Acknowledgements are permanent.
 
-POLICY_AUTHORS = ("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1")
-POLICY_READ_ALL = POLICY_AUTHORS + ("AUDITORS",)
+POLICY_AUTHORS = module_roles("policies", ("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1"), mode="write")
+POLICY_READ_ALL = module_roles("policies", POLICY_AUTHORS + ("AUDITORS",), mode="read")
+# Holidays are part of Leave; company announcements are their own module
+HOLIDAY_ADMINS = module_roles("leave", ("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1"), mode="write")
+HOLIDAY_READ_ALL = module_roles("leave", ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "HR", "AUDITORS"), mode="read")
+ANNOUNCERS = module_roles("announcements", ("ADMIN",), mode="write")
 
 
 def _pstatus(p: dict) -> str:
@@ -118,7 +125,7 @@ async def policies_pending_count(user: dict = Depends(require_auth)):
 # ---------------------------------------------------------------- yearly review
 
 @router.get("/policies/reviews")
-async def policy_reviews(user: dict = Depends(require_role(*POLICY_READ_ALL))):
+async def policy_reviews(user: dict = Depends(require_role(POLICY_READ_ALL))):
     """Published policies and when their yearly review is due, soonest first."""
     rows = []
     for p in modules_store.policies.values():
@@ -141,7 +148,7 @@ async def review_reminders_cron(request: Request):
 
 
 @router.post("/policies/review-reminders/run")
-async def review_reminders_now(user: dict = Depends(require_role(*POLICY_AUTHORS))):
+async def review_reminders_now(user: dict = Depends(require_role(POLICY_AUTHORS))):
     """Send any reminders that are due right now (they also go out automatically every day)."""
     result = await run_review_reminders()
     audit(user, "POLICY_REVIEW_REMINDERS_RUN", "POLICIES", "Policy", "reviewReminders", result)
@@ -149,7 +156,7 @@ async def review_reminders_now(user: dict = Depends(require_role(*POLICY_AUTHORS
 
 
 @router.post("/policies/{policy_id}/reviewed")
-async def mark_reviewed(policy_id: str, request: Request, user: dict = Depends(require_role(*POLICY_AUTHORS))):
+async def mark_reviewed(policy_id: str, request: Request, user: dict = Depends(require_role(POLICY_AUTHORS))):
     """The yearly review found the published policy still correct: the next review is due a year from today.
     (If it needs changes, draft a new version instead; publishing it starts the next year too.)"""
     p = modules_store.policies.get(policy_id)
@@ -222,7 +229,7 @@ async def _body_and_files(request: Request) -> tuple:
 
 @router.post("/policies")
 @router.post("/policies/upload")
-async def create_policy(request: Request, user: dict = Depends(require_role(*POLICY_AUTHORS))):
+async def create_policy(request: Request, user: dict = Depends(require_role(POLICY_AUTHORS))):
     body, files = await _body_and_files(request)
     file_info = await _save_file(files)
     if file_info and not body.get("content"):
@@ -237,7 +244,7 @@ async def create_policy(request: Request, user: dict = Depends(require_role(*POL
 
 
 @router.put("/policies/{policy_id}")
-async def edit_policy(policy_id: str, request: Request, user: dict = Depends(require_role(*POLICY_AUTHORS))):
+async def edit_policy(policy_id: str, request: Request, user: dict = Depends(require_role(POLICY_AUTHORS))):
     p = modules_store.policies.get(policy_id)
     if not p:
         raise ApiError(404, "Policy not found.")
@@ -253,7 +260,7 @@ async def edit_policy(policy_id: str, request: Request, user: dict = Depends(req
 
 
 @router.post("/policies/{policy_id}/submit")
-async def submit_policy(policy_id: str, user: dict = Depends(require_role(*POLICY_AUTHORS))):
+async def submit_policy(policy_id: str, user: dict = Depends(require_role(POLICY_AUTHORS))):
     p = modules_store.policies.get(policy_id)
     if not p or _pstatus(p) not in ("DRAFT", "REJECTED"):
         raise ApiError(400, "Only drafts can be sent for approval.")
@@ -267,7 +274,7 @@ async def submit_policy(policy_id: str, user: dict = Depends(require_role(*POLIC
 
 
 @router.post("/policies/{policy_id}/approve")
-async def approve_policy(policy_id: str, request: Request, user: dict = Depends(require_role(*POLICY_AUTHORS))):
+async def approve_policy(policy_id: str, request: Request, user: dict = Depends(require_role(POLICY_AUTHORS))):
     p = modules_store.policies.get(policy_id)
     if not p or _pstatus(p) != "PENDING_APPROVAL":
         raise ApiError(400, "This policy is not waiting for approval.")
@@ -306,7 +313,7 @@ async def approve_policy(policy_id: str, request: Request, user: dict = Depends(
 
 
 @router.post("/policies/{policy_id}/new-version")
-async def new_version(policy_id: str, request: Request, user: dict = Depends(require_role(*POLICY_AUTHORS))):
+async def new_version(policy_id: str, request: Request, user: dict = Depends(require_role(POLICY_AUTHORS))):
     p = modules_store.policies.get(policy_id)
     if not p or _pstatus(p) != "PUBLISHED":
         raise ApiError(400, "New versions are made from the published policy.")
@@ -328,7 +335,7 @@ async def new_version(policy_id: str, request: Request, user: dict = Depends(req
 
 
 @router.delete("/policies/{policy_id}")
-async def delete_policy(policy_id: str, user: dict = Depends(require_role(*POLICY_AUTHORS))):
+async def delete_policy(policy_id: str, user: dict = Depends(require_role(POLICY_AUTHORS))):
     p = modules_store.policies.get(policy_id)
     if not p:
         raise ApiError(404, "Policy not found.")
@@ -380,7 +387,7 @@ async def acknowledge_policy(policy_id: str, request: Request, user: dict = Depe
 
 
 @router.get("/policies/{policy_id}/acknowledgements")
-async def ack_report(policy_id: str, user: dict = Depends(require_role(*POLICY_READ_ALL))):
+async def ack_report(policy_id: str, user: dict = Depends(require_role(POLICY_READ_ALL))):
     p = modules_store.policies.get(policy_id)
     if not p:
         raise ApiError(404, "Policy not found.")
@@ -410,7 +417,7 @@ async def ack_immutable(policy_id: str, request: Request, ack_id: Optional[str] 
 # -------------------------------------------------------------------- POSH
 
 @router.get("/posh/cases")
-async def posh_cases(_: dict = Depends(require_role(*POSH_VIEW_ROLES))):
+async def posh_cases(_: dict = Depends(require_role(POSH_VIEW_ROLES))):
     return {"cases": modules_store.get_posh_cases()}
 
 
@@ -451,7 +458,7 @@ async def holidays(all: bool = False, location: Optional[str] = None, user: dict
     """Employees see the holidays of their own location (plus company-wide ones). HR can list
     every location's holidays with ?all=true or one location with ?location=..."""
     items = modules_store.get_holidays()
-    is_hr = user.get("role") in ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "HR", "AUDITORS")
+    is_hr = user.get("role") in HOLIDAY_READ_ALL
     if not (is_hr and (all or location)):
         emp = db_store.employees.get(user.get("employeeId") or "")
         location = (emp or {}).get("location") if not (is_hr and location) else location
@@ -500,13 +507,13 @@ def save_holiday(user: dict, fields: dict) -> dict:
 
 
 @router.post("/holidays")
-async def create_holiday(request: Request, user: dict = Depends(require_role("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1"))):
+async def create_holiday(request: Request, user: dict = Depends(require_role(HOLIDAY_ADMINS))):
     hol = save_holiday(user, check_holiday(await read_body(request)))
     return JSONResponse({"success": True, "holiday": hol}, status_code=201)
 
 
 @router.put("/holidays/{holiday_id}")
-async def update_holiday(holiday_id: str, request: Request, user: dict = Depends(require_role("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1"))):
+async def update_holiday(holiday_id: str, request: Request, user: dict = Depends(require_role(HOLIDAY_ADMINS))):
     if holiday_id not in modules_store.holidays:
         raise ApiError(404, "Holiday not found.")
     hol = modules_store.update_holiday(holiday_id, check_holiday(await read_body(request), exclude_id=holiday_id))
@@ -515,7 +522,7 @@ async def update_holiday(holiday_id: str, request: Request, user: dict = Depends
 
 
 @router.delete("/holidays/{holiday_id}")
-async def delete_holiday(holiday_id: str, user: dict = Depends(require_role("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1"))):
+async def delete_holiday(holiday_id: str, user: dict = Depends(require_role(HOLIDAY_ADMINS))):
     hol = modules_store.delete_holiday(holiday_id)
     if not hol:
         raise ApiError(404, "Holiday not found.")
@@ -529,7 +536,7 @@ async def announcements(_: dict = Depends(require_auth)):
 
 
 @router.post("/announcements")
-async def create_announcement(request: Request, user: dict = Depends(require_role("ADMIN"))):
+async def create_announcement(request: Request, user: dict = Depends(require_role(ANNOUNCERS))):
     body = await read_body(request)
     if not truthy(body.get("title")) or not truthy(body.get("content")):
         raise ApiError(400, "Title and content are required.")

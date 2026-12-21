@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { employeeService } from '../services/employeeService';
 import { Employee } from '../types/employee';
-import { isReadOnlyRole } from '../utils/access';
+import { isReadOnlyRole, moduleRoles } from '../utils/access';
 import { BulkUploadButton } from '../components/common/BulkUpload';
 import {
   Badge, BAD, btn, card, errMsg, fmtDate, fmtMoney, GOOD, inputCls, Modal, Msg, MsgState, okMsg, PageHeader, PRIMARY, saveCsv, SECONDARY, Table, Tabs,
@@ -12,13 +12,13 @@ import {
 
 type Tab = 'mine' | 'requests' | 'all' | 'register';
 // Asset admins (mirrors ASSET_ADMIN in the API): the IT head and the admins record, allocate, transfer and take back assets.
-const ADMINS = ['ADMIN', 'ADMIN_1', 'ADMIN_2', 'SUPER_ADMIN', 'IT'];
+const ADMINS = moduleRoles('asset', ['ADMIN', 'ADMIN_1', 'ADMIN_2', 'SUPER_ADMIN', 'IT'], 'write');
 // May issue an asset they recorded themselves (mirrors SELF_ISSUE_ROLES); the employee's acknowledgement is the check.
 const SELF_ISSUE = ['IT'];
 const CONDITIONS = ['NEW', 'GOOD', 'FAIR', 'DAMAGED'];
-const READ_ALL = [...ADMINS, 'HR', 'FINANCE', 'ACCOUNTS', 'AUDITORS'];
+const READ_ALL = moduleRoles('asset', [...ADMINS, 'HR', 'FINANCE', 'ACCOUNTS', 'AUDITORS']);
 // May record new assets (mirrors ASSET_CREATORS in the API). Issuing etc. stays admin-only.
-const CREATORS = [...ADMINS, 'HR'];
+const CREATORS = moduleRoles('asset', [...ADMINS, 'HR'], 'write');
 
 export const AssetsPage: React.FC = () => {
   const { user } = useAuth();

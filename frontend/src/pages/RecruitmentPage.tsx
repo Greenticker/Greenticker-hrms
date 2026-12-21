@@ -18,7 +18,7 @@ import { Department, Designation, Employee } from '../types/employee';
 import { EmployeeFormModal } from '../components/EmployeeFormModal';
 import { EmployeeFormValues } from '../components/EmployeeFormFields';
 import { DistributionBadges } from '../components/recruitment/DistributionBadges';
-import { canRead, canWrite, canWriteMaster, apiErrorMessages, isReadOnlyRole } from '../utils/access';
+import { canRead, canWrite, canWriteMaster, apiErrorMessages, isReadOnlyRole, moduleRoles } from '../utils/access';
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from '../utils/uploadLimits';
 import {
   AlertTriangle,
@@ -203,7 +203,7 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
   const isRecruiter = canWrite(role, 'recruitment'); // HR, Admin 1/2, Super Admin, Admin
   const canSeePipeline = canRead(role, 'recruitment'); // + Finance, Auditors (read only)
   const isManager = role === 'MANAGER';
-  const isApprover = ['FINANCE', 'SUPER_ADMIN', 'ADMIN'].includes(role || '');
+  const isApprover = moduleRoles('recruitment', ['FINANCE', 'SUPER_ADMIN', 'ADMIN'], 'write', false).includes(role || '');
   const canHire = canWriteMaster(role);
   const canRaise = isRecruiter || isManager;
   const seesRequisitions = canRaise || isApprover || role === 'AUDITORS';

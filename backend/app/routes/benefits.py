@@ -19,14 +19,18 @@ from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36, today_str
 from app.utils.workflow import actor_name, add_payroll_input, employee_name, my_employee_id, notify_employee, notify_roles, payroll_month_locked
+from app.auth.module_access import module_guard
+from app.auth.role_sets import module_roles
 
 router = APIRouter()
+require_role = module_guard("insurance")  # role lists here follow the module's settings in Admin > Roles
 
-MANAGE = ("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1")          # create / edit policies
-VERIFY = ("HR",)                                            # verify dependents, claims
-READ_ALL = ("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1", "AUDITORS")
-PREMIUM = ("FINANCE",)
-PREMIUM_READ = ("FINANCE", "ACCOUNTS", "AUDITORS", "HR")
+MANAGE = module_roles("insurance", ("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1"), mode="write")  # create / edit policies
+VERIFY = module_roles("insurance", ("HR",), mode="write")                                  # verify dependents, claims
+READ_ALL = module_roles("insurance", ("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1", "AUDITORS"), mode="read")
+PREMIUM = module_roles("insurance", ("FINANCE",), mode="write")
+PREMIUM_READ = module_roles("insurance", ("FINANCE", "ACCOUNTS", "AUDITORS", "HR"), mode="read")
+CLAIM_READ = module_roles("insurance", ("HR", "AUDITORS"), mode="read")
 TYPES = ("GMC", "GPA", "GTL", "TOPUP")
 RELATIONS = ("SPOUSE", "CHILD", "PARENT", "PARENT_IN_LAW")
 
@@ -143,7 +147,7 @@ async def list_policies(user: dict = Depends(require_auth)):
 
 @router.post("/benefits/policies")
 @router.put("/benefits/policies/{pid}")
-async def save_policy(request: Request, pid: Optional[str] = None, user: dict = Depends(require_role(*MANAGE))):
+async def save_policy(request: Request, pid: Optional[str] = None, user: dict = Depends(require_role(MANAGE))):
     b = await read_body(request)
     existing = policies().get(pid) if pid else None
     if pid and not existing:
@@ -190,7 +194,7 @@ async def save_policy(request: Request, pid: Optional[str] = None, user: dict = 
 
 
 @router.put("/benefits/settings")
-async def save_settings(request: Request, user: dict = Depends(require_role(*MANAGE))):
+async def save_settings(request: Request, user: dict = Depends(require_role(MANAGE))):
     b = await read_body(request)
     s = _settings()
     old = dict(s["enrollmentWindow"])
@@ -339,7 +343,7 @@ async def list_enrollments(employeeId: Optional[str] = None, user: dict = Depend
 
 
 @router.post("/benefits/enrollments/{emp_id}/{pid}/dependents/{dep_id}/verify")
-async def verify_dependent(emp_id: str, pid: str, dep_id: str, request: Request, user: dict = Depends(require_role(*VERIFY))):
+async def verify_dependent(emp_id: str, pid: str, dep_id: str, request: Request, user: dict = Depends(require_role(VERIFY))):
     if emp_id == my_employee_id(user):
         raise ApiError(403, "You cannot verify your own dependents; another HR user must do it.")
     e = modules_store.benefitEnrollments.get(_key(emp_id, pid))
@@ -376,7 +380,7 @@ async def dependent_proof(emp_id: str, pid: str, dep_id: str, user: dict = Depen
 
 
 @router.post("/benefits/exit/{emp_id}")
-async def process_exit(emp_id: str, request: Request, user: dict = Depends(require_role(*VERIFY))):
+async def process_exit(emp_id: str, request: Request, user: dict = Depends(require_role(VERIFY))):
     emp = db_store.employees.get(emp_id)
     if not emp:
         raise ApiError(404, "Employee not found.")
@@ -386,7 +390,7 @@ async def process_exit(emp_id: str, request: Request, user: dict = Depends(requi
 
 
 @router.get("/benefits/insurer-file")
-async def insurer_file(kind: str = "deletion", month: Optional[str] = None, policyId: Optional[str] = None, user: dict = Depends(require_role(*VERIFY, "AUDITORS"))):
+async def insurer_file(kind: str = "deletion", month: Optional[str] = None, policyId: Optional[str] = None, user: dict = Depends(require_role(VERIFY, "AUDITORS"))):
     """Additions (coverage starting) or deletions (coverage ending) in a month, one row per life."""
     month = month or today_str()[:7]
     rows = []
@@ -410,7 +414,7 @@ async def insurer_file(kind: str = "deletion", month: Optional[str] = None, poli
 
 
 @router.get("/benefits/exited-members")
-async def exited_members(user: dict = Depends(require_role(*VERIFY, "AUDITORS"))):
+async def exited_members(user: dict = Depends(require_role(VERIFY, "AUDITORS"))):
     """Members who have exited after HR exit approval, with their insurance coverage-end details.
     Backs the 'Exited members' tab (renamed from 'Insurer files & exits')."""
     from app.routes.exits import APPROVED
@@ -448,12 +452,12 @@ async def exited_members(user: dict = Depends(require_role(*VERIFY, "AUDITORS"))
 # ------------------------------------------------------------------ claims
 
 def _claim_visible(c: dict, user: dict) -> bool:
-    return c["employeeId"] == my_employee_id(user) or user.get("role") in ("HR", "AUDITORS")
+    return c["employeeId"] == my_employee_id(user) or user.get("role") in CLAIM_READ
 
 
 @router.get("/benefits/claims")
 async def list_claims(employeeId: Optional[str] = None, user: dict = Depends(require_auth)):
-    if employeeId and employeeId != my_employee_id(user) and user.get("role") not in ("HR", "AUDITORS"):
+    if employeeId and employeeId != my_employee_id(user) and user.get("role") not in CLAIM_READ:
         raise ApiError(403, "Access denied: claims are visible only to the employee and HR.")
     old = [{**c, "_legacy": True} for c in modules_store.insuranceClaims.values()]
     rows = [c for c in list(modules_store.benefitClaims.values()) + old if _claim_visible(c, user) and (not employeeId or c["employeeId"] == employeeId)]
@@ -534,7 +538,7 @@ async def intimate_claim(request: Request, user: dict = Depends(require_auth)):
 
 
 @router.put("/benefits/claims/{cid}/status")
-async def update_claim(cid: str, request: Request, user: dict = Depends(require_role(*VERIFY))):
+async def update_claim(cid: str, request: Request, user: dict = Depends(require_role(VERIFY))):
     c = modules_store.benefitClaims.get(cid)
     if not c:
         raise ApiError(404, "Claim not found.")
@@ -554,12 +558,12 @@ async def update_claim(cid: str, request: Request, user: dict = Depends(require_
 # ------------------------------------------------------------------ premium payments (Finance)
 
 @router.get("/benefits/premium-payments")
-async def list_premiums(user: dict = Depends(require_role(*PREMIUM_READ))):
+async def list_premiums(user: dict = Depends(require_role(PREMIUM_READ))):
     return {"payments": sorted(modules_store.benefitPremiumPayments.values(), key=lambda p: p["paidAt"], reverse=True)}
 
 
 @router.post("/benefits/premium-payments")
-async def record_premium(request: Request, user: dict = Depends(require_role(*PREMIUM))):
+async def record_premium(request: Request, user: dict = Depends(require_role(PREMIUM))):
     b = await read_body(request)
     p = policies().get(b.get("policyId") or "")
     if not p:

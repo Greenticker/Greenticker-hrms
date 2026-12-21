@@ -7,10 +7,12 @@ import { MyDeclaration } from '../components/payroll/Declaration';
 import { DeclarationsPanel, ItPreviewPanel } from '../components/payroll/StaffTax';
 import { TaxCalculator } from '../components/payroll/TaxCalculator';
 import { Form16Tab, Form27ATab } from '../components/payroll/TaxForms';
+import { moduleRoles } from '../utils/access';
 
 // Same access as payroll: these roles see everyone's figures. Finance records challans and filings.
-const READ_ALL = ['HR', 'FINANCE', 'AUDITORS'];
-const VERIFIERS = ['HR', 'FINANCE'];
+const READ_ALL = moduleRoles('payroll', ['HR', 'FINANCE', 'AUDITORS']);
+const VERIFIERS = moduleRoles('payroll', ['HR', 'FINANCE'], 'write');
+const CHALLAN_ROLES = moduleRoles('payroll', ['FINANCE'], 'write');
 const NO_MY_TAX = ['HR'];
 
 type Area = 'staff' | 'mine';
@@ -56,7 +58,7 @@ export const TaxPage: React.FC = () => {
       {tab === 'proofs' && <DeclarationsPanel canVerify={VERIFIERS.includes(role)} />}
       {tab === 'preview' && <ItPreviewPanel employees={employees} />}
       {tab === 'form16' && <Form16Tab key="staff" readAll hasEmployee={false} />}
-      {tab === 'form27a' && <Form27ATab canEdit={role === 'FINANCE'} />}
+      {tab === 'form27a' && <Form27ATab canEdit={CHALLAN_ROLES.includes(role)} />}
       {tab === 'calculator' && <TaxCalculator />}
     </div>
   );

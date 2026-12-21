@@ -16,15 +16,17 @@ from typing import Optional
 
 from app.auth.rbac import Permissions, has_permission
 from app.stores.db_store import db_store
+from app.auth.role_sets import module_roles
 
 # Roles that may create / edit employee master data, org masters and employee documents
 # (core_hr READ_WRITE in module_access.MATRIX, plus the legacy full-access ADMIN).
-MASTER_WRITE_ROLES = ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "HR")
+MASTER_WRITE_ROLES = module_roles("core_hr", ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "HR"), mode="write")
 
 # Roles that see bank / statutory identifiers unmasked (payroll maker and checker need them).
-SENSITIVE_FULL_ROLES = ("HR", "FINANCE")
+# (never granted by a role setting, only taken away: identifiers stay with the payroll roles)
+SENSITIVE_FULL_ROLES = module_roles("core_hr", ("HR", "FINANCE"), mode="read", grant=False)
 # Roles that see salary figures of other employees. Admins manage the system, not salary data.
-SALARY_VIEW_ROLES = ("HR", "FINANCE", "AUDITORS")
+SALARY_VIEW_ROLES = module_roles("payroll", ("HR", "FINANCE", "AUDITORS"), mode="read")
 SALARY_FIELDS = ("annualSalary", "salaryRevisions", "salaryStructure", "salaryStructureId")
 
 # Fields the employee directory shows to everyone.
@@ -43,7 +45,10 @@ TEAM_HIDDEN_FIELDS = (
 
 
 def can_view_all(user: dict) -> bool:
-    return has_permission(user.get("role"), Permissions.EMPLOYEE_VIEW_ALL)
+    """The whole employee master (masked where needed); follows the Core HR settings of Admin > Roles."""
+    from app.auth.role_sets import module_allows
+    role = user.get("role")
+    return module_allows("core_hr", (role,) if has_permission(role, Permissions.EMPLOYEE_VIEW_ALL) else (), role, "read")
 
 
 def can_write_master(user: dict) -> bool:

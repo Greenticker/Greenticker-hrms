@@ -25,8 +25,10 @@ from app.routes.common import (
 from app.services.document_alerts import REJECTED_STATUSES, notify_hr_reupload, placeholder_pdf
 from app.stores.db_store import db_store
 from app.utils.jsutil import js_str, now_iso, now_ms, truthy
+from app.auth.module_access import module_guard
 
 router = APIRouter()
+require_role = module_guard("core_hr")  # role lists here follow the module's settings in Admin > Roles
 
 MAX_FILE_BYTES = MAX_UPLOAD_BYTES  # 4 MB: Vercel's request size limit
 MAX_BATCH_BYTES = MAX_UPLOAD_BYTES  # a batch arrives in one request, so the same limit applies
@@ -386,7 +388,7 @@ async def update_certification(doc_id: str, request: Request, user: dict = Depen
 
 
 @router.post("/documents/{doc_id}/verify")
-async def verify_document(doc_id: str, user: dict = Depends(require_role(*MASTER_WRITE_ROLES))):
+async def verify_document(doc_id: str, user: dict = Depends(require_role(MASTER_WRITE_ROLES))):
     updated = db_store.update_document(doc_id, {
         "status": "VERIFIED",
         "verifiedBy": f"{user.get('firstName')} {user.get('lastName')} ({user.get('role')})",
@@ -401,7 +403,7 @@ async def verify_document(doc_id: str, user: dict = Depends(require_role(*MASTER
 
 
 @router.post("/documents/{doc_id}/reject")
-async def reject_document(doc_id: str, request: Request, user: dict = Depends(require_role(*MASTER_WRITE_ROLES))):
+async def reject_document(doc_id: str, request: Request, user: dict = Depends(require_role(MASTER_WRITE_ROLES))):
     body = await read_body(request)
     reason = body.get("reason")
     if not truthy(reason):
@@ -437,7 +439,7 @@ async def delete_document(doc_id: str, user: dict = Depends(require_auth)):
 
 
 @router.post("/documents/{doc_id}/restore")
-async def restore_document(doc_id: str, user: dict = Depends(require_role(*MASTER_WRITE_ROLES))):
+async def restore_document(doc_id: str, user: dict = Depends(require_role(MASTER_WRITE_ROLES))):
     doc = db_store.documents.get(doc_id)
     if not doc:
         raise ApiError(404, "Document not found.")

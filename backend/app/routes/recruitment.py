@@ -34,8 +34,11 @@ from app.services.mailer import build_interview_email, build_offer_email, build_
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import date_ms, is_finite_number, js_str, now_iso, now_ms, num, rand_int, s, to_number, today_str, truthy
+from app.auth.module_access import module_guard
+from app.auth.role_sets import module_roles
 
 router = APIRouter()
+require_role = module_guard("recruitment")  # role lists here follow the module's settings in Admin > Roles
 
 _EMAIL_RE = re.compile(r"^\S+@\S+\.\S+$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -46,7 +49,8 @@ CONFIDENTIAL = "[Confidential - Visible only to HR and Admin]"
 RETENTION_DAYS = 180  # rejected candidates are archived and kept this long (data retention policy)
 IST = timezone(timedelta(hours=5, minutes=30))  # interview times are entered in India time
 
-APPROVER_ROLES = ("ADMIN", "SUPER_ADMIN", "FINANCE")  # requisition budgets and above-band offers
+# Requisition budgets and above-band offers (approval: a setting never adds approvers)
+APPROVER_ROLES = module_roles("recruitment", ("ADMIN", "SUPER_ADMIN", "FINANCE"), mode="write", grant=False)
 INTERVIEW_STAGES = ("SHORTLISTED", "TECHNICAL_INTERVIEW", "HR_INTERVIEW")
 CANDIDATE_STAGES = ("APPLIED", "SCREENING", "SHORTLISTED", "TECHNICAL_INTERVIEW", "HR_INTERVIEW", "OFFERED", "HIRED", "REJECTED")
 PUBLISH_CHANNELS = ("CAREERS_PAGE", "LINKEDIN", "NAUKRI", "INDEED", "INTERNAL")
@@ -192,7 +196,7 @@ def _history(r: dict, action: str, user: dict, comment: Optional[str] = None) ->
 @router.get("/recruitment/requisitions")
 @router.get("/recruitment/requirements")
 async def list_requisitions(user: dict = Depends(require_auth)):
-    if not (_is_recruiter(user) or user.get("role") in APPROVER_ROLES + ("MANAGER", "AUDITORS")):
+    if not (_is_recruiter(user) or (user.get("role") in APPROVER_ROLES or user.get("role") in ("MANAGER", "AUDITORS"))):
         raise ApiError(403, "Access denied: job requisitions are only available to managers, HR and finance.")
     items = [_normalize_requisition(r) for r in modules_store.requirements.values() if _requisition_visible(user, r)]
     items.sort(key=lambda r: date_ms(r.get("createdAt")), reverse=True)
@@ -280,7 +284,7 @@ async def create_requisition(request: Request, user: dict = Depends(require_auth
 
 @router.put("/recruitment/requisitions/{req_id}/review")
 @router.put("/recruitment/requirements/{req_id}/review")
-async def review_requisition(req_id: str, request: Request, user: dict = Depends(require_role(*APPROVER_ROLES))):
+async def review_requisition(req_id: str, request: Request, user: dict = Depends(require_role(APPROVER_ROLES))):
     body = await read_body(request)
     decision = s(body.get("decision") or "")
     comment = _opt_trim(body.get("comment") or body.get("note"))
@@ -1077,7 +1081,7 @@ async def extend_offer(cand_id: str, request: Request, user: dict = Depends(requ
 
 
 @router.post("/recruitment/candidates/{cand_id}/offer/approve")
-async def approve_offer(cand_id: str, request: Request, user: dict = Depends(require_role(*APPROVER_ROLES))):
+async def approve_offer(cand_id: str, request: Request, user: dict = Depends(require_role(APPROVER_ROLES))):
     cand = _candidate_or_404(cand_id)
     offer = cand.get("offer") or {}
     if offer.get("status") != "PENDING_APPROVAL":
@@ -1173,7 +1177,7 @@ async def withdraw_offer(cand_id: str, request: Request, user: dict = Depends(re
 # ---------------------------------------------------- hire into Core HR
 
 @router.post("/recruitment/candidates/{cand_id}/convert-to-employee")
-async def convert_to_employee(cand_id: str, request: Request, user: dict = Depends(require_role(*MASTER_WRITE_ROLES))):
+async def convert_to_employee(cand_id: str, request: Request, user: dict = Depends(require_role(MASTER_WRITE_ROLES))):
     from app.routes.employees import _create_records, _identity_index, _validate_new  # avoids a circular import
 
     cand = _candidate_or_404(cand_id)

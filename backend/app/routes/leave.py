@@ -31,11 +31,14 @@ from app.utils.workflow import (
     actor_name, add_payroll_input, cancel_payroll_inputs, employee_name, is_in_team, manager_of,
     my_employee_id, notify_employee, notify_roles,
 )
+from app.auth.module_access import module_guard
+from app.auth.role_sets import module_roles
 
 router = APIRouter()
+require_role = module_guard("leave")  # role lists here follow the module's settings in Admin > Roles
 
-HR_ROLES = MASTER_WRITE_ROLES  # ADMIN, SUPER_ADMIN, ADMIN_1, HR
-LEAVE_READ_ALL = HR_ROLES + ("ADMIN_2", "AUDITORS")
+HR_ROLES = module_roles("leave", MASTER_WRITE_ROLES, mode="write")  # ADMIN, SUPER_ADMIN, ADMIN_1, HR
+LEAVE_READ_ALL = module_roles("leave", HR_ROLES + ("ADMIN_2", "AUDITORS"), mode="read")
 GENDERS = ("ANY", "FEMALE", "MALE")
 EMPLOYMENT_TYPES = ("FULL_TIME", "PART_TIME", "CONTRACT", "INTERN")
 OPEN = ("PENDING", "APPROVED")
@@ -700,7 +703,7 @@ async def get_delegate(user: dict = Depends(require_auth)):
 
 @router.post("/leave/types")
 @router.put("/leave/types/{type_id}")
-async def save_leave_type(request: Request, type_id: Optional[str] = None, user: dict = Depends(require_role(*HR_ROLES))):
+async def save_leave_type(request: Request, type_id: Optional[str] = None, user: dict = Depends(require_role(HR_ROLES))):
     ensure_defaults()
     b = await read_body(request)
     existing = modules_store.leaveTypes.get(type_id) if type_id else None
@@ -746,7 +749,7 @@ async def save_leave_type(request: Request, type_id: Optional[str] = None, user:
 
 
 @router.put("/leave/settings")
-async def save_settings(request: Request, user: dict = Depends(require_role(*HR_ROLES))):
+async def save_settings(request: Request, user: dict = Depends(require_role(HR_ROLES))):
     b = await read_body(request)
     s = _settings()
     old = dict(s)
@@ -801,7 +804,7 @@ def save_adjustment(user: dict, fields: dict) -> dict:
 
 
 @router.post("/leave/balance/{employee_id}/adjust")
-async def adjust_balance(employee_id: str, request: Request, user: dict = Depends(require_role(*HR_ROLES))):
+async def adjust_balance(employee_id: str, request: Request, user: dict = Depends(require_role(HR_ROLES))):
     save_adjustment(user, check_adjustment(user, employee_id, await read_body(request)))
     return {"success": True, "balances": balance_view(employee_id)}
 
@@ -825,7 +828,7 @@ def _daily_basic(emp: dict) -> float:
 
 
 @router.post("/leave/year-end")
-async def year_end(request: Request, user: dict = Depends(require_role(*HR_ROLES))):
+async def year_end(request: Request, user: dict = Depends(require_role(HR_ROLES))):
     """Carry forward (up to each type's limit), encash (up to the limit, paid through payroll) and
     lapse the rest; then reset entitlements for the new year. dryRun=true only previews."""
     b = await read_body(request)

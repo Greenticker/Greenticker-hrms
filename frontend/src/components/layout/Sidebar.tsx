@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { usePageTabsState } from '../../context/PageTabsContext';
 import { Role } from '../../types/auth';
+import { ModuleId, moduleAllows } from '../../utils/access';
 import {
   LayoutDashboard,
   UserCircle,
@@ -58,6 +59,10 @@ interface NavItem {
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   roles: Role[];
+  /** The module whose role settings (Admin > Roles) can add or remove roles; none for self-service pages. */
+  module?: ModuleId;
+  /** Settings may remove roles but never add them (confidential pages). */
+  noGrant?: boolean;
   badge?: string;
 }
 
@@ -66,6 +71,7 @@ interface NavLink {
   target: string;
   label: string;
   roles: Role[];
+  module?: ModuleId;
 }
 
 interface NavModule {
@@ -127,12 +133,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
             label: 'Departments & Org',
             icon: Network,
             roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'AUDITORS', 'ADMIN'],
+            module: 'core_hr',
           },
           {
             id: 'onboarding',
             label: 'Onboarding Queue',
             icon: UserPlus,
             roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'HR', 'AUDITORS', 'ADMIN'],
+            module: 'self_onboarding',
           },
           { id: 'lifecycle', label: 'Employee Lifecycle', icon: GitBranch, roles: ALL_ENTERPRISE_ROLES },
           {
@@ -157,9 +165,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
             label: 'Salary Arrears',
             icon: CalendarClock,
             roles: ['SUPER_ADMIN', 'ADMIN_1', 'FINANCE', 'HR', 'ACCOUNTS', 'ADMIN'],
+            module: 'payroll',
           },
-          { id: 'full_final', label: 'F&F Settlement', icon: Wallet, roles: REPORTING_ROLES },
-          { id: 'finance', label: 'Finance & Accounting', icon: Landmark, roles: ['FINANCE', 'ACCOUNTS', 'AUDITORS'] },
+          { id: 'full_final', label: 'F&F Settlement', icon: Wallet, roles: REPORTING_ROLES, module: 'exit_mgmt' },
+          { id: 'finance', label: 'Finance & Accounting', icon: Landmark, roles: ['FINANCE', 'ACCOUNTS', 'AUDITORS'], module: 'accounting' },
         ],
       },
       {
@@ -174,6 +183,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
             label: 'POSH Committee',
             icon: ShieldAlert,
             roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'HR', 'AUDITORS', 'ADMIN'],
+            module: 'policies',
+            noGrant: true,
           },
         ],
       },
@@ -183,12 +194,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
         icon: BarChart3,
         items: [
           { id: 'reports', label: isEmployee ? 'My Statements' : 'Reports', icon: BarChart3, roles: ALL_ENTERPRISE_ROLES },
-          { id: 'analytics', label: 'Workforce Analytics', icon: TrendingUp, roles: REPORTING_ROLES },
+          { id: 'analytics', label: 'Workforce Analytics', icon: TrendingUp, roles: REPORTING_ROLES, module: 'report_analytics' },
           {
             id: 'audit_logs',
             label: 'Audit Logs',
             icon: ScrollText,
             roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'HR', 'FINANCE', 'ACCOUNTS', 'AUDITORS', 'ADMIN'],
+            module: 'audit_log',
           },
         ],
       },
@@ -202,6 +214,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
             label: 'Letter Templates',
             icon: Mail,
             roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'HR', 'ADMIN'],
+            module: 'core_hr',
           },
           { id: 'settings', label: 'System Settings', icon: Settings, roles: ['SUPER_ADMIN', 'ADMIN', 'ADMIN_1', 'ADMIN_2', 'AUDITORS'] },
           {
@@ -229,7 +242,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
       { id: 'leave', page: 'leave', label: 'Leave', icon: CalendarDays, roles: ALL_ENTERPRISE_ROLES },
       {
         id: 'attendance', page: 'attendance', label: 'Attendance', icon: Clock, roles: ALL_ENTERPRISE_ROLES,
-        links: [{ target: 'shifts', label: 'Shifts', roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'ADMIN', 'MANAGER'] }],
+        links: [{ target: 'shifts', label: 'Shifts', roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'ADMIN', 'MANAGER'], module: 'attendance' }],
       },
       { id: 'expenses', page: 'expenses', label: 'Expense Claims', icon: Receipt, roles: ALL_ENTERPRISE_ROLES },
       { id: 'assets', page: 'assets', label: 'Assets', icon: Package, roles: ALL_ENTERPRISE_ROLES },
@@ -237,7 +250,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
       {
         id: 'exit', label: 'Exit Management', icon: UserMinus, roles: ALL_ENTERPRISE_ROLES,
         links: [
-          { target: 'exit_management', label: 'Exits', roles: REPORTING_ROLES },
+          { target: 'exit_management', label: 'Exits', roles: REPORTING_ROLES, module: 'exit_mgmt' },
           { target: 'resignation', label: 'My Resignation', roles: ALL_ENTERPRISE_ROLES },
         ],
       },
@@ -266,8 +279,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
       return next;
     });
 
+  // A page with a module follows that module's role settings (Admin > Roles); others follow their role list
+  const allowedFor = (item: { roles: Role[]; module?: ModuleId; noGrant?: boolean }) =>
+    item.module ? moduleAllows(role, item.roles, item.module, 'read', !item.noGrant) : item.roles.includes(role);
+
   const isVisible = (item: NavItem) =>
-    item.roles.includes(role) && (!searchTerm || item.label.toLowerCase().includes(searchTerm));
+    allowedFor(item) && (!searchTerm || item.label.toLowerCase().includes(searchTerm));
 
   const dashboardItem: NavItem = {
     id: 'dashboard',
@@ -347,11 +364,11 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
       ? tabs.map((t) => ({ key: `${m.page}/${t.id}`, target: `${m.page}/${t.id}`, label: t.label, active: activeTab === m.page && cur === t.id }))
       : [];
     const links = (m.links || [])
-      .filter((l) => l.roles.includes(role))
+      .filter((l) => allowedFor(l))
       .map((l) => ({ key: l.target, target: l.target, label: l.label, active: activeTab === l.target }));
     return [...fromPage, ...links];
   };
-  const moduleTarget = (m: NavModule) => m.page || (m.links || []).find((l) => l.roles.includes(role))?.target;
+  const moduleTarget = (m: NavModule) => m.page || (m.links || []).find((l) => allowedFor(l))?.target;
   const moduleActive = (m: NavModule) => activeTab === m.page || (m.links || []).some((l) => l.target === activeTab);
   const visibleModules = modules.filter((m) => {
     if (!m.roles.includes(role) || !moduleTarget(m)) return false;

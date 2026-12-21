@@ -21,8 +21,10 @@ from app.stores.db_store import db_store
 from app.stores.pms_store import CHECKIN_PERIODS, GROUPS_360, MAX_RATERS_360, pms_store, stamp
 from app.utils import pms_calc
 from app.utils.jsutil import now_iso, now_ms, rand_base36, today_str
+from app.auth.module_access import module_guard
 
 router = APIRouter(prefix="/performance")
+require_role = module_guard("performance")  # role lists here follow the module's settings in Admin > Roles
 
 PERIOD_KEYS = {key: (label, phase) for key, label, phase in CHECKIN_PERIODS}
 GROUP_LABEL = {"MANAGER": "Manager", "PEER": "Peers", "TEAM": "Team members", "OTHER_DEPT": "Other departments"}
@@ -48,7 +50,7 @@ def _employee_or_404(employee_id: str) -> dict:
 def _rel(employee_id: str, user: dict) -> dict:
     me = user.get("employeeId")
     manager = pms_store.manager_id(employee_id)
-    is_hr = user.get("role") == HR_ROLE
+    is_hr = user.get("role") in HR_ROLE
     return {
         "owner": bool(me) and me == employee_id,
         "manager": (bool(me) and manager == me) or (not manager and is_hr),

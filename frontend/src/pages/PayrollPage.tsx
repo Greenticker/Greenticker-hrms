@@ -10,11 +10,13 @@ import { RevisionsPanel } from '../components/payroll/Revisions';
 import { SetupPanel } from '../components/payroll/Setup';
 import { HoldStopPanel } from '../components/payroll/HoldStop';
 import { SchedulesPanel } from '../components/payroll/Schedules';
+import { moduleRoles } from '../utils/access';
 
 // HR and Finance share full payroll access: both can prepare (maker) and approve/lock (checker).
-const MAKER = ['HR', 'FINANCE'];
-const CHECKER = ['HR', 'FINANCE'];
-const READ_ALL = ['HR', 'FINANCE', 'AUDITORS'];
+const MAKER = moduleRoles('payroll', ['HR', 'FINANCE'], 'write');
+// approving is never granted by a role setting, only taken away
+const CHECKER = moduleRoles('payroll', ['HR', 'FINANCE'], 'write', false);
+const READ_ALL = moduleRoles('payroll', ['HR', 'FINANCE', 'AUDITORS']);
 
 type Area = 'manage' | 'mine';
 export type Tab = 'payslips' | 'run' | 'inputs' | 'schedules' | 'hold' | 'revisions' | 'setup';

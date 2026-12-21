@@ -6,6 +6,7 @@ import jwt
 from fastapi import Request
 
 from app.auth.rbac import has_permission
+from app.auth.role_sets import check_roles, role_names
 from app.config import JWT_EXPIRES_SECONDS, JWT_SECRET
 from app.errors import ApiError
 from app.stores.db_store import db_store
@@ -139,13 +140,16 @@ def require_permission(permission: str) -> Callable:
     return dependency
 
 
-def require_role(*allowed_roles: str) -> Callable:
+def require_role(*allowed_roles, module: Optional[str] = None) -> Callable:
+    """FastAPI dependency: the signed-in user, if their role is allowed. Each argument is a role or
+    a role list. Plain roles and lists count for `module` and bound lists (role_sets.ModuleRoles)
+    for theirs, so the role permissions set in Admin > Roles apply; fixed lists ignore them."""
     def dependency(request: Request) -> dict:
         user = require_auth(request)
-        if user.get("role") not in allowed_roles:
+        if not check_roles(user.get("role"), allowed_roles, request.method, module):
             raise ApiError(
                 403,
-                f"Access Denied. Requires one of [{', '.join(allowed_roles)}]. Current role: {user.get('role')}",
+                f"Access Denied. Requires one of [{', '.join(role_names(allowed_roles))}]. Current role: {user.get('role')}",
             )
         return user
 

@@ -13,8 +13,11 @@ from app.auth.employee_access import MASTER_WRITE_ROLES
 from app.utils.geofence import OFFICE_RADIUS_KM, distance_from_office, is_valid_fix, is_within_office
 from app.utils.workflow import is_in_team, my_employee_id
 from app.utils.jsutil import clean_num, is_finite_number, js_round, js_str, now_ms, s, today_str, to_number, truthy
+from app.auth.module_access import module_guard
+from app.auth.role_sets import module_roles
 
 router = APIRouter()
+require_role = module_guard("attendance")  # role lists here follow the module's settings in Admin > Roles
 
 
 def _location_text(location) -> str:
@@ -31,8 +34,9 @@ def _round2(x: float):
     return clean_num(js_round(x * 100) / 100)
 
 
-ATT_ADMIN_ROLES = MASTER_WRITE_ROLES + ("ADMIN_2",)
-ATT_READ_ALL = ATT_ADMIN_ROLES + ("AUDITORS", "FINANCE", "ACCOUNTS")
+ATT_HR = module_roles("attendance", MASTER_WRITE_ROLES, mode="write")
+ATT_ADMIN_ROLES = module_roles("attendance", MASTER_WRITE_ROLES + ("ADMIN_2",), mode="write")
+ATT_READ_ALL = module_roles("attendance", ATT_ADMIN_ROLES + ("AUDITORS", "FINANCE", "ACCOUNTS"), mode="read")
 
 
 def _target_employee_id(user: dict, requested) -> str:
@@ -179,7 +183,7 @@ async def check_out(request: Request, user: dict = Depends(require_auth)):
 
 
 @router.post("/attendance/{record_id}/regularize")
-async def regularize(record_id: str, request: Request, user: dict = Depends(require_role(*MASTER_WRITE_ROLES))):
+async def regularize(record_id: str, request: Request, user: dict = Depends(require_role(ATT_HR))):
     """HR correction of a record (employees raise a regularization request instead)."""
     from app.routes.attendance_mgmt import require_unlocked
     rec = db_store.attendanceRecords.get(record_id)
@@ -332,7 +336,7 @@ async def list_shifts(_: dict = Depends(require_auth)):
 
 
 @router.post("/shifts")
-async def create_shift(request: Request, user: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
+async def create_shift(request: Request, user: dict = Depends(require_role(ATT_ADMIN_ROLES))):
     body = await read_body(request)
     name, start, end = body.get("name"), body.get("startTime"), body.get("endTime")
     shift_type = body.get("type") if body.get("type") in ("FIXED", "ROTATIONAL") else "FIXED"
@@ -416,7 +420,7 @@ def _check_shift_row(row: dict, user: dict, by_code: dict, by_shift: dict, code_
 
 
 @router.post("/shifts/bulk-assign")
-async def bulk_assign_shifts(request: Request, user: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
+async def bulk_assign_shifts(request: Request, user: dict = Depends(require_role(ATT_ADMIN_ROLES))):
     """rows: [{row, employeeCode, employeeName?, shift}]. Every row is checked and reported. With
     dryRun nothing is saved; otherwise the valid rows are saved and the wrong ones are skipped."""
     body = await read_body(request)
@@ -468,7 +472,7 @@ async def bulk_assign_shifts(request: Request, user: dict = Depends(require_role
 
 
 @router.put("/shifts/{shift_id}")
-async def update_shift(shift_id: str, request: Request, _: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
+async def update_shift(shift_id: str, request: Request, _: dict = Depends(require_role(ATT_ADMIN_ROLES))):
     body = await read_body(request)
     body.pop("currentEmployeeIds", None)  # computed on read, never stored
     existing = db_store.shifts.get(shift_id)
@@ -486,7 +490,7 @@ async def update_shift(shift_id: str, request: Request, _: dict = Depends(requir
 
 
 @router.post("/shifts/{shift_id}/pause")
-async def pause_shift(shift_id: str, request: Request, user: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
+async def pause_shift(shift_id: str, request: Request, user: dict = Depends(require_role(ATT_ADMIN_ROLES))):
     body = await read_body(request)
     effective = _effective_date(body)
     _ensure_can_pause(shift_id)
@@ -497,7 +501,7 @@ async def pause_shift(shift_id: str, request: Request, user: dict = Depends(requ
 
 
 @router.post("/shifts/{shift_id}/resume")
-async def resume_shift(shift_id: str, request: Request, user: dict = Depends(require_role(*ATT_ADMIN_ROLES))):
+async def resume_shift(shift_id: str, request: Request, user: dict = Depends(require_role(ATT_ADMIN_ROLES))):
     body = await read_body(request)
     shift = db_store.shifts.get(shift_id)
     if not shift:

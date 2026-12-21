@@ -10,6 +10,7 @@ import { downloadApiFile, errMsg, fmtDate, fmtMoney, MsgState, okMsg } from '../
 import {
   Btn, DataTable, Dialog, Empty, EmployeeSelect, Field, field, Message, MonthPicker, monthName, PageHead, Panel, Pill, TabBar, useAsk,
 } from '../components/payroll/ui';
+import { moduleRoles } from '../utils/access';
 
 type Tab = 'journals' | 'gl' | 'payments' | 'loans' | 'recon' | 'periods';
 const thisMonth = () => new Date().toISOString().slice(0, 7);
@@ -18,8 +19,10 @@ const strong = 'font-medium text-slate-900';
 export const FinancePage: React.FC = () => {
   const { user } = useAuth();
   const role = user?.role || '';
-  const isAccounts = role === 'ACCOUNTS';
-  const isFinance = role === 'FINANCE';
+  // Accounts prepares and Finance approves; the role settings of Admin > Roles apply (approval is never granted)
+  const isAccounts = moduleRoles('accounting', ['ACCOUNTS'], 'write').includes(role);
+  const isFinance = moduleRoles('accounting', ['FINANCE'], 'write', false).includes(role);
+  const sanctionsLoans = moduleRoles('employee_adv_loan', ['FINANCE'], 'write').includes(role);
   const [tab, setTab] = useState<Tab>('journals');
   const [msg, setMsg] = useState<MsgState>(null);
   const tabs: { id: Tab; label: string }[] = [
@@ -35,7 +38,7 @@ export const FinancePage: React.FC = () => {
       {tab === 'journals' && <Journals isAccounts={isAccounts} setMsg={setMsg} />}
       {tab === 'gl' && <GlMapping canPropose={isAccounts || isFinance} setMsg={setMsg} />}
       {tab === 'payments' && <Payments isAccounts={isAccounts} setMsg={setMsg} />}
-      {tab === 'loans' && <Loans isFinance={isFinance} setMsg={setMsg} />}
+      {tab === 'loans' && <Loans isFinance={sanctionsLoans} setMsg={setMsg} />}
       {tab === 'recon' && <Recon isAccounts={isAccounts} setMsg={setMsg} />}
       {tab === 'periods' && <Periods isAccounts={isAccounts} isFinance={isFinance} setMsg={setMsg} />}
     </div>

@@ -32,8 +32,11 @@ from app.utils.custom_reports import ALL_SCOPE, INACTIVE, PII_ROLES, SALARY_ROLE
 from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36, today_str
 from app.utils.report_schedule_dates import FREQUENCIES, YEAR_BASES, next_run, period_filters, period_for
 from app.utils.workflow import actor_name, is_in_team, my_employee_id
+from app.auth.module_access import module_guard
+from app.auth.role_sets import fixed, module_roles, role_setting
 
 router = APIRouter()
+require_role = module_guard("report_analytics")  # role lists here follow the module's settings in Admin > Roles
 
 # report -> roles allowed ("TEAM" = managers see their team)
 REPORTS = {
@@ -53,7 +56,13 @@ REPORTS = {
     "employee-master": {"title": "Employee master (PII)", "roles": ALL_SCOPE + ("ADMIN_1", "ADMIN_2", "FINANCE")},
     "my-statement": {"title": "My statement", "roles": ("*",)},
 }
-BULK_SENSITIVE_EXPORT = ("HR", "FINANCE")      # may export unmasked salary / PII in bulk
+BULK_SENSITIVE_EXPORT = module_roles("core_hr", ("HR", "FINANCE"), mode="read", grant=False)  # may export unmasked salary / PII in bulk
+LOG_READERS = module_roles("audit_log", ("SUPER_ADMIN", "AUDITORS", "ADMIN", "ADMIN_1", "ADMIN_2"), mode="read")
+# Each report follows the settings of its module: salary reports Payroll, the rest Reports & Analytics
+_SALARY_REPORTS = ("payroll-register", "payroll-cost", "ctc", "pf-monthly", "professional-tax", "income-tax-monthly", "income-tax-declaration")
+for _key, _conf in REPORTS.items():
+    _conf["roles"] = module_roles("payroll" if _key in _SALARY_REPORTS else "report_analytics", _conf["roles"], mode="read",
+                                  grant=_key != "employee-master")
 
 
 def _mask(v, keep: int = 4) -> str:
@@ -587,9 +596,10 @@ AUDIT_SCOPES = {
 async def audit_logs(module: Optional[str] = None, action: Optional[str] = None, userEmail: Optional[str] = None, entityId: Optional[str] = None,
                      dateFrom: Optional[str] = None, dateTo: Optional[str] = None, limit: int = 500, user: dict = Depends(require_auth)):
     role = user.get("role")
-    if role not in AUDIT_SCOPES:
+    setting = role_setting("audit_log", role)  # Admin > Roles: NO_ACCESS removes a role, READ_* adds one (all logs)
+    if setting == "NO_ACCESS" or (role not in AUDIT_SCOPES and setting is None):
         raise ApiError(403, "Access denied: audit logs are for administrators and auditors.")
-    allowed = AUDIT_SCOPES[role]
+    allowed = AUDIT_SCOPES.get(role)  # a role added in Admin > Roles sees all logs
     rows = []
     for l in db_store.auditLogs:
         if allowed is not None and (l.get("module") or "").upper() not in allowed:
@@ -621,7 +631,7 @@ async def audit_tamper(request: Request, log_id: Optional[str] = None, user: dic
 
 
 @router.get("/audit/login-history")
-async def login_history(email: Optional[str] = None, success: Optional[bool] = None, user: dict = Depends(require_role("SUPER_ADMIN", "AUDITORS", "ADMIN", "ADMIN_1", "ADMIN_2"))):
+async def login_history(email: Optional[str] = None, success: Optional[bool] = None, user: dict = Depends(require_role(LOG_READERS))):
     rows = [r for r in modules_store.loginHistory.values() if (not email or email.lower() in (r.get("email") or "").lower())
             and (success is None or r["success"] == success)]
     rows.sort(key=lambda r: r["at"], reverse=True)
@@ -629,13 +639,13 @@ async def login_history(email: Optional[str] = None, success: Optional[bool] = N
 
 
 @router.get("/audit/reviews")
-async def list_reviews(user: dict = Depends(require_role("SUPER_ADMIN", "AUDITORS"))):
+async def list_reviews(user: dict = Depends(require_role(module_roles("audit_log", ("SUPER_ADMIN", "AUDITORS"), mode="read")))):
     rows = [v for k, v in modules_store.systemSettings.items() if k.startswith("review_")]
     return {"reviews": sorted(rows, key=lambda r: r["at"], reverse=True)}
 
 
 @router.post("/audit/reviews")
-async def sign_review(request: Request, user: dict = Depends(require_role("AUDITORS"))):
+async def sign_review(request: Request, user: dict = Depends(require_role(fixed("AUDITORS")))):
     """Only Auditors review the audit trail, so nobody reviews their own changes."""
     b = await read_body(request)
     frm, to = js_str(b.get("from") or "")[:10], js_str(b.get("to") or "")[:10]

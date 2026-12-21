@@ -14,6 +14,7 @@ from app.database import persistence
 from app.errors import ApiError
 from app.integrations import worker as job_portal_worker
 from app.request_context import ip_of, reset_client_ip, set_client_ip
+from app.auth.role_sets import reset_request_method, set_request_method
 from app.request_path import RequestPathMiddleware
 from app.routes import (
     admin,
@@ -123,12 +124,14 @@ async def sync_data(request: Request, call_next):
     if not request.url.path.startswith("/api"):
         return await call_next(request)
     ip_token = set_client_ip(ip_of(request))  # audit entries record the caller's real IP
+    method_token = set_request_method(request.method)  # role checks: a GET is a view, anything else a change
     try:
         if job_portals.unscoped(request.url.path):
             return await call_next(request)
         async with persistence.request_scope(writes=request.method not in ("GET", "HEAD", "OPTIONS")):
             return await call_next(request)
     finally:
+        reset_request_method(method_token)
         reset_client_ip(ip_token)
 
 

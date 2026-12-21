@@ -2,7 +2,7 @@ import { usePageTabs } from '../../context/PageTabsContext';
 import React, { useEffect, useState } from 'react';
 import { request, api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
-import { apiErrorMessages, canWriteMaster, isReadOnlyRole } from '../../utils/access';
+import { apiErrorMessages, canWriteMaster, isReadOnlyRole, moduleRoles } from '../../utils/access';
 import { Lock, Unlock, Upload, X } from 'lucide-react';
 import { BulkUploadButton } from '../common/BulkUpload';
 
@@ -50,15 +50,17 @@ const STATUS_STYLE: Record<string, string> = { PENDING: 'bg-amber-100 text-amber
 const inputCls = 'w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary/25';
 const btn = (tone: string) => `px-3 py-1.5 rounded-lg font-semibold text-xs cursor-pointer disabled:opacity-50 ${tone}`;
 const thisMonth = () => new Date().toISOString().slice(0, 7);
-const ATT_ADMIN = ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2'];
-const DEVICE_ADMIN = ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2'];
+const ATT_HR = moduleRoles('attendance', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'], 'write');
+const ATT_ADMIN = moduleRoles('attendance', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2'], 'write');
+const DEVICE_ADMIN = moduleRoles('attendance', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2'], 'write', false);
+const ATT_TOOLS = moduleRoles('attendance', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'AUDITORS']);
 
 /** Attendance's sub-pages (sidebar): "Today" shows `today` (check-in and log), the rest the request panel. */
 export const AttendanceWorkflow: React.FC<{ today: React.ReactNode }> = ({ today }) => {
   const { user } = useAuth();
   const role = user?.role || 'EMPLOYEE';
   const readOnly = isReadOnlyRole(role);
-  const isHr = canWriteMaster(role);
+  const isHr = ATT_HR.includes(role);
   const [mine, setMine] = useState<AttRequest[]>([]);
   const [approvals, setApprovals] = useState<AttRequest[]>([]);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -136,7 +138,7 @@ export const AttendanceWorkflow: React.FC<{ today: React.ReactNode }> = ({ today
     ['requests', 'My requests', !readOnly],
     ['approvals', `Approvals (${approvals.length})`, approvals.length > 0 || role === 'MANAGER' || isHr],
     ['summary', 'Month summary', true],
-    ['tools', 'HR tools', ATT_ADMIN.includes(role) || role === 'AUDITORS'],
+    ['tools', 'HR tools', ATT_TOOLS.includes(role)],
   ];
 
   const shown = tabs.filter(([, , s]) => s);
@@ -275,7 +277,7 @@ const MonthSummary: React.FC<{ canFinalise: boolean; flash: (t: string, ok?: boo
 };
 
 const HrTools: React.FC<{ role: string; flash: (t: string, ok?: boolean) => void }> = ({ role, flash }) => {
-  const canEdit = canWriteMaster(role) || role === 'ADMIN_2';
+  const canEdit = ATT_ADMIN.includes(role);
   const isDeviceAdmin = DEVICE_ADMIN.includes(role);
   const [locks, setLocks] = useState<any[]>([]);
   const [devices, setDevices] = useState<any[]>([]);
@@ -320,7 +322,7 @@ const HrTools: React.FC<{ role: string; flash: (t: string, ok?: boolean) => void
         ))}
       </section>
 
-      {canWriteMaster(role) && (
+      {ATT_HR.includes(role) && (
         <section className="border border-slate-200 rounded-xl p-4 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h4 className="font-bold text-slate-900">Bulk attendance upload</h4>

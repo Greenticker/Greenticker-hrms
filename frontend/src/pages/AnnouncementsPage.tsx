@@ -14,6 +14,7 @@ import {
   Trash2,
   Vote,
 } from 'lucide-react';
+import { moduleRoles } from '../utils/access';
 
 export const AnnouncementsPage: React.FC = () => {
   const { user } = useAuth();
@@ -138,7 +139,7 @@ export const AnnouncementsPage: React.FC = () => {
           </p>
         </div>
 
-        {(user?.role === 'ADMIN' || user?.role === 'HR') && (
+        {moduleRoles('announcements', ['ADMIN', 'HR'], 'write').includes(user?.role || '') && (
           <button
             onClick={() => setIsComposeOpen(true)}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-primary hover:bg-primary-hover text-white font-semibold text-xs shadow-sm transition-all border border-accent cursor-pointer"

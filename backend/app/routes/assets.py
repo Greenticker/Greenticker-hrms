@@ -22,11 +22,16 @@ from app.utils.workflow import (
     actor_name, add_payroll_input, employee_name, is_in_team, manager_of, my_employee_id, notify_employee, notify_roles,
     payroll_month_locked,
 )
+from app.auth.module_access import module_guard
+from app.auth.role_sets import module_roles
 
 router = APIRouter()
+require_role = module_guard("asset")  # role lists here follow the module's settings in Admin > Roles
 
-ASSET_ADMIN = ("ADMIN", "ADMIN_1", "ADMIN_2", "SUPER_ADMIN", "IT")
-READ_ALL = ASSET_ADMIN + ("HR", "FINANCE", "ACCOUNTS", "AUDITORS")
+ASSET_ADMIN = module_roles("asset", ("ADMIN", "ADMIN_1", "ADMIN_2", "SUPER_ADMIN", "IT"), mode="write")
+READ_ALL = module_roles("asset", ASSET_ADMIN + ("HR", "FINANCE", "ACCOUNTS", "AUDITORS"), mode="read")
+# Finance approves recoveries and write-offs that someone else requested: a setting never adds approvers
+FIN_APPROVER = module_roles("asset", ("FINANCE",), mode="write", grant=False)
 # Who may record a new asset into stock. HR can add assets, but issuing, returns,
 # transfers, recoveries and write-offs stay with ASSET_ADMIN (maker-checker).
 ASSET_CREATORS = ASSET_ADMIN + ("HR",)
@@ -94,9 +99,9 @@ def _view(a: dict, user: dict) -> dict:
             "canAcknowledge": a.get("employeeId") == me and a.get("ackStatus") == "PENDING",
             "canIssue": user.get("role") in ASSET_ADMIN and a.get("status") == "IN_STOCK"
                         and (a.get("recordedByUserId") != user["_id"] or user.get("role") in SELF_ISSUE_ROLES),
-            "canApproveRecovery": rec.get("status") == "PENDING_FINANCE" and user.get("role") == "FINANCE" and rec.get("requestedByUserId") != user["_id"]
+            "canApproveRecovery": rec.get("status") == "PENDING_FINANCE" and user.get("role") in FIN_APPROVER and rec.get("requestedByUserId") != user["_id"]
                                   and a.get("employeeId") != me,
-            "canApproveWriteOff": wo.get("status") == "PENDING_FINANCE" and user.get("role") == "FINANCE" and wo.get("requestedByUserId") != user["_id"]}
+            "canApproveWriteOff": wo.get("status") == "PENDING_FINANCE" and user.get("role") in FIN_APPROVER and wo.get("requestedByUserId") != user["_id"]}
 
 
 # ------------------------------------------------------------------ master
@@ -115,7 +120,7 @@ async def list_assets(employeeId: Optional[str] = None, status: Optional[str] = 
 
 
 @router.get("/assets/register")
-async def register(user: dict = Depends(require_role(*READ_ALL))):
+async def register(user: dict = Depends(require_role(READ_ALL))):
     rows = [_norm(a) for a in modules_store.assets.values()]
     summary: dict = {}
     for a in rows:
@@ -177,7 +182,7 @@ def save_asset(user: dict, fields: dict) -> dict:
 
 
 @router.post("/assets")
-async def create_asset(request: Request, user: dict = Depends(require_role(*ASSET_CREATORS))):
+async def create_asset(request: Request, user: dict = Depends(require_role(ASSET_CREATORS))):
     a = save_asset(user, check_asset(await read_body(request)))
     return JSONResponse({"asset": _view(a, user)}, status_code=201)
 
@@ -303,7 +308,7 @@ def apply_issue(user: dict, f: dict, note: Optional[str] = None) -> dict:
 
 
 @router.post("/assets/{asset_id}/issue")
-async def issue_asset(asset_id: str, request: Request, user: dict = Depends(require_role(*ASSET_ADMIN))):
+async def issue_asset(asset_id: str, request: Request, user: dict = Depends(require_role(ASSET_ADMIN))):
     b = await read_body(request)
     f = check_issue(user, _asset(asset_id), b.get("employeeId"), b.get("requestId"), b.get("condition"))
     return {"asset": _view(apply_issue(user, f, js_str(b.get("note") or "").strip()[:300]), user)}
@@ -328,7 +333,7 @@ async def acknowledge(asset_id: str, request: Request, user: dict = Depends(requ
 
 @router.put("/assets/{asset_id}/return")
 @router.post("/assets/{asset_id}/return")
-async def return_asset(asset_id: str, request: Request, user: dict = Depends(require_role(*ASSET_ADMIN))):
+async def return_asset(asset_id: str, request: Request, user: dict = Depends(require_role(ASSET_ADMIN))):
     a = _asset(asset_id)
     if a["status"] not in ("ALLOCATED", "REPORTED_DAMAGED"):
         raise ApiError(409, "Only issued assets can be returned.")
@@ -345,7 +350,7 @@ async def return_asset(asset_id: str, request: Request, user: dict = Depends(req
 
 
 @router.post("/assets/{asset_id}/transfer")
-async def transfer_asset(asset_id: str, request: Request, user: dict = Depends(require_role(*ASSET_ADMIN))):
+async def transfer_asset(asset_id: str, request: Request, user: dict = Depends(require_role(ASSET_ADMIN))):
     a = _asset(asset_id)
     to = (await read_body(request)).get("toEmployeeId")
     if to not in db_store.employees:
@@ -383,7 +388,7 @@ async def report_issue(asset_id: str, request: Request, user: dict = Depends(req
 
 
 @router.post("/assets/{asset_id}/recovery")
-async def propose_recovery(asset_id: str, request: Request, user: dict = Depends(require_role(*ASSET_ADMIN))):
+async def propose_recovery(asset_id: str, request: Request, user: dict = Depends(require_role(ASSET_ADMIN))):
     a = _asset(asset_id)
     if not a.get("employeeId"):
         raise ApiError(400, "This asset is not with an employee.")
@@ -406,7 +411,7 @@ async def propose_recovery(asset_id: str, request: Request, user: dict = Depends
 
 
 @router.post("/assets/{asset_id}/recovery/decide")
-async def decide_recovery(asset_id: str, request: Request, user: dict = Depends(require_role("FINANCE"))):
+async def decide_recovery(asset_id: str, request: Request, user: dict = Depends(require_role(FIN_APPROVER))):
     a = _asset(asset_id)
     rec = a.get("recovery") or {}
     if rec.get("status") != "PENDING_FINANCE":
@@ -431,7 +436,7 @@ async def decide_recovery(asset_id: str, request: Request, user: dict = Depends(
 
 
 @router.post("/assets/{asset_id}/write-off")
-async def request_write_off(asset_id: str, request: Request, user: dict = Depends(require_role(*ASSET_ADMIN))):
+async def request_write_off(asset_id: str, request: Request, user: dict = Depends(require_role(ASSET_ADMIN))):
     a = _asset(asset_id)
     if a["status"] in ("WRITTEN_OFF", "DISPOSED"):
         raise ApiError(409, "Already written off.")
@@ -450,7 +455,7 @@ async def request_write_off(asset_id: str, request: Request, user: dict = Depend
 
 
 @router.post("/assets/{asset_id}/write-off/decide")
-async def decide_write_off(asset_id: str, request: Request, user: dict = Depends(require_role("FINANCE"))):
+async def decide_write_off(asset_id: str, request: Request, user: dict = Depends(require_role(FIN_APPROVER))):
     a = _asset(asset_id)
     wo = a.get("writeOff") or {}
     if wo.get("status") != "PENDING_FINANCE":

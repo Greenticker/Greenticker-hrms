@@ -13,14 +13,17 @@ from app.utils import income_tax, salary_arrear
 from app.utils.jsutil import today_str
 from app.utils.payroll_engine import fy_of
 from app.utils.salary_structure import compute_salary_structure
+from app.auth.module_access import module_guard
+from app.auth.role_sets import module_roles
 
 router = APIRouter()
+require_role = module_guard("payroll")  # role lists here follow the module's settings in Admin > Roles
 
 # Tax declaration section -> calculator input. 80C is declared as one total, so it goes on one line.
 DECLARED_TO_INPUT = {"80C": "ulip", "80CCD1B": "nps80CCD1B", "80D_SELF": "healthSelf", "80D_PARENTS": "healthParents",
                      "80E": "educationLoanInterest", "80EEA": "homeLoan80EEA", "80GG": "rentNoHra", "24B": "homeLoanInterest24b"}
 
-PAYROLL_ROLES = ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "HR", "FINANCE", "ACCOUNTS")
+PAYROLL_ROLES = module_roles("payroll", ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "HR", "FINANCE", "ACCOUNTS"), mode="read")
 
 
 def _target_employee(user: dict, employee_id: Optional[str]) -> dict:
@@ -124,13 +127,13 @@ async def income_tax_calculate(request: Request, _: dict = Depends(require_auth)
 # ---------------------------------------------------------------- arrears
 
 @router.get("/payroll/arrears/options")
-async def arrear_options(user: dict = Depends(require_role(*PAYROLL_ROLES))):
+async def arrear_options(user: dict = Depends(require_role(PAYROLL_ROLES))):
     return {"defaults": salary_arrear.default_inputs(), "employees": _employee_list(user),
             "maxMonths": salary_arrear.MAX_MONTHS, "maxComponents": salary_arrear.MAX_COMPONENTS}
 
 
 @router.get("/payroll/arrears/prefill")
-async def arrear_prefill(employeeId: Optional[str] = None, user: dict = Depends(require_role(*PAYROLL_ROLES))):
+async def arrear_prefill(employeeId: Optional[str] = None, user: dict = Depends(require_role(PAYROLL_ROLES))):
     """Current monthly components from the employee's CTC as the OLD salary; revised starts equal."""
     emp = _target_employee(user, employeeId)
     inputs = salary_arrear.default_inputs()
@@ -156,6 +159,6 @@ async def arrear_prefill(employeeId: Optional[str] = None, user: dict = Depends(
 
 
 @router.post("/payroll/arrears/calculate")
-async def arrear_calculate(request: Request, _: dict = Depends(require_role(*PAYROLL_ROLES))):
+async def arrear_calculate(request: Request, _: dict = Depends(require_role(PAYROLL_ROLES))):
     body = await read_body(request)
     return salary_arrear.compute(body.get("inputs") if isinstance(body.get("inputs"), dict) else body)

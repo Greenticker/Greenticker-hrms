@@ -19,9 +19,12 @@ from app.routes.common import audit, get_app_base_url, read_body
 from app.routes.recruitment import _can_read_pipeline, _is_recruiter, _job_or_404
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, now_iso
+from app.auth.module_access import module_guard
+from app.auth.role_sets import fixed
 
 router = APIRouter()
-CONNECT_ROLES = ("SUPER_ADMIN", "ADMIN")
+require_role = module_guard("recruitment")  # role lists here follow the module's settings in Admin > Roles
+CONNECT_ROLES = fixed("SUPER_ADMIN", "ADMIN")  # integration settings
 MAX_WEBHOOK_BYTES = 4 * 1024 * 1024
 
 
@@ -69,14 +72,14 @@ def _webhook_view(request: Request, webhook: dict) -> dict:
 
 
 @router.put("/job-portals/{portal}/connection")
-async def connect(portal: str, request: Request, user: dict = Depends(require_role(*CONNECT_ROLES))):
+async def connect(portal: str, request: Request, user: dict = Depends(require_role(CONNECT_ROLES))):
     conn, webhook = service.save_connection(user, portal, await read_body(request))
     audit(user, "JOB_PORTAL_SAVED", "RECRUITMENT", "PortalConnection", conn["_id"], {k: conn[k] for k in ("portal", "environment", "enabled", "boards")})
     return {"connection": service.connection_view(conn), "webhook": _webhook_view(request, webhook) if webhook else None}
 
 
 @router.post("/job-portals/{portal}/webhook")
-async def renew_webhook(portal: str, request: Request, user: dict = Depends(require_role(*CONNECT_ROLES))):
+async def renew_webhook(portal: str, request: Request, user: dict = Depends(require_role(CONNECT_ROLES))):
     webhook = service.renew_webhook(service.org_of(user), portal)
     audit(user, "JOB_PORTAL_WEBHOOK_RENEWED", "RECRUITMENT", "PortalConnection", portal, {})
     return {"webhook": _webhook_view(request, webhook)}
@@ -87,7 +90,7 @@ async def test_connection(portal: str, request: Request):
     """Asks the portal whether it accepts the credentials. Runs outside the data lock, so it signs the user in itself."""
     calls: list = []
     async with persistence.request_scope(writes=False):
-        user = require_role(*CONNECT_ROLES)(request)
+        user = require_role(CONNECT_ROLES)(request)
         conn = service.connection(service.org_of(user), portal)
         if not conn:
             raise ApiError(404, f"{adapter_class(portal).label} is not connected.")
@@ -110,7 +113,7 @@ async def test_connection(portal: str, request: Request):
 
 
 @router.delete("/job-portals/{portal}/connection")
-async def disconnect(portal: str, force: bool = False, user: dict = Depends(require_role(*CONNECT_ROLES))):
+async def disconnect(portal: str, force: bool = False, user: dict = Depends(require_role(CONNECT_ROLES))):
     service.disconnect(service.org_of(user), portal, force)
     audit(user, "JOB_PORTAL_DISCONNECTED", "RECRUITMENT", "PortalConnection", portal, {"force": force})
     return {"success": True}

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
-import { isReadOnlyRole } from '../utils/access';
+import { isReadOnlyRole, moduleRoles } from '../utils/access';
 import {
   Badge, btn, card, errMsg, fmtDate, GOOD, inputCls, Modal, Msg, MsgState, okMsg, openApiFile, PageHeader, PRIMARY, SECONDARY, Table, Tabs,
 } from '../components/common/ui';
@@ -21,7 +21,7 @@ export const HrRequestsPage: React.FC = () => {
   const role = user?.role || '';
   const tabs = useMemo(() => {
     const t: { id: Tab; label: string }[] = [{ id: 'mine', label: 'My tickets' }, { id: 'queue', label: 'My team queue' }];
-    if (['SUPER_ADMIN', 'AUDITORS'].includes(role)) t.push({ id: 'all', label: 'All tickets' });
+    if (moduleRoles('ticketing', ['SUPER_ADMIN', 'AUDITORS']).includes(role)) t.push({ id: 'all', label: 'All tickets' });
     if (role === 'SUPER_ADMIN') t.push({ id: 'settings', label: 'SLA & ICC' });
     return t;
   }, [role]);

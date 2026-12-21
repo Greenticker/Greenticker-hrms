@@ -29,11 +29,16 @@ from app.stores.db_store import db_store
 from app.stores.pms_store import pms_store, stamp
 from app.utils import pms_calc
 from app.utils.jsutil import now_iso, now_ms, rand_base36, today_str
+from app.auth.module_access import module_guard
+from app.auth.role_sets import module_roles
 
 router = APIRouter(prefix="/performance")
+require_role = module_guard("performance")  # role lists here follow the module's settings in Admin > Roles
 
 # Sheet 7_Roles: Management approves calibration (Super Admin, Admin and HR here)
 MANAGEMENT_ROLES = VIEW_ALL_ROLES
+# Finance approves the salary increments HR sends (a setting never adds approvers)
+INCREMENT_APPROVER = module_roles("payroll", ("FINANCE",), mode="write", grant=False)
 AUTO_ACCEPT_DAYS = 7
 PIP_DAYS = 90
 VISIBLE_TO_EMPLOYEE = ("PUBLISHED", "APPEAL", "CLOSED")
@@ -51,7 +56,7 @@ def _active_cycle() -> dict:
 
 def _rel(ap: dict, user: dict) -> dict:
     me = user.get("employeeId")
-    is_hr = user.get("role") == HR_ROLE
+    is_hr = user.get("role") in HR_ROLE
     return {
         "owner": bool(me) and ap["employeeId"] == me,
         "manager": (bool(me) and ap.get("managerId") == me) or (not ap.get("managerId") and is_hr),
@@ -226,7 +231,7 @@ async def calibration_list(user: dict = Depends(require_auth)):
 
 
 @router.post("/appraisals/calibration/lock")
-async def lock_calibration(user: dict = Depends(require_role(*MANAGEMENT_ROLES))):
+async def lock_calibration(user: dict = Depends(require_role(MANAGEMENT_ROLES))):
     cycle = _active_cycle()
     pending = [a for a in pms_store.pmsAppraisals.values() if a["cycleId"] == cycle["_id"] and a["status"] == "CALIBRATION"]
     if not pending:
@@ -341,7 +346,7 @@ async def mark_payroll_sent(request: Request, user: dict = Depends(require_role(
     if not sent:
         raise ApiError(400, "Nothing new to send. Only accepted (closed) ratings that have no increment pending go to payroll.")
     for u in db_store.users.values():
-        if u.get("role") == "FINANCE" and u.get("isActive", True) and u["_id"] != user["_id"]:
+        if u.get("role") in INCREMENT_APPROVER and u.get("isActive", True) and u["_id"] != user["_id"]:
             db_store.notifications.insert(0, {
                 "_id": f"notif_{now_ms()}_{rand_base36(5)}", "recipientUserId": u["_id"], "title": "Salary increments awaiting approval",
                 "message": f"{sent} appraisal increment(s) effective {effective} need payroll approval.",
@@ -369,7 +374,7 @@ async def list_increments(status: Optional[str] = None, user: dict = Depends(req
         raise ApiError(403, "Access denied.")
     rows = _increment_rows(status)
     for r in rows:
-        r["canApprove"] = (r["status"] == "PENDING_APPROVAL" and user.get("role") == "FINANCE"
+        r["canApprove"] = (r["status"] == "PENDING_APPROVAL" and user.get("role") in INCREMENT_APPROVER
                            and r.get("proposedByUserId") != user["_id"] and r["employeeId"] != user.get("employeeId"))
     return {"increments": rows}
 
@@ -379,7 +384,7 @@ async def approve_increments(request: Request, user: dict = Depends(require_auth
     """Payroll approver (Finance / Admin, never the HR user who proposed it) approves or rejects
     appraisal increments. Approved ones become salary revisions that payroll applies from the
     effective date."""
-    if user.get("role") != "FINANCE":
+    if user.get("role") not in INCREMENT_APPROVER:
         raise ApiError(403, "Only the payroll checker (Finance) can approve salary increments.")
     body = await read_body(request)
     decision = body.get("decision") or "APPROVED"
@@ -716,7 +721,7 @@ async def resolve_appeal(ap_id: str, request: Request, user: dict = Depends(requ
 
 def _pip_view(pip: dict, user: dict) -> dict:
     me = user.get("employeeId")
-    rel = {"owner": pip["employeeId"] == me, "manager": pip.get("managerId") == me, "hr": user.get("role") == HR_ROLE, "viewAll": _can_view_all(user)}
+    rel = {"owner": pip["employeeId"] == me, "manager": pip.get("managerId") == me, "hr": user.get("role") in HR_ROLE, "viewAll": _can_view_all(user)}
     if not any(rel.values()):
         raise ApiError(403, "You cannot view this improvement plan.")
     active = pip["status"] == "ACTIVE"
@@ -736,7 +741,7 @@ async def list_pips(employeeId: Optional[str] = None, user: dict = Depends(requi
         if _can_view_all(user) or pip["employeeId"] == me or pip.get("managerId") == me:
             out.append(_pip_view(pip, user))
     eligible = []
-    if user.get("role") == HR_ROLE and not employeeId:
+    if user.get("role") in HR_ROLE and not employeeId:
         cycle = pms_store.active_cycle()
         if cycle:
             has_pip = {p["appraisalId"] for p in pms_store.pmsPips.values()}
