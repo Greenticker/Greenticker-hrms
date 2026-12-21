@@ -156,25 +156,6 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* Zone 3: Actions (Notifications, Profile) */}
       <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-        {canSwitchView && (
-          <div className="hidden md:flex items-center p-1 bg-navy rounded-xl border border-white/20" role="group" aria-label="View">
-            {([['ROLE', getRoleLabel(user!.baseRole!)], ['EMPLOYEE', 'Employee']] as const).map(([v, label]) => {
-              const on = (v === 'EMPLOYEE') === inEmployeeView;
-              return (
-                <button
-                  key={v}
-                  type="button"
-                  disabled={isSwitching}
-                  aria-pressed={on}
-                  onClick={() => changeView(v)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer transition-colors ${on ? 'bg-white text-primary' : 'text-slate-200 hover:text-white'}`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        )}
         <button
           onClick={onOpenNotifications}
           className="relative p-2 text-slate-200 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
@@ -232,16 +213,28 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
 
               {canSwitchView && (
-                <div className="px-4 py-3 border-b border-slate-100 md:hidden">
-                  <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">View</p>
-                  <button
-                    type="button"
-                    disabled={isSwitching}
-                    onClick={() => changeView(inEmployeeView ? 'ROLE' : 'EMPLOYEE')}
-                    className="w-full text-left px-3 py-2 rounded-lg text-xs font-semibold text-primary bg-primary-subtle hover:bg-primary-subtle/70 cursor-pointer"
-                  >
-                    {inEmployeeView ? `Switch to ${getRoleLabel(user!.baseRole!)} view` : 'Switch to Employee view'}
-                  </button>
+                <div className="px-4 py-3 border-b border-slate-100">
+                  <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">Switch view</p>
+                  <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-xl" role="group" aria-label="View">
+                    {([['ROLE', getRoleLabel(user!.baseRole!)], ['EMPLOYEE', 'Employee']] as const).map(([v, label]) => {
+                      const on = (v === 'EMPLOYEE') === inEmployeeView;
+                      return (
+                        <button
+                          key={v}
+                          type="button"
+                          disabled={isSwitching}
+                          aria-pressed={on}
+                          onClick={() => changeView(v)}
+                          className={`px-3 py-2 rounded-lg text-xs font-bold cursor-pointer transition-colors ${on ? 'bg-white text-primary shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-slate-500">
+                    {inEmployeeView ? 'You see only your own records, as an employee.' : `You are working as ${getRoleLabel(user!.baseRole!)}.`}
+                  </p>
                 </div>
               )}
 
