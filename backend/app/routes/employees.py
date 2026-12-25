@@ -24,7 +24,7 @@ from app.auth.employee_access import (
 from app.auth.module_access import can_write
 from app.auth.security import require_auth, require_role
 from app.errors import ApiError
-from app.routes.common import EMAIL_RE, audit, issue_invite, read_body, unusable_password_hash
+from app.routes.common import DOCUMENTS, EMAIL_RE, audit, issue_invite, read_body, read_fields_and_files, save_upload, stored_file_response, unusable_password_hash
 from app.routes.onboarding import ensure_onboarding_submission
 from app.stores.db_store import db_store
 from app.utils.jsutil import add_months_date, is_finite_number, js_str, now_iso, num, today_str, truthy
@@ -57,12 +57,18 @@ REQUIRED_FIELDS = {
 # copied to the record when HR approves it (see onboarding.verify_submission).
 IDENTITY_FIELDS = ("panNumber", "aadhaarNumber")
 
-SELF_EDITABLE_FIELDS = ("personalEmail", "phone", "alternatePhone", "bio", "currentAddress", "emergencyContact")
+SELF_EDITABLE_FIELDS = ("personalEmail", "phone", "alternatePhone", "bio", "emergencyContact")
+# Name, date of birth and addresses: the employee asks HR with a proof document; HR verifies and applies it
+# (POST /employees/{id}/personal-change). HR edits them directly on other people's records.
+PERSONAL_CHANGE_FIELDS = ("firstName", "middleName", "lastName", "dob", "currentAddress", "permanentAddress")
+PERSONAL_CHANGE_LABELS = {"firstName": "First name", "middleName": "Middle name", "lastName": "Last name", "dob": "Date of birth",
+                          "currentAddress": "Current address", "permanentAddress": "Permanent address"}
+PROOF_EXTENSIONS = (".pdf", ".jpg", ".jpeg", ".png")
 
 # Fields HR / admins may change through PUT /employees/{id}. Login e-mail, employee code and
 # status have their own flows (status: PATCH /status, exits: F&F).
 MASTER_EDITABLE_FIELDS = SELF_EDITABLE_FIELDS + (
-    "firstName", "middleName", "lastName", "gender", "dob", "bloodGroup", "permanentAddress",
+    "currentAddress", "firstName", "middleName", "lastName", "gender", "dob", "bloodGroup", "permanentAddress",
     "department", "subdepartment", "designation", "grade", "reportingManagerId", "joiningDate",
     "employmentType", "probationMonths", "probationEndDate", "shift", "location", "annualSalary",
     "extension", "panNumber", "aadhaarNumber", "uanNumber", "esiNumber",
@@ -489,6 +495,8 @@ async def get_employee(emp_id: str, user: dict = Depends(require_auth)):
         # maker-checker: the person who raised the bank change cannot verify it
         "canReviewBankChange": bool(pending) and pending.get("status") == "PENDING" and master_other
         and pending.get("requestedByUserId") != user["_id"],
+        "canReviewPersonalChange": (emp.get("pendingPersonalChange") or {}).get("status") == "PENDING" and master_other
+        and (emp.get("pendingPersonalChange") or {}).get("requestedByUserId") != user["_id"],
     }
 
 
@@ -559,6 +567,9 @@ async def update_employee(emp_id: str, request: Request, user: dict = Depends(re
     if rejected and is_self and can_write_master(user):
         raise ApiError(403, SELF_CHANGE_DENIED)
     if rejected and not is_master:
+        personal = [PERSONAL_CHANGE_LABELS[k] for k in rejected if k in PERSONAL_CHANGE_LABELS]
+        if personal and len(personal) == len(rejected):
+            raise ApiError(403, f"{', '.join(personal)}: raise a change request with a proof document; HR verifies it before it is updated.")
         raise ApiError(403, f"These fields can only be changed by HR: {', '.join(rejected)}.")
 
     incoming = {k: v for k, v in updates.items() if k in editable}
@@ -853,4 +864,142 @@ async def review_bank_change(emp_id: str, request: Request, user: dict = Depends
         "employeeCode": emp.get("employeeCode"), "requestedBy": pending.get("requestedByName"), "comment": comment,
         "changes": changes,
     })
+    return {"success": True, "employee": present_employee(user, db_store.get_employee_by_id(emp_id))}
+
+
+# ------------------------------------------------------------------ personal details change (with proof)
+
+def _clean_personal_change(emp: dict, raw: dict) -> dict:
+    """The requested values that differ from the record, validated."""
+    out, errors = {}, []
+    for key in PERSONAL_CHANGE_FIELDS:
+        if key not in raw:
+            continue
+        val = raw[key]
+        if key in ("currentAddress", "permanentAddress"):
+            if not isinstance(val, dict):
+                errors.append(f"{PERSONAL_CHANGE_LABELS[key]} must be an address.")
+                continue
+            val = {k: _text(val.get(k)) for k in ("line", "city", "state", "postalCode", "country") if _text(val.get(k))}
+            if not val.get("line") or not val.get("city"):
+                errors.append(f"{PERSONAL_CHANGE_LABELS[key]}: house / street and city are required.")
+                continue
+            if val.get("postalCode") and not re.fullmatch(r"\d{6}", val["postalCode"]):
+                errors.append(f"{PERSONAL_CHANGE_LABELS[key]}: PIN code must be 6 digits.")
+                continue
+        elif key == "dob":
+            try:
+                d = date.fromisoformat(_text(val)[:10])
+            except ValueError:
+                errors.append("Date of birth must be a valid date.")
+                continue
+            age = (date.fromisoformat(today_str()) - d).days / 365.25
+            if not 18 <= age <= 80:
+                errors.append("Date of birth must make the employee between 18 and 80 years old.")
+                continue
+            val = d.isoformat()
+        else:
+            val = _text(val)
+            if key != "middleName" and not val:
+                errors.append(f"{PERSONAL_CHANGE_LABELS[key]} cannot be empty.")
+                continue
+        if (emp.get(key) or ("" if key == "middleName" else None)) != val:
+            out[key] = val
+    if errors:
+        raise ApiError(400, errors[0] if len(errors) == 1 else "Please fix the highlighted fields.", errors=errors)
+    return out
+
+
+@router.post("/employees/{emp_id}/personal-change")
+async def request_personal_change(emp_id: str, request: Request, user: dict = Depends(require_auth)):
+    """The employee asks to change their name, date of birth or address, with a proof document
+    (e.g. Aadhaar, passport, rent agreement, utility bill). Nothing changes until HR verifies it."""
+    import json
+    emp = db_store.get_employee_by_id(emp_id)
+    if not emp:
+        raise ApiError(404, "Employee not found.")
+    if relation_to(user, emp) != "SELF":
+        raise ApiError(403, "You can only request changes to your own details. HR edits other employees' records directly.")
+    if (emp.get("pendingPersonalChange") or {}).get("status") == "PENDING":
+        raise ApiError(409, "You already have a change request waiting for HR. Wait for it to be verified or rejected.")
+    body, files = await read_fields_and_files(request)
+    try:
+        raw = json.loads(body.get("changes") or "{}") if isinstance(body.get("changes"), str) else (body.get("changes") or {})
+    except ValueError:
+        raise ApiError(400, "Changes could not be read.")
+    changes = _clean_personal_change(emp, raw if isinstance(raw, dict) else {})
+    if not changes:
+        raise ApiError(400, "Nothing to change: the new details are the same as your current ones.")
+    uploads = [f for f in (files.get("proof") or []) if f is not None and (f.filename or "")]
+    if not uploads:
+        raise ApiError(400, "Attach a proof document (PDF, JPG or PNG), e.g. Aadhaar, passport, rent agreement or utility bill.")
+    if len(uploads) > 3:
+        raise ApiError(400, "Attach at most 3 proof documents.")
+    proofs = []
+    for f in uploads:
+        ext = ("." + f.filename.rsplit(".", 1)[-1].lower()) if "." in f.filename else ""
+        if ext not in PROOF_EXTENSIONS:
+            raise ApiError(400, f"{f.filename}: proof must be a PDF, JPG or PNG file.")
+        saved = await save_upload(f, DOCUMENTS, lower_ext=True)
+        proofs.append({"fileName": f.filename, "storedFileName": saved["storedFileName"]})
+    reason = _text(body.get("reason"))[:500]
+    pending = {"status": "PENDING", "changes": changes, "previous": {k: emp.get(k) for k in changes}, "proofs": proofs,
+               "reason": reason or None, "requestedByUserId": user["_id"],
+               "requestedByName": f"{user.get('firstName')} {user.get('lastName')}", "requestedAt": now_iso()}
+    db_store.update_employee(emp_id, {"pendingPersonalChange": pending})
+    labels = ", ".join(PERSONAL_CHANGE_LABELS[k] for k in changes)
+    _notify(_hr_user_ids(exclude=(user["_id"],)), "Personal details change to verify",
+            f"{emp.get('firstName')} {emp.get('lastName')} ({emp.get('employeeCode')}) asked to change {labels}, with proof attached.")
+    audit(user, "PERSONAL_CHANGE_REQUESTED", "EMPLOYEE", "Employee", emp_id,
+          {"employeeCode": emp.get("employeeCode"), "fields": list(changes), "proofs": [p["fileName"] for p in proofs]})
+    return {"success": True, "message": f"Request sent to HR ({labels}). Your record changes once HR verifies the proof.",
+            "employee": present_employee(user, db_store.get_employee_by_id(emp_id))}
+
+
+@router.get("/employees/{emp_id}/personal-change/proof/{index}")
+async def personal_change_proof(emp_id: str, index: int, user: dict = Depends(require_auth)):
+    emp = db_store.get_employee_by_id(emp_id)
+    if not emp:
+        raise ApiError(404, "Employee not found.")
+    if relation_to(user, emp) != "SELF" and not can_write_master(user):
+        raise ApiError(403, "Access denied.")
+    proofs = (emp.get("pendingPersonalChange") or {}).get("proofs") or []
+    if not 0 <= index < len(proofs):
+        raise ApiError(404, "Proof document not found.")
+    resp = await stored_file_response(DOCUMENTS, proofs[index]["storedFileName"], proofs[index]["fileName"], inline=True)
+    if not resp:
+        raise ApiError(404, "The proof file is missing on the server.")
+    return resp
+
+
+@router.post("/employees/{emp_id}/personal-change/review")
+async def review_personal_change(emp_id: str, request: Request, user: dict = Depends(require_master_write)):
+    emp = db_store.get_employee_by_id(emp_id)
+    if not emp:
+        raise ApiError(404, "Employee not found.")
+    pending = emp.get("pendingPersonalChange") or {}
+    if pending.get("status") != "PENDING":
+        raise ApiError(400, "There is no change request waiting for verification.")
+    if relation_to(user, emp) == "SELF" or pending.get("requestedByUserId") == user["_id"]:
+        raise ApiError(403, "Maker-checker: another HR user must verify your own change request.")
+    b = await read_body(request)
+    decision, comment = b.get("decision"), _text(b.get("comment")) or None
+    if decision not in ("APPROVED", "REJECTED"):
+        raise ApiError(400, "Decision must be APPROVED or REJECTED.")
+    if decision == "REJECTED" and not comment:
+        raise ApiError(400, "Give a reason for rejecting the request.")
+    reviewed = {**pending, "status": decision, "reviewedByUserId": user["_id"],
+                "reviewedByName": f"{user.get('firstName')} {user.get('lastName')}", "reviewedAt": now_iso(), "reviewComment": comment}
+    updates = {"pendingPersonalChange": None, "personalChangeHistory": list(emp.get("personalChangeHistory") or []) + [reviewed]}
+    changes = []
+    if decision == "APPROVED":
+        for key, new in pending.get("changes", {}).items():
+            changes.extend(_flat_changes(key, emp.get(key), new))
+            updates[key] = new
+    db_store.update_employee(emp_id, updates)
+    if emp.get("userId"):
+        _notify([emp["userId"]], f"Personal details change {decision.lower()}",
+                "HR verified your proof and updated your details." if decision == "APPROVED" else f"HR rejected your change request: {comment}")
+    audit(user, f"PERSONAL_CHANGE_{decision}", "EMPLOYEE", "Employee", emp_id,
+          {"employeeCode": emp.get("employeeCode"), "requestedBy": pending.get("requestedByName"), "comment": comment, "changes": changes})
     return {"success": True, "employee": present_employee(user, db_store.get_employee_by_id(emp_id))}

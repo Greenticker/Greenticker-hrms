@@ -173,6 +173,8 @@ export interface SalaryStructureDef {
 }
 
 export interface RegimeTax {
+  /** Total minus the exact figure: rounding to the nearest 10 */
+  roundOff?: number;
   standardDeduction: number;
   lines: { label: string; amount: number }[];
   taxable: number;
@@ -231,6 +233,41 @@ export async function downloadFile(path: string, fallbackName: string): Promise<
   URL.revokeObjectURL(url);
 }
 
+type TaxDeductionRow = { section: string; label: string; declared: number; deductible: number; detail?: string };
+
+/** GET /payroll/income-tax-preview/:id - one employee's income tax working for a financial year. */
+export interface IncomeTaxPreview {
+  employee: { _id: string; name: string; employeeCode: string; pan: string; age: number | null; ageCategory: string };
+  fy: string;
+  regime: 'OLD' | 'NEW';
+  months: { month: string; label: string; source: 'CURRENT' | 'PROJECTED' }[];
+  previousEmployerGross: number;
+  components: { code: string; name: string; values: Record<string, number>; notes?: Record<string, string>; total: number }[];
+  totalEarnings: { total: number; values: Record<string, number> };
+  salaries: { received: number; employerContributionAboveCap: number; retirementContributions: number; cap: number; total: number };
+  exemptions: { section: string; label: string; amount: number; detail?: string }[];
+  exemptionsTotal: number;
+  section19: { section: string; label: string; amount: number; details?: { label: string; amount: number }[] }[];
+  section19Total: number;
+  taxableSalaries: number;
+  otherHeads: { label: string; amount: number }[];
+  grossAllHeads: number;
+  deductions80C: { rows: TaxDeductionRow[]; total: number; limit: number; allowed: boolean };
+  otherDeductions: { rows: TaxDeductionRow[]; total: number };
+  totalTaxable: number;
+  netTaxable: number;
+  slabHeading: string;
+  tax: {
+    slabs: { label: string; amount: number }[]; grossTax: number; rebate: number; taxAfterRebate: number;
+    surchargeRate: number; surchargeLabel: string; surcharge: number; marginalRelief: number;
+    cess: number; cessLabel: string; surchargeAndCess: number; total: number; rounded: number;
+  };
+  cumulative: {
+    paidThisEmployer: number; previousEmployerTds: number; paid: number; remaining: number; excess: number;
+    monthsLeft: number; byMonth: { label: string; amount: number }[];
+  };
+}
+
 export const payrollService = {
   myPayslips: () => request<{ payslips: PayslipFull[] }>('/payroll/payslips'),
   payslipsFor: (month: string) => request<{ payslips: PayslipFull[] }>(`/payroll/payslips?month=${month}`),
@@ -280,12 +317,8 @@ export const payrollService = {
   settings: () => request<{ settings: any; defaults: any }>('/payroll/settings'),
   saveSettings: (data: any) => send('/payroll/settings', 'PUT', data),
   structures: () => request<{ structures: SalaryStructureDef[]; catalog?: { earnings: { code: string; name: string }[]; deductions: { code: string; name: string; statutory?: boolean }[] } }>('/payroll/structures'),
-  incomeTaxPreview: (employeeId: string) => request<{
-    employee: { _id: string; name: string; employeeCode: string; pan: string };
-    fy: string; regime: string; previousEmployerGross: number;
-    months: { month: string; label: string; source: 'CURRENT' | 'PROJECTED' }[];
-    components: { code: string; name: string; values: Record<string, number>; total: number }[];
-  }>(`/payroll/income-tax-preview/${employeeId}`),
+  incomeTaxPreview: (employeeId: string, fy?: string) =>
+    request<IncomeTaxPreview>(`/payroll/income-tax-preview/${employeeId}${fy ? `?fy=${encodeURIComponent(fy)}` : ''}`),
   saveStructure: (data: Partial<SalaryStructureDef>, id?: string) =>
     send<{ structure: SalaryStructureDef }>(id ? `/payroll/structures/${id}` : '/payroll/structures', id ? 'PUT' : 'POST', data),
   assignStructure: (id: string, data: { employeeIds?: string[]; grades?: string[] }) => send(`/payroll/structures/${id}/assign`, 'PUT', data),

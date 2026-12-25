@@ -18,6 +18,8 @@ import { Department, Designation, Employee } from '../types/employee';
 import { EmployeeFormModal } from '../components/EmployeeFormModal';
 import { EmployeeFormValues } from '../components/EmployeeFormFields';
 import { DistributionBadges } from '../components/recruitment/DistributionBadges';
+import { JdStudio } from '../components/recruitment/JdStudio';
+import { JobDescription } from '../services/jdService';
 import { canRead, canWrite, canWriteMaster, apiErrorMessages, isReadOnlyRole, moduleRoles } from '../utils/access';
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from '../utils/uploadLimits';
 import {
@@ -46,7 +48,7 @@ import {
 
 // ------------------------------------------------------------------ constants
 
-type Tab = 'requisitions' | 'candidates' | 'interviews' | 'approvals' | 'referrals';
+type Tab = 'requisitions' | 'candidates' | 'jds' | 'interviews' | 'approvals' | 'referrals';
 
 const STAGES: JobCandidate['stage'][] = [
   'APPLIED',
@@ -272,6 +274,7 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
   const tabs: { id: Tab; label: string; show: boolean }[] = [
     { id: 'requisitions', label: isManager ? 'Raise Requisition' : `Requisitions (${requisitions.length})`, show: seesRequisitions },
     { id: 'candidates', label: `Candidates (${candidates.length})`, show: seesCandidates },
+    { id: 'jds', label: 'JD & Screening', show: seesCandidates },
     { id: 'interviews', label: `My Interviews (${myInterviews.length})`, show: isManager || isRecruiter || myInterviews.length > 0 },
     { id: 'approvals', label: `Offer Approvals (${pendingOfferApprovals.length})`, show: isApprover },
     { id: 'referrals', label: isRecruiter ? `Referrals (${referrals.length})` : 'Refer', show: true },
@@ -798,6 +801,12 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
                 </span>
               )}
               <span>{c.experienceYears} yrs exp</span>
+              {c.jdMatch && (
+                <span title={`Scored against ${c.jdMatch.jdNumber} ${c.jdMatch.jdTitle} on ${c.jdMatch.at.slice(0, 10)}`}
+                  className={`px-1.5 rounded font-bold ${c.jdMatch.band === 'STRONG' ? 'bg-emerald-100 text-emerald-800' : c.jdMatch.band === 'GOOD' ? 'bg-sky-100 text-sky-800' : c.jdMatch.band === 'PARTIAL' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800'}`}>
+                  JD match {c.jdMatch.score}%
+                </span>
+              )}
               {c.currentCompany && <span>{c.currentCompany}</span>}
               {job?.hiringManagerName && <span>Hiring manager: {job.hiringManagerName}</span>}
             </p>
@@ -1125,6 +1134,28 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
             <div className="space-y-3">{filteredCandidates.map(renderCandidate)}</div>
           )}
         </div>
+      )}
+
+      {/* ---------------------------------------------------------- JD & screening */}
+      {tab === 'jds' && seesCandidates && (
+        <JdStudio
+          designations={designations}
+          candidates={candidates}
+          onScored={loadCandidates}
+          onUseForRequisition={canRaise ? (jd: JobDescription) => {
+            setErrors([]);
+            setReqForm({
+              ...emptyReq,
+              title: jd.title,
+              department: jd.department || user?.employee?.department || '',
+              description: jd.text,
+              experienceRequired: jd.experienceMax > jd.experienceMin ? `${jd.experienceMin}-${jd.experienceMax} years` : `${jd.experienceMin}+ years`,
+              skillsRequired: jd.content.skills.join(', '),
+              employmentType: ['FULL_TIME', 'PART_TIME', 'CONTRACT'].includes(jd.employmentType) ? jd.employmentType : 'FULL_TIME',
+              location: jd.location || '',
+            });
+          } : undefined}
+        />
       )}
 
       {/* ---------------------------------------------------------- my interviews */}

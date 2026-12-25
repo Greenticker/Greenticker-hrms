@@ -559,56 +559,32 @@ def _can_finance_decide(user: dict, c: dict) -> bool:
     return _claim_status(c) == "PENDING_FINANCE" and user.get("role") in CLAIM_APPROVER and c["employeeId"] != my_employee_id(user)
 
 
+def _can_resubmit(user: dict, c: dict) -> bool:
+    return _claim_status(c) == "REJECTED" and c["employeeId"] == my_employee_id(user)
+
+
 def _claim_view(c: dict, user: dict) -> dict:
-    return {**c, "status": _claim_status(c), "canManagerDecide": _can_manager_decide(user, c), "canFinanceDecide": _can_finance_decide(user, c)}
+    return {**c, "status": _claim_status(c), "canManagerDecide": _can_manager_decide(user, c), "canFinanceDecide": _can_finance_decide(user, c),
+            "canResubmit": _can_resubmit(user, c)}
 
 
-@router.get("/expenses")
-async def list_claims(scope: str = "auto", status: Optional[str] = None, employeeId: Optional[str] = None, category: Optional[str] = None,
-                      user: dict = Depends(require_auth)):
-    me = my_employee_id(user)
-    items = list(modules_store.expenseClaims.values())
-    if employeeId and employeeId != me and not (user.get("role") in CLAIM_READ_ALL or is_in_team(me, employeeId)):
-        raise ApiError(403, "Access denied: you can only see your own claims.")
-    if scope == "mine":
-        items = [c for c in items if c["employeeId"] == me]
-    elif scope == "approvals":
-        items = [c for c in items if _can_manager_decide(user, c) or _can_finance_decide(user, c)]
-    elif user.get("role") not in CLAIM_READ_ALL:
-        items = [c for c in items if c["employeeId"] == me or _can_manager_decide(user, c) or is_in_team(me, c["employeeId"])]
-    if employeeId:
-        items = [c for c in items if c["employeeId"] == employeeId]
-    if category:
-        items = [c for c in items if c.get("category") == category]
-    views = [_claim_view(c, user) for c in items]
-    if status and status != "ALL":
-        views = [c for c in views if c["status"] == status]
-    return {"claims": sorted(views, key=lambda c: c.get("submittedAt") or "", reverse=True), "limits": settings()["claimLimits"]}
+def _next_claim_number(year: str) -> str:
+    """CLM-<year>-<running number>: unique across all claims, counting up within the year."""
+    prefix = f"CLM-{year}-"
+    used = [int(n[len(prefix):]) for n in (c.get("claimNumber") or "" for c in modules_store.expenseClaims.values())
+            if n.startswith(prefix) and n[len(prefix):].isdigit()]
+    return f"{prefix}{max(used, default=0) + 1:04d}"
 
 
-@router.get("/expenses/{claim_id}")
-async def get_claim(claim_id: str, user: dict = Depends(require_auth)):
-    c = modules_store.expenseClaims.get(claim_id)
-    if not c:
-        raise ApiError(404, "Claim not found.")
-    me = my_employee_id(user)
-    if not (c["employeeId"] == me or user.get("role") in CLAIM_READ_ALL or is_in_team(me, c["employeeId"]) or c.get("approverId") == me):
-        raise ApiError(403, "Access denied.")
-    return {"claim": _claim_view(c, user)}
+def _ensure_claim_numbers() -> None:
+    """Number older claims that predate claim numbers, in the order they were submitted."""
+    for c in sorted((c for c in modules_store.expenseClaims.values() if not c.get("claimNumber")),
+                    key=lambda c: (c.get("submittedAt") or c.get("expenseDate") or "", c["_id"])):
+        c["claimNumber"] = _next_claim_number((c.get("submittedAt") or c.get("expenseDate") or today_str())[:4])
 
 
-@router.post("/expenses")
-async def submit_claim(request: Request, user: dict = Depends(require_auth)):
-    ctype = request.headers.get("content-type") or ""
-    if "multipart" in ctype:
-        b, files = await read_fields_and_files(request)
-        upload = (files.get("receipt") or [None])[0]
-    else:
-        b, upload = await read_body(request), None
-    me = my_employee_id(user)
-    if not me:
-        raise ApiError(400, "No employee record linked to your login.")
-    emp = db_store.employees[me]
+def _claim_fields(b: dict) -> tuple:
+    """Check a claim's fields (new or resubmitted); gives title, category, amount, expense date, bill number."""
     title = js_str(b.get("title") or "").strip()
     category = js_str(b.get("category") or "").strip().upper()
     bill = js_str(b.get("billNumber") or "").strip()
@@ -633,15 +609,85 @@ async def submit_claim(request: Request, user: dict = Depends(require_auth)):
         errors.append("Bill / invoice number is required.")
     if errors:
         raise ApiError(400, errors[0] if len(errors) == 1 else "Please fix the claim.", errors=errors)
-    dup = next((c for c in modules_store.expenseClaims.values() if bill and (c.get("billNumber") or "").lower() == bill.lower()
-                and _claim_status(c) != "REJECTED"), None)
+    return title, category, amount, exp_date, bill
+
+
+BILL_EXTENSIONS = (".pdf", ".jpg", ".jpeg", ".png")
+
+
+def _check_bill_file(upload) -> None:
+    """The bill / invoice itself must be attached (PDF or image), not only its number."""
+    if upload is None or not (upload.filename or ""):
+        raise ApiError(400, "Attach the bill / invoice (PDF, JPG or PNG). A claim cannot be submitted without it.")
+    name = upload.filename.lower()
+    if not name.endswith(BILL_EXTENSIONS):
+        raise ApiError(400, "The bill must be a PDF, JPG or PNG file.")
+
+
+def _duplicate_of(bill: str, exclude_id: Optional[str] = None) -> Optional[dict]:
+    return next((c for c in modules_store.expenseClaims.values() if bill and c["_id"] != exclude_id
+                 and (c.get("billNumber") or "").lower() == bill.lower() and _claim_status(c) != "REJECTED"), None)
+
+
+@router.get("/expenses")
+async def list_claims(scope: str = "auto", status: Optional[str] = None, employeeId: Optional[str] = None, category: Optional[str] = None,
+                      user: dict = Depends(require_auth)):
+    _ensure_claim_numbers()
+    me = my_employee_id(user)
+    items = list(modules_store.expenseClaims.values())
+    if employeeId and employeeId != me and not (user.get("role") in CLAIM_READ_ALL or is_in_team(me, employeeId)):
+        raise ApiError(403, "Access denied: you can only see your own claims.")
+    if scope == "mine":
+        items = [c for c in items if c["employeeId"] == me]
+    elif scope == "approvals":
+        items = [c for c in items if _can_manager_decide(user, c) or _can_finance_decide(user, c)]
+    elif user.get("role") not in CLAIM_READ_ALL:
+        items = [c for c in items if c["employeeId"] == me or _can_manager_decide(user, c) or is_in_team(me, c["employeeId"])]
+    if employeeId:
+        items = [c for c in items if c["employeeId"] == employeeId]
+    if category:
+        items = [c for c in items if c.get("category") == category]
+    views = [_claim_view(c, user) for c in items]
+    if status and status != "ALL":
+        views = [c for c in views if c["status"] == status]
+    return {"claims": sorted(views, key=lambda c: c.get("submittedAt") or "", reverse=True), "limits": settings()["claimLimits"]}
+
+
+@router.get("/expenses/{claim_id}")
+async def get_claim(claim_id: str, user: dict = Depends(require_auth)):
+    _ensure_claim_numbers()
+    c = modules_store.expenseClaims.get(claim_id)
+    if not c:
+        raise ApiError(404, "Claim not found.")
+    me = my_employee_id(user)
+    if not (c["employeeId"] == me or user.get("role") in CLAIM_READ_ALL or is_in_team(me, c["employeeId"]) or c.get("approverId") == me):
+        raise ApiError(403, "Access denied.")
+    return {"claim": _claim_view(c, user)}
+
+
+@router.post("/expenses")
+async def submit_claim(request: Request, user: dict = Depends(require_auth)):
+    ctype = request.headers.get("content-type") or ""
+    if "multipart" in ctype:
+        b, files = await read_fields_and_files(request)
+        upload = (files.get("receipt") or [None])[0]
+    else:
+        b, upload = await read_body(request), None
+    me = my_employee_id(user)
+    if not me:
+        raise ApiError(400, "No employee record linked to your login.")
+    emp = db_store.employees[me]
+    title, category, amount, exp_date, bill = _claim_fields(b)
+    _check_bill_file(upload)
+    _ensure_claim_numbers()
+    dup = _duplicate_of(bill)
     receipt = None
     if upload:
         saved = await save_upload(upload, DOCUMENTS)
         receipt = {"fileName": upload.filename, "fileUrl": f"/uploads/documents/{saved['storedFileName']}"}
     approver = manager_of(me)
     cid = _id("exp")
-    claim = {"_id": cid, "employeeId": me, "employeeName": employee_name(me), "employeeCode": emp.get("employeeCode"), "department": emp.get("department"),
+    claim = {"_id": cid, "claimNumber": _next_claim_number(today_str()[:4]), "employeeId": me, "employeeName": employee_name(me), "employeeCode": emp.get("employeeCode"), "department": emp.get("department"),
              "title": title, "category": category, "amount": round(amount, 2), "currency": "INR", "expenseDate": exp_date,
              "description": js_str(b.get("description") or ""), "billNumber": bill, "receipt": receipt, "receiptName": (receipt or {}).get("fileName"),
              "duplicateOf": dup["_id"] if dup else None, "duplicateFlag": f"Bill number {bill} already used in claim of {dup.get('employeeName')}" if dup else None,
@@ -652,9 +698,57 @@ async def submit_claim(request: Request, user: dict = Depends(require_auth)):
         notify_employee(approver, "Expense claim to approve", f"{claim['employeeName']}: {title} ₹{amount:,.0f}", "EXPENSES")
     else:
         notify_roles(FINANCE, "Expense claim to verify", f"{claim['employeeName']}: {title} ₹{amount:,.0f}", "EXPENSES", exclude_user_id=user["_id"])
-    audit(user, "EXPENSE_SUBMITTED", "EXPENSES", "ExpenseClaim", cid, {"amount": amount, "category": category, "billNumber": bill,
-                                                                      "duplicateOf": claim["duplicateOf"]})
+    audit(user, "EXPENSE_SUBMITTED", "EXPENSES", "ExpenseClaim", cid, {"claimNumber": claim["claimNumber"], "amount": amount, "category": category,
+                                                                      "billNumber": bill, "duplicateOf": claim["duplicateOf"]})
     return JSONResponse({"claim": _claim_view(claim, user), "warning": claim["duplicateFlag"]}, status_code=201)
+
+
+@router.put("/expenses/{claim_id}/resubmit")
+async def resubmit_claim(claim_id: str, request: Request, user: dict = Depends(require_auth)):
+    """The employee corrects a rejected claim and sends it again. It keeps its claim number and history
+    and starts the approval again from the manager."""
+    c = modules_store.expenseClaims.get(claim_id)
+    if not c:
+        raise ApiError(404, "Claim not found.")
+    if c["employeeId"] != my_employee_id(user):
+        raise ApiError(403, "Only the employee who made the claim can resubmit it.")
+    if _claim_status(c) != "REJECTED":
+        raise ApiError(409, "Only a rejected claim can be resubmitted.")
+    ctype = request.headers.get("content-type") or ""
+    if "multipart" in ctype:
+        b, files = await read_fields_and_files(request)
+        upload = (files.get("receipt") or [None])[0]
+    else:
+        b, upload = await read_body(request), None
+    title, category, amount, exp_date, bill = _claim_fields(b)
+    if upload is not None or not c.get("receipt"):
+        _check_bill_file(upload)
+    _ensure_claim_numbers()
+    note = js_str(b.get("note") or "").strip()
+    dup = _duplicate_of(bill, exclude_id=claim_id)
+    old = {k: c.get(k) for k in ("title", "category", "amount", "expenseDate", "billNumber", "description", "receiptName")}
+    if upload:
+        saved = await save_upload(upload, DOCUMENTS)
+        c["receipt"] = {"fileName": upload.filename, "fileUrl": f"/uploads/documents/{saved['storedFileName']}"}
+        c["receiptName"] = upload.filename
+    approver = manager_of(c["employeeId"])
+    c.update({"title": title, "category": category, "amount": round(amount, 2), "expenseDate": exp_date, "billNumber": bill,
+              "description": js_str((b.get("description") if "description" in b else c.get("description")) or ""),
+              "duplicateOf": dup["_id"] if dup else None,
+              "duplicateFlag": f"Bill number {bill} already used in claim of {dup.get('employeeName')}" if dup else None,
+              "status": "PENDING_MANAGER" if approver else "PENDING_FINANCE", "approverId": approver,
+              "resubmissionCount": int(c.get("resubmissionCount") or 0) + 1, "resubmittedAt": now_iso()})
+    for k in ("managerDecisionBy", "managerDecisionAt", "verifiedBy", "verifiedByUserId", "verifiedAt", "paymentMode", "payrollMonth"):
+        c.pop(k, None)
+    c.setdefault("history", []).append({"action": "RESUBMITTED", "by": actor_name(user), "at": now_iso(), "comment": note})
+    label = f"{c['claimNumber']} {c['employeeName']}: {title} ₹{amount:,.0f}"
+    if approver:
+        notify_employee(approver, "Resubmitted expense claim to approve", label, "EXPENSES")
+    else:
+        notify_roles(FINANCE, "Resubmitted expense claim to verify", label, "EXPENSES", exclude_user_id=user["_id"])
+    changes = [{"field": k, "oldValue": v, "newValue": c.get(k)} for k, v in old.items() if v != c.get(k)]
+    audit(user, "EXPENSE_RESUBMITTED", "EXPENSES", "ExpenseClaim", claim_id, {"claimNumber": c["claimNumber"], "changes": changes, "note": note})
+    return {"claim": _claim_view(c, user), "warning": c["duplicateFlag"]}
 
 
 @router.get("/expenses/{claim_id}/receipt")

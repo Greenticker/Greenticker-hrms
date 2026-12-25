@@ -5,6 +5,9 @@ import { onboardingQueueService } from '../services/onboardingQueueService';
 import { documentService } from '../services/documentService';
 import { modulesService } from '../services/modulesService';
 import { employeeService } from '../services/employeeService';
+import { attendanceService } from '../services/attendanceService';
+import { AttendanceRecord } from '../types/attendance';
+import { getCurrentGPSLocation } from '../utils/gps';
 
 import { Role } from '../types/auth';
 
@@ -128,10 +131,36 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
   const role: Role = user?.role || 'EMPLOYEE';
   const dashboardShortcuts = DASHBOARD_SHORTCUTS[role] ?? [];
 
-  // Real-time Employee Attendance state with dynamic overtime computation!
-  const [isCheckedIn, setIsCheckedIn] = useState(true);
-  const [checkInTime, setCheckInTime] = useState('08:45 AM');
-  const [workedMinutes, setWorkedMinutes] = useState(570); // 9h 30m
+  // Today's attendance, from the saved record, so a refresh shows the real punch state
+  const [todayRec, setTodayRec] = useState<AttendanceRecord | null>(null);
+  const [clocking, setClocking] = useState(false);
+  const [punchMsg, setPunchMsg] = useState<string | null>(null);
+  const [nowTick, setNowTick] = useState(Date.now());
+  const myEmpId = user?.employee?._id || user?.employeeId;
+  const loadToday = async () => {
+    if (!myEmpId) return;
+    try {
+      const today = new Date().toISOString().split('T')[0]; // same (UTC) date the server files punches under
+      const res = await attendanceService.getAttendance({ date: today });
+      setTodayRec(res.records.find((r) => r.employeeId === myEmpId && r.date === today) || null);
+    } catch (err) {
+      console.error('Failed to load today\'s attendance:', err);
+    }
+  };
+  useEffect(() => { if (role === 'EMPLOYEE') loadToday(); }, [role, myEmpId]);
+  useEffect(() => {
+    const t = window.setInterval(() => setNowTick(Date.now()), 60000);
+    return () => window.clearInterval(t);
+  }, []);
+  const isCheckedIn = !!(todayRec?.checkInTime && !todayRec?.checkOutTime);
+  const isCheckedOut = !!todayRec?.checkOutTime;
+  const minutesSince = (hhmm?: string) => {
+    const m = /^(\d{1,2}):(\d{2})/.exec(hhmm || '');
+    if (!m) return 0;
+    const now = new Date(nowTick);
+    return Math.max(0, now.getHours() * 60 + now.getMinutes() - (Number(m[1]) * 60 + Number(m[2])));
+  };
+  const workedMinutes = isCheckedOut ? todayRec?.totalMinutesWorked || 0 : isCheckedIn ? minutesSince(todayRec?.checkInTime) : 0;
 
   // Upcoming Holiday state dynamically populated from company holiday schedule
   const [upcomingHoliday, setUpcomingHoliday] = useState<{
@@ -326,20 +355,25 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
 
   // Shift rule: 8h shift including break. Up to 10h = no extra pay.
   // Day shift: >10h = +0.5 day, >14h = +1 day (night shift pays +1 / +1.5 days).
-  const extraDayCredit =
-    workedMinutes <= 10 * 60 ? 0 : workedMinutes <= 14 * 60 ? 0.5 : 1;
+  const extraDayCredit = isCheckedOut
+    ? todayRec?.extraDayCredit || 0
+    : workedMinutes <= 10 * 60 ? 0 : workedMinutes <= 14 * 60 ? 0.5 : 1;
 
-  const handleCheckInToggle = () => {
-    if (isCheckedIn) {
-      setIsCheckedIn(false);
-    } else {
-      setIsCheckedIn(true);
-      const nowStr = new Date().toLocaleTimeString([], {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      });
-      setCheckInTime(nowStr);
+  // Punch in or out through the attendance API (GPS required, as on the Attendance page)
+  const handleCheckInToggle = async () => {
+    if (isCheckedOut || clocking) return;
+    setClocking(true);
+    setPunchMsg(null);
+    try {
+      const location = await getCurrentGPSLocation();
+      const res = isCheckedIn ? await attendanceService.checkOut({ location }) : await attendanceService.checkIn({ location });
+      if (res.success) setTodayRec(res.record);
+      setPunchMsg(res.message || null);
+      await loadToday();
+    } catch (err: unknown) {
+      setPunchMsg(err instanceof Error ? err.message : 'Could not record your attendance. Please try again.');
+    } finally {
+      setClocking(false);
     }
   };
 
@@ -1522,13 +1556,24 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
 
                 <button
                   onClick={handleCheckInToggle}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                    isCheckedIn
-                      ? 'bg-rose-600 hover:bg-rose-700 text-white'
-                      : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  disabled={clocking || isCheckedOut}
+                  title={isCheckedOut ? 'You have checked out for today. Raise a regularization from Attendance to change it.' : undefined}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer disabled:cursor-not-allowed ${
+                    isCheckedOut
+                      ? 'bg-slate-200 text-slate-500'
+                      : isCheckedIn
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white disabled:opacity-60'
+                      : 'bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-60'
                   }`}
                 >
-                  {isCheckedIn ? (
+                  {isCheckedOut ? (
+                    <>
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Checked out for today</span>
+                    </>
+                  ) : clocking ? (
+                    <span>Getting location…</span>
+                  ) : isCheckedIn ? (
                     <>
                       <LogOut className="w-3.5 h-3.5" />
                       <span>Check Out</span>
@@ -1543,19 +1588,20 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
               </div>
             </div>
 
+            {punchMsg && <p className="mt-3 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">{punchMsg}</p>}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-5">
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                 <span className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
                   Status
                 </span>
 
-                <p className="text-sm font-bold text-emerald-700 mt-1 flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500" />
-                  {isCheckedIn ? 'Checked In' : 'Checked Out'}
+                <p className={`text-sm font-bold mt-1 flex items-center gap-1.5 ${isCheckedIn ? 'text-emerald-700' : 'text-slate-700'}`}>
+                  <span className={`w-2 h-2 rounded-full ${isCheckedIn ? 'bg-emerald-500' : isCheckedOut ? 'bg-slate-500' : 'bg-slate-300'}`} />
+                  {isCheckedIn ? 'Checked In' : isCheckedOut ? 'Checked Out' : 'Not checked in'}
                 </p>
 
                 <p className="text-[11px] text-slate-400 mt-0.5">
-                  Punch: {checkInTime}
+                  {todayRec?.checkInTime ? `In ${todayRec.checkInTime}${todayRec.checkOutTime ? ` · Out ${todayRec.checkOutTime}` : ''}` : 'No punch today'}
                 </p>
               </div>
 

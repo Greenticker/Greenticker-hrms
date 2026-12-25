@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { FileText } from 'lucide-react';
 import { payrollService, DeclarationView } from '../../services/payrollService';
-import { Employee } from '../../types/employee';
 import { errMsg, fmtMoney, MsgState, okMsg } from '../common/ui';
-import { Btn, Check, DataTable, Empty, EmployeeSelect, Field, field, Message, Panel, Pill, useAsk } from './ui';
+import { Btn, Check, DataTable, Empty, field, Message, Panel, Pill, useAsk } from './ui';
 
 // ------------------------------------------------------------------ when employees can declare and upload
 
@@ -123,60 +122,3 @@ export const DeclarationsPanel: React.FC<{ canVerify: boolean }> = ({ canVerify 
 };
 
 // ------------------------------------------------------------------ income tax preview (annual, month-wise)
-
-const Dot: React.FC<{ actual: boolean }> = ({ actual }) => (
-  <span aria-hidden="true" className={`inline-block w-2 h-2 rounded-full mr-1.5 ${actual ? 'bg-primary' : 'border border-slate-400 bg-white'}`} />
-);
-
-export const ItPreviewPanel: React.FC<{ employees: Employee[] }> = ({ employees }) => {
-  const [empId, setEmpId] = useState('');
-  const [data, setData] = useState<any>(null);
-  const [msg, setMsg] = useState<MsgState>(null);
-  useEffect(() => {
-    let current = true;
-    setData(null);
-    setMsg(null);
-    if (empId) payrollService.incomeTaxPreview(empId).then((r) => current && setData(r)).catch((e) => current && setMsg(errMsg(e)));
-    return () => { current = false; };
-  }, [empId]);
-  const sticky = 'sticky left-0 bg-white';
-  return (
-    <div className="space-y-4">
-      <div className="max-w-sm"><Field label="Employee"><EmployeeSelect employees={employees} value={empId} onChange={setEmpId} /></Field></div>
-      <Message msg={msg} />
-      {!data && !msg && <Panel><Empty title={empId ? 'Loading…' : 'Choose an employee to see the year month by month'} /></Panel>}
-      {data && (
-        <Panel
-          title={`${data.employee.name}, FY ${data.fy}`}
-          subtitle={`${data.regime === 'OLD' ? 'Old' : 'New'} regime${data.employee?.pan ? `, PAN ${data.employee.pan}` : ''}`}
-          action={<span className="text-xs text-slate-600"><Dot actual />Paid <span className="ml-3"><Dot actual={false} />Projected</span></span>}
-          flush
-        >
-          {data.components.length ? (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs tabular-nums">
-                <thead>
-                  <tr className="text-slate-500">
-                    <th className="sticky left-0 bg-slate-50 text-left font-medium py-2.5 pl-5 pr-3">Component</th>
-                    <th className="bg-slate-50 text-right font-medium px-3">Year</th>
-                    {data.months.map((m: any) => <th key={m.month} className="bg-slate-50 text-right font-medium px-3 last:pr-5 whitespace-nowrap"><Dot actual={m.source === 'CURRENT'} />{m.label}</th>)}
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.components.map((c: any) => (
-                    <tr key={c.code} className="border-t border-slate-100 text-slate-700">
-                      <th scope="row" className={`${sticky} text-left font-medium text-slate-900 py-3 pl-5 pr-3 min-w-36`}>{c.name}</th>
-                      <td className="text-right px-3 font-semibold text-slate-900 whitespace-nowrap">{fmtMoney(c.total)}</td>
-                      {data.months.map((m: any) => <td key={m.month} className="text-right px-3 last:pr-5 whitespace-nowrap">{c.values[m.month] ? fmtMoney(c.values[m.month]) : '–'}</td>)}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : <Empty title="No salary breakup available" />}
-          {data.previousEmployerGross > 0 && <p className="px-5 py-3 border-t border-slate-100 text-xs text-slate-600">Previous employer gross this year: ₹{fmtMoney(data.previousEmployerGross)}</p>}
-        </Panel>
-      )}
-    </div>
-  );
-};

@@ -18,6 +18,7 @@ export interface EmployeeDetailResponse {
   canEditSalary?: boolean;
   canRequestBankChange?: boolean;
   canReviewBankChange?: boolean;
+  canReviewPersonalChange?: boolean;
 }
 
 export const employeeService = {

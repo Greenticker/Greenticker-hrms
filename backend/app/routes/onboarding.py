@@ -249,6 +249,16 @@ async def onboarding_step(request: Request, user: dict = Depends(require_auth)):
     sub = ensure_onboarding_submission(user, emp)
     key = ONBOARDING_STEP_KEYS.get(step)
 
+    # Once submitted, the form is locked: only sections HR sent back for correction can change. Later changes
+    # to name, date of birth or address go through a change request with proof (My Profile).
+    status = sub.get("status")
+    if status == "NEEDS_CORRECTION":
+        if key and ((sub.get("sectionReviews") or {}).get(key) or {}).get("status") != "NEEDS_CORRECTION":
+            raise ApiError(403, "Only the sections HR sent back for correction can be changed.")
+    elif status in ("SUBMITTED", "PENDING", "VERIFIED") or user.get("onboardingCompleted"):
+        raise ApiError(403, "Your onboarding has been submitted, so it can no longer be edited here. To change your name, "
+                            "date of birth or address, raise a change request with a proof document from My Profile.")
+
     next_step = min(ONBOARDING_TOTAL_STEPS, max(user.get("onboardingStep") or 0, step + 1))
     patch: dict = {"currentStep": next_step, "totalSteps": ONBOARDING_TOTAL_STEPS}
 

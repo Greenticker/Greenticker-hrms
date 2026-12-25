@@ -14,6 +14,8 @@ export const AdminConsole: React.FC<{ initial?: AdminTab; companySetup?: React.R
   const { user } = useAuth();
   const role = user?.role || '';
   const isSA = role === 'SUPER_ADMIN';
+  // The company owners (Super Admin, main Admin login) change system settings
+  const isOwner = isSA || role === 'ADMIN';
   const tabs = useMemo(() => {
     const t: { id: AdminTab; label: string }[] = [];
     if (USER_ADMINS.includes(role) || role === 'AUDITORS') t.push({ id: 'users', label: 'Users' });
@@ -36,19 +38,19 @@ export const AdminConsole: React.FC<{ initial?: AdminTab; companySetup?: React.R
   return (
     <div className="space-y-4">
       <Tabs tabs={tabs} value={tab} onChange={(t) => { setTab(t); setMsg(null); }} />
-      {!isSA && tab !== 'users' && tab !== 'roles' && <p className="text-xs text-slate-500">Only the Super Admin can change system settings; you have a read-only view.</p>}
+      {!isOwner && tab !== 'users' && tab !== 'roles' && <p className="text-xs text-slate-500">Only the Super Admin and the main Admin can change system settings; you have a read-only view.</p>}
       <Msg msg={msg} />
       {tab === 'users' && <Users setMsg={setMsg} canEdit={USER_ADMINS.includes(role)} isSA={isSA} />}
-      {tab === 'roles' && <Roles setMsg={setMsg} />}
-      {tab === 'security' && settings && <Security s={settings} canEdit={isSA} save={saveSection} />}
+      {tab === 'roles' && <Roles setMsg={setMsg} isOwner={isOwner} />}
+      {tab === 'security' && settings && <Security s={settings} canEdit={isOwner} save={saveSection} />}
       {tab === 'company' && settings && (
         <div className="space-y-4">
-          <Company s={settings.company} canEdit={isSA} save={(b) => saveSection('company', b)} />
+          <Company s={settings.company} canEdit={isOwner} save={(b) => saveSection('company', b)} />
           {companySetup}
         </div>
       )}
-      {tab === 'workflows' && settings && <Workflows s={settings.workflows} canEdit={isSA} save={(b) => saveSection('workflows', b)} />}
-      {tab === 'integrations' && settings && <Integrations s={settings.integrations} canEdit={isSA} save={(b) => saveSection('integrations', b)} setMsg={setMsg} />}
+      {tab === 'workflows' && settings && <Workflows s={settings.workflows} canEdit={isOwner} save={(b) => saveSection('workflows', b)} />}
+      {tab === 'integrations' && settings && <Integrations s={settings.integrations} canEdit={isOwner} save={(b) => saveSection('integrations', b)} setMsg={setMsg} />}
       {tab === 'conflicts' && <Conflicts setMsg={setMsg} />}
       {tab === 'backup' && <Backup setMsg={setMsg} />}
     </div>
@@ -116,7 +118,7 @@ const ACCESS_TONE: Record<Access, string> = {
 };
 
 /** Role permissions per module (Admin > Roles). The Super Admin and the admins change them; others see them. */
-const Roles: React.FC<SetMsg> = ({ setMsg }) => {
+const Roles: React.FC<SetMsg & { isOwner: boolean }> = ({ setMsg, isOwner }) => {
   const [data, setData] = useState<any>(null);
   const [busy, setBusy] = useState('');
   const load = () => api.get<any>('/admin/roles').then(setData).catch((e) => setMsg(errMsg(e)));
@@ -152,7 +154,9 @@ const Roles: React.FC<SetMsg> = ({ setMsg }) => {
         {data.canEdit ? (
           <>
             <p>Choose what each role can do in each module. A change applies straight away across the app (menus update when people reload) and is written to the audit log. <b>Default</b> is what the role gets out of the box.</p>
-            <p className="text-slate-500">Fixed rules: the Super Admin keeps full access; Auditors stay read-only; admins never get payroll; approval steps (payroll, F&amp;F, claims, journals) are never handed out by a setting; everyone keeps access to their own records. Only the Super Admin can change admin roles, payroll, the audit log and system settings.</p>
+            {isOwner
+              ? <p className="text-slate-500">You can change every cell. Approval steps (payroll, F&amp;F, claims, journals) can be taken away from a role but are never handed out by a setting, and everyone keeps access to their own records.</p>
+              : <p className="text-slate-500">Fixed rules: Auditors stay read-only; admins never get payroll; approval steps (payroll, F&amp;F, claims, journals) are never handed out by a setting; everyone keeps access to their own records. Only the Super Admin and the main Admin can change admin roles, the Super Admin, payroll, the audit log and system configuration.</p>}
           </>
         ) : <p>What each role can do in each module. Only the Super Admin and the admins can change it.</p>}
         <div className="flex flex-wrap gap-2 pt-1">
@@ -197,8 +201,8 @@ const Roles: React.FC<SetMsg> = ({ setMsg }) => {
                         >
                           <option value="DEFAULT">Default · {ACCESS_SHORT[m.defaults[role] as Access]}</option>
                           {(Object.keys(ACCESS_LABEL) as Access[])
-                            .filter((a) => !(role === 'AUDITORS' && a === 'READ_WRITE'))
-                            .filter((a) => !(['ADMIN', 'ADMIN_1', 'ADMIN_2'].includes(role) && m.module === 'payroll' && a !== 'NO_ACCESS'))
+                            .filter((a) => isOwner || !(role === 'AUDITORS' && a === 'READ_WRITE'))
+                            .filter((a) => isOwner || !(['ADMIN', 'ADMIN_1', 'ADMIN_2'].includes(role) && m.module === 'payroll' && a !== 'NO_ACCESS'))
                             .map((a) => <option key={a} value={a}>{ACCESS_LABEL[a]}</option>)}
                         </select>
                       ) : (
@@ -304,7 +308,7 @@ const Workflows: React.FC<{ s: any; canEdit: boolean; save: (b: any) => void }> 
   const [w, setW] = useState(s);
   return (
     <div className={card}>
-      <p className="text-xs text-slate-500">Only the Super Admin can change approval workflows, so no approver can change the rules for their own approvals. Changes are logged.</p>
+      <p className="text-xs text-slate-500">Only the Super Admin and the main Admin can change approval workflows, so no approver can change the rules for their own approvals. Changes are logged.</p>
       <label className="text-xs block w-72">Leave approval levels
         <select className={inputCls} disabled={!canEdit} value={w.leave.levels} onChange={(e) => setW({ ...w, leave: { ...w.leave, levels: Number(e.target.value) } })}>
           <option value={1}>1 — reporting manager</option><option value={2}>2 — manager, then manager's manager</option>

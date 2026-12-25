@@ -631,3 +631,155 @@ async def finalize_month(request: Request, user: dict = Depends(require_role(ATT
     audit(user, "ATTENDANCE_MONTH_FINALISED", "ATTENDANCE", "AttendanceMonth", month,
           {"employees": len(rows), "lopDays": sum(r["lopDays"] for r in rows.values())})
     return {"dryRun": False, "rows": list(rows.values())}
+
+
+# ------------------------------------------------------------------ my month: calendar, time balance, rules
+
+def _hhmm(minutes: int) -> str:
+    minutes %= 24 * 60
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def shift_window(shift: Optional[dict]) -> dict:
+    """Start, end, length (break included), break and grace of a shift, with office defaults when none is set."""
+    shift = shift or {}
+    start, end = _minutes(shift.get("startTime")) or 9 * 60, _minutes(shift.get("endTime"))
+    end = end if end is not None else start + 9 * 60
+    length = end - start if end > start else end + 24 * 60 - start
+    return {"name": shift.get("name") or "Standard shift", "startTime": _hhmm(start), "endTime": _hhmm(end), "lengthMinutes": length,
+            "breakMinutes": int(shift.get("breakMinutes") if shift.get("breakMinutes") is not None else 60),
+            "graceMinutes": int(shift.get("gracePeriodMinutes") or 0), "isNightShift": bool(shift.get("isNightShift")),
+            "expectedHours": shift.get("expectedHours") or round((length - int(shift.get("breakMinutes") or 60)) / 60, 2)}
+
+
+def leave_times(check_in: Optional[str], window: dict) -> Optional[dict]:
+    """When someone who punched in at `check_in` can leave: after a full shift (break included), and the
+    earliest time that still counts as a half day."""
+    cin = _minutes(check_in)
+    if cin is None:
+        return None
+    s = settings()
+    half = cin + int(float(s["halfDayMinHours"]) * 60) + window["breakMinutes"]
+    full = cin + window["lengthMinutes"]
+    return {"fullDayAt": _hhmm(full), "halfDayAt": _hhmm(half), "shiftEndsAt": window["endTime"],
+            "note": "A full day is your shift length counted from your check-in, break included."}
+
+
+@router.get("/attendance/my-month")
+async def my_month(month: Optional[str] = None, employeeId: Optional[str] = None, user: dict = Depends(require_auth)):
+    """One employee's month: a calendar of each day (status, in / out, worked, overtime, short time),
+    totals, when they can leave today, and the attendance rules that apply to them."""
+    from app.routes.leave import _settings as leave_settings
+    me = my_employee_id(user)
+    emp_id = employeeId or me
+    if not emp_id:
+        raise ApiError(400, "No employee record linked to your login.")
+    if emp_id != me and not (user.get("role") in ATT_READ_ALL or is_in_team(me, emp_id)):
+        raise ApiError(403, "You can only see your own attendance (or your team's).")
+    emp = db_store.employees.get(emp_id)
+    if not emp:
+        raise ApiError(404, "Employee not found.")
+    month = (month or today_str()[:7])[:7]
+    if not re.match(r"^\d{4}-\d{2}$", month):
+        raise ApiError(400, "Month must be YYYY-MM.")
+
+    s = settings()
+    weekend = set(leave_settings().get("weekendDays") or [5, 6])
+    hols = holidays_for(emp)
+    today = today_str()
+    joined = (emp.get("joiningDate") or "0000")[:10]
+    recs = {r["date"]: r for r in db_store.attendanceRecords.values() if r.get("employeeId") == emp_id and (r.get("date") or "").startswith(month)}
+    leaves = {}
+    for lr in modules_store.leaveRequests.values():
+        if lr.get("employeeId") == emp_id and lr.get("status") in ("APPROVED", "PENDING"):
+            for d in _month_days(month):
+                if lr["startDate"] <= d.isoformat() <= lr["endDate"]:
+                    leaves[d.isoformat()] = {"type": lr.get("leaveTypeName") or lr.get("leaveType") or "Leave", "status": lr.get("status"),
+                                             "half": bool(lr.get("isHalfDay"))}
+
+    days, tot = [], {"workedMinutes": 0, "expectedMinutes": 0, "overtimeMinutes": 0, "shortMinutes": 0, "lateMarks": 0,
+                     "present": 0.0, "absent": 0, "leave": 0.0, "halfDays": 0, "holidays": 0, "weeklyOffs": 0}
+    for d in _month_days(month):
+        day = d.isoformat()
+        win = shift_window(shift_for(emp, day))
+        rec = recs.get(day)
+        row = {"date": day, "weekday": d.strftime("%a"), "shift": win["name"], "shiftStart": win["startTime"], "shiftEnd": win["endTime"]}
+        if day in hols:
+            row.update(kind="HOLIDAY", label=hols[day])
+            tot["holidays"] += 1
+        elif d.weekday() in weekend:
+            row.update(kind="WEEKLY_OFF", label="Weekly off")
+            tot["weeklyOffs"] += 1
+        elif day < joined:
+            row.update(kind="NOT_JOINED", label="Before joining")
+        elif day > today:
+            row.update(kind="UPCOMING", label=leaves[day]["type"] if day in leaves else "")
+            if day in leaves:
+                row.update(kind="LEAVE", leave=leaves[day])
+        elif day in leaves and not (rec and rec.get("checkInTime") and leaves[day]["half"]):
+            row.update(kind="LEAVE", label=leaves[day]["type"], leave=leaves[day])
+            tot["leave"] += 0.5 if leaves[day]["half"] else 1
+        elif rec and rec.get("checkInTime"):
+            status = rec.get("status") or "PRESENT"
+            row.update(kind=status, label=status.replace("_", " ").title(), checkIn=rec.get("checkInTime"), checkOut=rec.get("checkOutTime"),
+                       lateMinutes=rec.get("lateMinutes") or 0, earlyMinutes=rec.get("earlyMinutes") or 0, isLate=bool(rec.get("isLate")),
+                       regularized=bool(rec.get("isRegularized")), workMode=rec.get("workMode"))
+            if rec.get("checkOutTime"):
+                worked = int(rec.get("totalMinutesWorked") or 0)
+                diff = worked - win["lengthMinutes"]
+                row.update(workedMinutes=worked, overtimeMinutes=max(0, diff), shortMinutes=max(0, -diff))
+                tot["workedMinutes"] += worked
+                tot["expectedMinutes"] += win["lengthMinutes"]
+                tot["overtimeMinutes"] += max(0, diff)
+                tot["shortMinutes"] += max(0, -diff)
+            elif day == today:
+                row["leaveAt"] = leave_times(rec.get("checkInTime"), win)
+            if status == "HALF_DAY":
+                tot["halfDays"] += 1
+                tot["present"] += 0.5
+            else:
+                tot["present"] += 1
+            tot["lateMarks"] += 1 if (rec.get("isLate") or status == "LATE") else 0
+        elif day == today:
+            row.update(kind="TODAY", label="Not checked in yet")
+        else:
+            row.update(kind="ABSENT", label="Absent / no punch")
+            tot["absent"] += 1
+        days.append(row)
+
+    tot["balanceMinutes"] = tot["overtimeMinutes"] - tot["shortMinutes"]
+    per_half = int(s["lateMarksPerHalfDay"])
+    tot["lateDeductionDays"] = (tot["lateMarks"] // per_half) * 0.5
+    today_shift = shift_window(shift_for(emp, today))
+    today_rec = db_store.attendanceRecords.get(f"att_{emp_id}_{today}") or next(
+        (r for r in db_store.attendanceRecords.values() if r.get("employeeId") == emp_id and r.get("date") == today), None)
+    rules = {
+        "shift": today_shift,
+        "graceMinutes": today_shift["graceMinutes"],
+        "lateMarksPerHalfDay": per_half,
+        "halfDayMinHours": s["halfDayMinHours"],
+        "fullDayMinHours": s["fullDayMinHours"],
+        "otMultiplier": s["otMultiplier"],
+        "compOffExpiryDays": s["compOffExpiryDays"],
+        "outsideGeofence": s["outsideGeofence"],
+        "weekendDays": sorted(weekend),
+        "lines": [
+            f"Your shift: {today_shift['name']}, {today_shift['startTime']} to {today_shift['endTime']}, including a {today_shift['breakMinutes']}-minute break.",
+            f"Grace period: {today_shift['graceMinutes']} minutes. A check-in after {_hhmm((_minutes(today_shift['startTime']) or 0) + today_shift['graceMinutes'])} is a late mark.",
+            f"Every {per_half} late marks in a month cost half a day's pay (loss of pay).",
+            f"Under {float(s['halfDayMinHours']):g} hours of work (after the break) is a half day; a full day is {float(s['fullDayMinHours']):g} hours.",
+            "Leaving before your shift ends is marked as early going.",
+            f"Overtime needs approval and is paid at {float(s['otMultiplier']):g}x your hourly rate.",
+            f"Comp-off for working on a weekly off or holiday must be used within {int(s['compOffExpiryDays'])} days.",
+            "Check-in and check-out need your GPS location; " + ("punches outside the office geo-fence are blocked." if s["outsideGeofence"] == "BLOCK"
+                                                                  else "punches outside the office geo-fence are accepted but flagged."),
+            "Missed a punch or wrong time? Raise a regularization request from Attendance.",
+        ],
+    }
+    today_info = None
+    if today.startswith(month) or not month:
+        cin = (today_rec or {}).get("checkInTime")
+        today_info = {"date": today, "checkIn": cin, "checkOut": (today_rec or {}).get("checkOutTime"),
+                      "leaveAt": leave_times(cin, today_shift) if cin else None}
+    return {"employeeId": emp_id, "employeeName": employee_name(emp_id), "month": month, "days": days, "totals": tot,
+            "today": today_info, "rules": rules}

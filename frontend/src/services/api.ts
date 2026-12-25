@@ -57,12 +57,12 @@ export const api = {
   post: <T = any>(endpoint: string, body?: any) => request<T>(endpoint, { method: 'POST', body: body ? JSON.stringify(body) : undefined }),
   put: <T = any>(endpoint: string, body?: any) => request<T>(endpoint, { method: 'PUT', body: body ? JSON.stringify(body) : undefined }),
   delete: <T = any>(endpoint: string) => request<T>(endpoint, { method: 'DELETE' }),
-  upload: async <T = any>(endpoint: string, formData: FormData) => {
+  upload: async <T = any>(endpoint: string, formData: FormData, method: 'POST' | 'PUT' = 'POST') => {
     const token = getAuthToken();
     const headers: Record<string, string> = {};
     if (token) headers['Authorization'] = `Bearer ${token}`;
     const response = await fetch(`${API_BASE}${endpoint}`, {
-      method: 'POST',
+      method,
       headers,
       body: formData,
     });

@@ -5,6 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { apiErrorMessages, canWriteMaster, isReadOnlyRole, moduleRoles } from '../../utils/access';
 import { Lock, Unlock, Upload, X } from 'lucide-react';
 import { BulkUploadButton } from '../common/BulkUpload';
+import { MyMonth } from './MyMonth';
 
 /**
  * Attendance requests (regularization / overtime / comp-off), manager approvals, the month
@@ -132,9 +133,10 @@ export const AttendanceWorkflow: React.FC<{ today: React.ReactNode }> = ({ today
     </div>
   );
 
-  type AttTab = 'today' | 'requests' | 'approvals' | 'summary' | 'tools';
+  type AttTab = 'today' | 'calendar' | 'requests' | 'approvals' | 'summary' | 'tools';
   const tabs: [AttTab, string, boolean][] = [
     ['today', 'Today', true],
+    ['calendar', 'My calendar & rules', !!(user?.employee || user?.employeeId)],
     ['requests', 'My requests', !readOnly],
     ['approvals', `Approvals (${approvals.length})`, approvals.length > 0 || role === 'MANAGER' || isHr],
     ['summary', 'Month summary', true],
@@ -166,6 +168,7 @@ export const AttendanceWorkflow: React.FC<{ today: React.ReactNode }> = ({ today
       {tab === 'approvals' && (
         <div className="space-y-2">{approvals.length ? approvals.map((r) => row(r, true)) : <p className="text-xs text-slate-400">Nothing waiting for you.</p>}</div>
       )}
+      {tab === 'calendar' && <MyMonth />}
       {tab === 'summary' && <MonthSummary canFinalise={isHr} flash={flash} />}
       {tab === 'tools' && <HrTools role={role} flash={flash} />}
 

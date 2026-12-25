@@ -25,6 +25,9 @@ router = APIRouter()
 
 USER_ADMINS = ("ADMIN", "ADMIN_1", "ADMIN_2", "SUPER_ADMIN")
 SA = ("SUPER_ADMIN",)
+# The company owners: the Super Admin and the main Admin login (the account that set up the company).
+# They edit system settings and every role permission.
+OWNERS = ("SUPER_ADMIN", "ADMIN")
 LOG_VIEWERS = ("SUPER_ADMIN", "AUDITORS")
 ROLES = ("SUPER_ADMIN", "ADMIN", "ADMIN_1", "ADMIN_2", "HR", "FINANCE", "ACCOUNTS", "AUDITORS", "MANAGER", "EMPLOYEE")
 PRIVILEGED = ("SUPER_ADMIN", "ADMIN", "ADMIN_1", "ADMIN_2", "HR", "FINANCE", "ACCOUNTS", "AUDITORS")
@@ -146,7 +149,7 @@ def _public(s: dict) -> dict:
 
 @router.get("/admin/settings")
 async def get_settings(user: dict = Depends(require_role(USER_ADMINS, "AUDITORS"))):
-    return {"settings": _public(system_settings()), "canEdit": user.get("role") in SA, "roles": ROLES}
+    return {"settings": _public(system_settings()), "canEdit": user.get("role") in OWNERS, "roles": ROLES}
 
 
 @router.get("/settings/public")
@@ -157,8 +160,8 @@ async def public_settings(user: dict = Depends(require_auth)):
 
 
 @router.put("/admin/settings/{section}")
-async def save_section(section: str, request: Request, user: dict = Depends(require_role(SA))):
-    """Super Admin only, every change logged. Workflows in particular: approvers cannot change the
+async def save_section(section: str, request: Request, user: dict = Depends(require_role(OWNERS))):
+    """Company owners (Super Admin, main Admin) only, every change logged. Workflows in particular: approvers cannot change the
     rules that govern their own approvals."""
     s = system_settings()
     if section not in ("passwordPolicy", "lockout", "mfa", "session", "company", "workflows", "integrations"):
@@ -244,7 +247,7 @@ async def save_section(section: str, request: Request, user: dict = Depends(requ
 
 
 @router.post("/admin/integrations/{name}/test")
-async def test_integration(name: str, user: dict = Depends(require_role(SA))):
+async def test_integration(name: str, user: dict = Depends(require_role(OWNERS))):
     import os
     s = system_settings()["integrations"]
     if name not in s:
@@ -270,8 +273,9 @@ async def test_integration(name: str, user: dict = Depends(require_role(SA))):
 
 # ------------------------------------------------------------------ roles & permissions
 
-# Who may change role permissions. Admins may, within limits that stop them widening their own
-# access: they never change an admin role or the Super Admin, nor salary, audit-log or system settings.
+# Who may change role permissions. The owners (Super Admin, main Admin) may change every cell. Admin 1 /
+# Admin 2 may too, within limits that stop them widening their own access: they never change an admin
+# role or the Super Admin, nor salary, audit-log or system settings.
 PERMISSION_EDITORS = ("SUPER_ADMIN", "ADMIN", "ADMIN_1", "ADMIN_2")
 ADMIN_ROLES = ("ADMIN", "ADMIN_1", "ADMIN_2")
 EDITABLE_ROLES = ("ADMIN", "ADMIN_1", "ADMIN_2", "HR", "FINANCE", "ACCOUNTS", "AUDITORS", "IT")
@@ -293,6 +297,10 @@ MODULE_LABELS = {
 def _edit_refusal(editor_role: str, role: str, module: Optional[str], access: Optional[str]) -> Optional[str]:
     """Why this editor may not set this permission, or None."""
     from app.auth.module_access import NO_ADMIN_MODULES
+    if role not in ("SUPER_ADMIN",) + EDITABLE_ROLES:
+        return "Managers and employees get their access from their team, not from role settings."
+    if editor_role in OWNERS:
+        return None
     if role == "SUPER_ADMIN":
         return "The Super Admin's permissions cannot be changed."
     if role not in EDITABLE_ROLES:
@@ -373,7 +381,7 @@ async def set_permissions(role: str, request: Request, user: dict = Depends(requ
 async def reset_permissions(role: str, user: dict = Depends(require_role(PERMISSION_EDITORS))):
     """Back to the defaults for every module this editor may change."""
     from app.auth.module_access import MATRIX
-    if role not in EDITABLE_ROLES:
+    if role not in ("SUPER_ADMIN",) + EDITABLE_ROLES:
         raise ApiError(400, "Unknown role.")
     overrides = system_settings()["rolePermissions"]
     changes = []

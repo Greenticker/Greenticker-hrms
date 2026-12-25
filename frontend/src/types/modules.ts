@@ -401,6 +401,8 @@ export interface JobCandidate {
   offers?: OfferVersion[];
   source?: 'MANUAL' | 'RESUME_UPLOAD' | 'REFERRAL';
   hasResume?: boolean;
+  /** Latest score against a JD (Recruitment > JD & screening) */
+  jdMatch?: { jdId: string; jdNumber: string; jdTitle: string; score: number; band: 'STRONG' | 'GOOD' | 'PARTIAL' | 'WEAK'; method: string; at: string };
   resumeFileName?: string;
   archived?: boolean;
   archivedAt?: string;

@@ -129,6 +129,7 @@ BINDINGS = [
     _map("performanceReviews", lambda: modules_store.performanceReviews),
     _map("jobOpenings", lambda: modules_store.jobOpenings),
     _map("jobCandidates", lambda: modules_store.jobCandidates),
+    _map("jobDescriptions", lambda: modules_store.jobDescriptions),
     _map("requirements", lambda: modules_store.requirements),
     _map("referrals", lambda: modules_store.referrals),
     _map("assets", lambda: modules_store.assets),

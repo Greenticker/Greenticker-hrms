@@ -11,6 +11,7 @@ import { Plus } from 'lucide-react';
 interface Claim {
   _id: string;
   employeeId: string;
+  claimNumber?: string;
   employeeName: string;
   employeeCode?: string;
   title: string;
@@ -29,6 +30,8 @@ interface Claim {
   paymentReference?: string;
   canManagerDecide: boolean;
   canFinanceDecide: boolean;
+  canResubmit?: boolean;
+  resubmissionCount?: number;
   history?: { action: string; by: string; at: string; comment?: string }[];
 }
 
@@ -54,6 +57,8 @@ export const ExpensesPage: React.FC = () => {
   const [msg, setMsg] = useState<MsgState>(null);
   const [show, setShow] = useState(false);
   const [open, setOpen] = useState<Claim | null>(null);
+  // A rejected claim being corrected and sent again
+  const [redo, setRedo] = useState<Claim | null>(null);
 
   const load = () => {
     const scope = tab === 'mine' ? 'mine' : tab === 'approvals' ? 'approvals' : 'auto';
@@ -93,18 +98,20 @@ export const ExpensesPage: React.FC = () => {
             rows={claims}
             empty="No claims."
             cols={[
+              { key: 'claimNumber', label: 'Claim no.', render: (c) => <span className="font-mono whitespace-nowrap">{c.claimNumber || '—'}</span> },
               { key: 'employeeName', label: 'Employee', render: (c) => <>{c.employeeName}<div className="text-slate-400">{c.employeeCode}</div></> },
               { key: 'title', label: 'Claim', render: (c) => <button className="text-left underline decoration-dotted" onClick={() => setOpen(c)}>{c.title}</button> },
               { key: 'category', label: 'Category' },
               { key: 'expenseDate', label: 'Date' },
               { key: 'billNumber', label: 'Bill no.', render: (c) => <>{c.billNumber || '—'}{c.duplicateFlag && <div className="text-rose-600 font-semibold">Duplicate bill</div>}</> },
               { key: 'amount', label: 'Amount', right: true, render: (c) => fmtMoney(c.amount) },
-              { key: 'status', label: 'Status', render: (c) => <Badge s={c.status} /> },
+              { key: 'status', label: 'Status', render: (c) => <><Badge s={c.status} />{!!c.resubmissionCount && <div className="text-slate-500">Resubmitted{c.resubmissionCount > 1 ? ` ×${c.resubmissionCount}` : ''}</div>}</> },
               {
                 key: 'act', label: '', render: (c) => (
                   <div className="flex gap-1 justify-end">
                     {c.canManagerDecide && <><button className={btn(GOOD)} onClick={() => decide(c, 'manager', 'APPROVED')}>Approve</button><button className={btn(BAD)} onClick={() => decide(c, 'manager', 'REJECTED')}>Reject</button></>}
                     {c.canFinanceDecide && <button className={btn(PRIMARY)} onClick={() => setOpen(c)}>Verify</button>}
+                    {c.canResubmit && <button className={btn(PRIMARY)} onClick={() => setRedo(c)}>Resubmit</button>}
                   </div>
                 ),
               },
@@ -112,9 +119,10 @@ export const ExpensesPage: React.FC = () => {
           />
         </div>
       )}
-      {show && <ClaimForm limits={limits} onClose={() => setShow(false)} onDone={(w) => { setShow(false); setMsg(okMsg(w ? `Claim submitted. Note: ${w}` : 'Claim submitted to your manager.')); load(); }} />}
+      {show && <ClaimForm limits={limits} onClose={() => setShow(false)} onDone={(w, no) => { setShow(false); setMsg(okMsg(`Claim ${no || ''} submitted to your manager.${w ? ` Note: ${w}` : ''}`)); load(); }} />}
+      {redo && <ClaimForm limits={limits} claim={redo} onClose={() => setRedo(null)} onDone={(w, no) => { setRedo(null); setOpen(null); setMsg(okMsg(`Claim ${no || ''} resubmitted for approval.${w ? ` Note: ${w}` : ''}`)); load(); }} />}
       {open && (
-        <Modal title={open.title} onClose={() => setOpen(null)}>
+        <Modal title={`${open.claimNumber ? `${open.claimNumber} · ` : ''}${open.title}`} onClose={() => setOpen(null)}>
           <div className="text-xs space-y-1">
             <p><b>{open.employeeName}</b> · {open.category} · {open.expenseDate} · ₹{fmtMoney(open.amount)}</p>
             <p>Bill no. {open.billNumber || '—'} {open.receipt && <button className="underline text-indigo-700 ml-2" onClick={() => openApiFile(`/expenses/${open._id}/receipt`).catch((e) => setMsg(errMsg(e)))}>View bill</button>}</p>
@@ -125,6 +133,11 @@ export const ExpensesPage: React.FC = () => {
               {(open.history || []).map((h, i) => <li key={i}>{h.at.slice(0, 16).replace('T', ' ')} — {h.action.replace(/_/g, ' ').toLowerCase()} by {h.by}{h.comment ? `: ${h.comment}` : ''}</li>)}
             </ul>
           </div>
+          {open.canResubmit && (
+            <div className="flex justify-end border-t pt-3">
+              <button className={btn(PRIMARY)} onClick={() => setRedo(open)}>Correct and resubmit</button>
+            </div>
+          )}
           {open.canFinanceDecide && (
             <div className="flex flex-wrap gap-2 justify-end border-t pt-3">
               <button className={btn(GOOD)} onClick={() => decide(open, 'finance', 'VERIFIED', { paymentMode: 'PAYROLL', acceptDuplicate: !!open.duplicateFlag && window.confirm('This bill number was used before. Pay anyway?') })}>Verify · pay with salary</button>
@@ -138,8 +151,12 @@ export const ExpensesPage: React.FC = () => {
   );
 };
 
-const ClaimForm: React.FC<{ limits: Record<string, number>; onClose: () => void; onDone: (warning?: string) => void }> = ({ limits, onClose, onDone }) => {
-  const [f, setF] = useState({ title: '', category: Object.keys(limits)[0] || 'TRAVEL', amount: '', expenseDate: new Date().toISOString().slice(0, 10), billNumber: '', description: '' });
+/** New claim, or (with `claim`) a rejected claim corrected and sent again under the same claim number. */
+const ClaimForm: React.FC<{ limits: Record<string, number>; claim?: Claim; onClose: () => void; onDone: (warning?: string, claimNumber?: string) => void }> = ({ limits, claim, onClose, onDone }) => {
+  const [f, setF] = useState(claim
+    ? { title: claim.title, category: claim.category, amount: String(claim.amount), expenseDate: claim.expenseDate, billNumber: claim.billNumber || '', description: claim.description || '', note: '' }
+    : { title: '', category: Object.keys(limits)[0] || 'TRAVEL', amount: '', expenseDate: new Date().toISOString().slice(0, 10), billNumber: '', description: '', note: '' });
+  const reason = claim ? [...(claim.history || [])].reverse().find((h) => h.action.endsWith('REJECTED')) : undefined;
   const [file, setFile] = useState<File | null>(null);
   const [msg, setMsg] = useState<MsgState>(null);
   const over = Number(f.amount) > (limits[f.category] ?? Infinity);
@@ -148,15 +165,18 @@ const ClaimForm: React.FC<{ limits: Record<string, number>; onClose: () => void;
       const fd = new FormData();
       Object.entries(f).forEach(([k, v]) => fd.append(k, v));
       if (file) fd.append('receipt', file);
-      const r = await api.upload<{ warning?: string }>('/expenses', fd);
-      onDone(r.warning);
+      const r = claim
+        ? await api.upload<{ warning?: string; claim: Claim }>(`/expenses/${claim._id}/resubmit`, fd, 'PUT')
+        : await api.upload<{ warning?: string; claim: Claim }>('/expenses', fd);
+      onDone(r.warning || undefined, r.claim?.claimNumber);
     } catch (e) {
       setMsg(errMsg(e));
     }
   };
   return (
-    <Modal title="New expense claim" onClose={onClose}>
+    <Modal title={claim ? `Resubmit claim ${claim.claimNumber || ''}` : 'New expense claim'} onClose={onClose}>
       <Msg msg={msg} />
+      {reason && <p className="text-xs bg-rose-50 border border-rose-200 text-rose-800 rounded px-2 py-1">Rejected by {reason.by}{reason.comment ? `: ${reason.comment}` : ''}</p>}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
         <label className="col-span-2">Title<input className={inputCls} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>
         <label>Category
@@ -168,10 +188,11 @@ const ClaimForm: React.FC<{ limits: Record<string, number>; onClose: () => void;
         <label>Expense date<input className={inputCls} type="date" value={f.expenseDate} onChange={(e) => setF({ ...f, expenseDate: e.target.value })} /></label>
         <label>Bill / invoice no.<input className={inputCls} value={f.billNumber} onChange={(e) => setF({ ...f, billNumber: e.target.value })} /></label>
         <label className="col-span-2">Description<textarea className={inputCls} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></label>
-        <label className="col-span-2">Bill (PDF / image)<input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setFile(e.target.files?.[0] || null)} /></label>
+        <label className="col-span-2">{claim?.receiptName ? `Bill (PDF / image) · leave empty to keep ${claim.receiptName}` : 'Bill / invoice (PDF / image) · required'}<input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setFile(e.target.files?.[0] || null)} /></label>
+        {claim && <label className="col-span-2">What did you change? (optional)<textarea className={inputCls} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></label>}
       </div>
       {over && <p className="text-xs text-rose-700">The amount is above the {f.category.toLowerCase()} limit.</p>}
-      <div className="flex justify-end"><button className={btn(PRIMARY)} disabled={over} onClick={submit}>Submit</button></div>
+      <div className="flex justify-end"><button className={btn(PRIMARY)} disabled={over || (!file && !claim?.receiptName)} title={!file && !claim?.receiptName ? 'Attach the bill first' : undefined} onClick={submit}>{claim ? 'Resubmit' : 'Submit'}</button></div>
     </Modal>
   );
 };

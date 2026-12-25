@@ -23,6 +23,7 @@ const RegimeCard: React.FC<{ title: string; gross: number; t: RegimeTax }> = ({ 
         {t.rebate > 0 && row('Rebate u/s 87A', -t.rebate)}
         {t.surcharge > 0 && row('Surcharge', t.surcharge)}
         {row('Health and education cess (4%)', t.cess)}
+        {!!t.roundOff && row('Rounded to the nearest ₹10', t.roundOff)}
         <div className="flex justify-between items-center gap-4 px-5 py-4 border-t border-slate-200 bg-slate-50 rounded-b-xl font-semibold text-slate-900">
           <dt>Estimated yearly tax</dt><dd className="text-base text-primary">₹{fmt(t.total)}</dd>
         </div>
@@ -33,9 +34,10 @@ const RegimeCard: React.FC<{ title: string; gross: number; t: RegimeTax }> = ({ 
 
 const rupees = (n: number) => `₹${Math.round(n).toLocaleString('en-IN')}`;
 
+// Names only: slab limits and deduction amounts change with each Budget, so they are not described here
 const REGIMES = [
-  ['NEW', 'New regime (default)', 'Lower slab rates and no tax up to ₹12,00,000 of taxable income. Only the ₹75,000 standard deduction and employer NPS are allowed.'],
-  ['OLD', 'Old regime', '₹50,000 standard deduction, plus 80C, 80D, HRA, home loan interest and the other sections below.'],
+  ['NEW', 'New regime (default)'],
+  ['OLD', 'Old regime'],
 ] as const;
 
 /** The employee's tax declaration, with the yearly tax in both regimes. Payroll TDS uses it. */
@@ -96,12 +98,11 @@ export const MyDeclaration: React.FC = () => {
       {!editable && <Note>The declaration window is closed, so nothing can be changed now.</Note>}
       <Panel title={`Tax regime, FY ${decl.fy}`} subtitle={`Declarations: ${windowText(decl.declarationOpen, decl.windows?.declaration?.until)}. Proofs: ${windowText(decl.proofOpen, decl.windows?.proof?.until)}.`}>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4" role="radiogroup" aria-label="Tax regime">
-          {REGIMES.map(([id, name, text]) => (
+          {REGIMES.map(([id, name]) => (
             <label key={id} className={`flex items-start gap-3 p-4 rounded-lg border ${editable ? 'cursor-pointer' : 'opacity-70'} ${decl.regime === id ? 'border-primary bg-primary-subtle ring-1 ring-primary' : 'border-slate-200 hover:border-slate-400'}`}>
               <input type="radio" name="tax-regime" className="w-4 h-4 mt-0.5 shrink-0 accent-primary" disabled={!editable} checked={decl.regime === id} onChange={() => setRegime(id)} />
               <span>
                 <span className="block text-xs font-semibold text-slate-900">{name}</span>
-                <span className="block text-xs text-slate-600 mt-1">{text}</span>
                 {priced && (
                   <span className="flex flex-wrap items-center gap-2 text-xs text-slate-600 mt-3">
                     Estimated yearly tax <span className="text-sm font-semibold text-slate-900 tabular-nums">₹{fmt(priced.regimes[id].total)}</span>

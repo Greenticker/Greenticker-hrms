@@ -59,10 +59,15 @@ def test_who_may_change_what(client, as_role):
     assert _set(client, admin, "ADMIN_2", leave="READ_ONLY").status_code == 403       # but not admin roles
     assert _set(client, admin, "FINANCE", payroll="READ_ONLY").status_code == 403     # nor salary access
     assert _set(client, admin, "HR", audit_log="NO_ACCESS").status_code == 403        # nor the audit trail
-    assert _set(client, sa, "SUPER_ADMIN", leave="NO_ACCESS").status_code == 403
-    assert _set(client, sa, "HR", system_config="READ_WRITE").status_code == 403
-    assert _set(client, sa, "AUDITORS", leave="READ_WRITE").status_code == 403
-    assert _set(client, sa, "ADMIN_1", payroll="READ_ONLY").status_code == 403
+    assert _set(client, admin, "SUPER_ADMIN", leave="NO_ACCESS").status_code == 403   # nor the Super Admin
+    # The owners (Super Admin, main Admin) may change every cell
+    owner = as_role("ADMIN")
+    assert _set(client, sa, "SUPER_ADMIN", payroll="READ_WRITE").status_code == 200
+    assert _set(client, sa, "HR", system_config="READ_WRITE").status_code == 200
+    assert _set(client, owner, "AUDITORS", leave="READ_WRITE").status_code == 200
+    assert _set(client, owner, "ADMIN_1", payroll="READ_ONLY").status_code == 200
+    for role, module in (("SUPER_ADMIN", "payroll"), ("HR", "system_config"), ("AUDITORS", "leave"), ("ADMIN_1", "payroll")):
+        assert _set(client, sa, role, **{module: "DEFAULT"}).status_code == 200
     assert _set(client, sa, "MANAGER", leave="READ_ONLY").status_code == 400
     assert _set(client, hr, "FINANCE", leave="READ_ONLY").status_code == 403          # not an editor
 

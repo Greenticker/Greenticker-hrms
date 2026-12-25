@@ -207,7 +207,10 @@ async def compare_regimes(user: dict = Depends(require_auth)):
         lines = [{"label": COMPARE_LABELS.get(code, SECTIONS[code][0]), "amount": round(amt)} for code, amt in deduction_items(decl, regime, pf)]
         taxable = round(max(0, gross - std - sum(line["amount"] for line in lines)))
         t = _tax_parts(taxable, regime)
-        out[regime] = {"standardDeduction": std, "lines": lines, "taxable": taxable, **t, "total": t["tax"] - t["rebate"] + t["surcharge"] + t["cess"]}
+        exact = t["tax"] - t["rebate"] + t["surcharge"] + t["cess"]
+        from app.utils.tax_preview import round_to_ten
+        total = round_to_ten(exact)  # section 288B, as in the income tax preview
+        out[regime] = {"standardDeduction": std, "lines": lines, "taxable": taxable, **t, "roundOff": round(total - exact, 2), "total": total}
     return {"fy": fy, "gross": gross, "chosen": decl.get("regime") or "NEW", "regimes": out}
 
 

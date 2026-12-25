@@ -325,6 +325,31 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
     const Icon = item.icon;
     const isActive = activeTab === item.id;
     if (collapsed) return railButton(item.id, item.label, Icon, isActive, () => onSelectTab(item.id));
+    // Top-level pages look like the People group: icon in a tile, same size and active style
+    if (!nested) {
+      return (
+        <button
+          key={item.id}
+          onClick={() => onSelectTab(item.id)}
+          aria-current={isActive ? 'page' : undefined}
+          className={`group w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-all duration-200 cursor-pointer text-left ${
+            isActive ? 'bg-white/[0.09] text-white ring-1 ring-white/10' : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+          }`}
+        >
+          <span className="flex items-center gap-2.5 truncate">
+            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+              isActive ? 'bg-accent/20 text-primary-light' : 'bg-white/[0.06] text-slate-400 group-hover:text-primary-light'
+            }`}>
+              <Icon className="w-[17px] h-[17px]" />
+            </span>
+            <span className="truncate">{item.label}</span>
+          </span>
+          {item.badge && (
+            <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">{item.badge}</span>
+          )}
+        </button>
+      );
+    }
     return (
       <button
         key={item.id}
@@ -414,7 +439,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
             <span className="truncate">{m.label}</span>
           </span>
           {subs.length > 0 && (
-            <ChevronDown className={`w-4 h-4 shrink-0 text-slate-500 transition-transform duration-200 ${expanded ? 'rotate-180 text-slate-300' : ''}`} />
+            <span className="flex items-center gap-2 shrink-0">
+              {!expanded && (
+                <span className="min-w-5 px-1.5 py-0.5 rounded-md bg-white/[0.08] text-[10px] font-semibold text-slate-400 text-center">{subs.length}</span>
+              )}
+              <ChevronDown className={`w-4 h-4 shrink-0 text-slate-500 transition-transform duration-200 ${expanded ? 'rotate-180 text-slate-300' : ''}`} />
+            </span>
           )}
         </button>
         {expanded && (
@@ -501,10 +531,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
           isOpen ? 'translate-x-0' : 'translate-x-full invisible'
         }`
         : `relative bg-navy text-slate-200 h-[calc(100vh-4rem)] sticky top-16 self-start select-none overflow-y-auto overflow-x-hidden shrink-0 transition-[width] duration-200 ease-in-out ${
-          isOpen ? 'w-56 border-r border-white/10' : 'w-0 border-r-0 invisible'
+          isOpen ? 'w-64 border-r border-white/10' : 'w-0 border-r-0 invisible'
         }`}
     >
-      <div className={`${isDrawer ? 'w-full' : 'w-56'} min-h-full flex flex-col pb-8`}>
+      <div className={`${isDrawer ? 'w-full' : 'w-64'} min-h-full flex flex-col pb-8`}>
         <div className="px-4 pt-5 pb-4">
           <p className="mb-2.5 px-1 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
             Workspace

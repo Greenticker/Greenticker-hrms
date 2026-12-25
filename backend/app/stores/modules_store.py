@@ -73,6 +73,8 @@ class ModulesStore:
             setattr(self, name, seed_container("modules", name))
         # Employee-submitted resignations (no seed data)
         self.resignations: dict = {}
+        # Recruitment > JD & screening: job descriptions, their interview questions and resume scores
+        self.jobDescriptions: dict = {}
         # Leave rules and payroll inputs (filled with defaults on first use)
         self.leaveTypes: dict = {}
         self.leaveSettings: dict = {}

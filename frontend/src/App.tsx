@@ -397,7 +397,7 @@ function MainApp() {
 
   // Main Authenticated Workspace
   return (
-    <PageTabsProvider page={activeTab} sub={activeSub} setSub={setActiveSub}>
+    <PageTabsProvider page={activeTab} sub={activeSub} setSub={setActiveSub} cacheKey={`${user.role}:${user.actingAs || ''}`}>
     <BaseLayout
       activeTab={
         activeTab === 'employee_detail'

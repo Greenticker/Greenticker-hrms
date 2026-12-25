@@ -142,6 +142,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           className="bg-primary text-white text-xs font-bold px-3 py-1.5 rounded-lg border border-accent focus:outline-none focus:ring-2 focus:ring-accent cursor-pointer shadow-xs"
         >
           <option value="SUPER_ADMIN">Super Admin</option>
+          <option value="ADMIN">Admin</option>
           <option value="ADMIN_1">Admin 1</option>
           <option value="ADMIN_2">Admin 2</option>
           <option value="FINANCE">Finance</option>

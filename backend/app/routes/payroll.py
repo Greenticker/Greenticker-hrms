@@ -162,58 +162,35 @@ async def payslip(slip_id: str, user: dict = Depends(require_auth)):
     if user.get("role") not in READ_ALL and (slip.get("employeeId") != my_employee_id(user) or slip.get("status") not in ("APPROVED", "PAID")):
         raise ApiError(403, "Access denied: you can only view your own payslips.")
     emp = db_store.employees.get(slip["employeeId"]) or {}
-    # PDF password = first 4 letters of PAN + date of birth (DDMM); employee code if no PAN
+    # PDF password = first 4 letters of PAN + date of birth (DDMM); without a PAN, the employee code exactly as
+    # shown on the profile (e.g. RHA-042) + DDMM. The hint names the exact format so it can be typed first time.
     pan = ((emp.get("statutory") or {}).get("panNumber") or "").upper()
     dob = (emp.get("dob") or "")[:10]
-    hint = "First 4 letters of your PAN (capitals) followed by your date of birth as DDMM" if pan else "Your employee code followed by your date of birth as DDMM"
-    password = (pan[:4] if pan else (emp.get("employeeCode") or "").replace("-", "")) + (dob[8:10] + dob[5:7] if len(dob) == 10 else "")
+    code = (emp.get("employeeCode") or "").strip().upper()
+    ddmm = dob[8:10] + dob[5:7] if len(dob) == 10 else ""
+    if pan:
+        hint = "the first 4 letters of your PAN in capitals" + (", followed by your date of birth as DDMM (e.g. ABCD2508 for 25 August)" if ddmm else "")
+    else:
+        hint = f"your employee code exactly as shown, {code}" + (f", followed by your date of birth as DDMM (e.g. {code}2508 for 25 August)" if ddmm else "")
+    password = (pan[:4] if pan else code) + ddmm
     out = {"payslip": slip, "pdfPasswordHint": hint, "payslipTemplate": payroll_settings().get("payslipTemplate", "CLASSIC")}
     if slip.get("employeeId") == my_employee_id(user):
         out["pdfPassword"] = password
     return out
 
 
-def _it_month_label(m: str) -> str:
-    y, mm = int(m[:4]), int(m[5:7])
-    names = ["", "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
-    return f"{names[mm]} {str(y)[-2:]}"
-
-
 @router.get("/payroll/income-tax-preview/{employee_id}")
-async def income_tax_preview(employee_id: str, user: dict = Depends(require_role(READ_ALL))):
-    """Annual (Apr->Mar) month-wise salary breakup for an employee, tagging each month as
-    actual (processed payroll) or projected, for the income-tax preview."""
-    from app.utils.payroll_engine import _fy_months
+async def income_tax_preview(employee_id: str, fy: Optional[str] = None, user: dict = Depends(require_role(READ_ALL))):
+    """The employee's income tax for the year: salary month by month (previous employer, processed
+    payroll, projected), income from salaries, exemptions, deductions, slabs, surcharge and cess,
+    and the tax paid and still to be paid."""
+    from app.utils.tax_preview import tax_preview
     emp = db_store.employees.get(employee_id)
     if not emp:
         raise ApiError(404, "Employee not found.")
-    cur = today_str()[:7]
-    months = _fy_months(cur)
-    fy = fy_of(cur)
-    month_meta, comp_rows = [], {}
-    for m in months:
-        slip = modules_store.payslips.get(f"pay_{employee_id}_{m.replace('-', '_', 1)}")
-        actual = bool(slip and slip.get("status") in ("APPROVED", "PAID"))
-        month_meta.append({"month": m, "label": _it_month_label(m), "source": "CURRENT" if actual else "PROJECTED"})
-        if actual:
-            earnings = [{"code": e.get("code"), "name": e.get("name"), "amount": e.get("amount") or 0} for e in slip.get("earnings") or []]
-        else:
-            computed = compute_payslip(emp, m, _month_name(m))
-            earnings = [{"code": e.get("code"), "name": e.get("name"), "amount": e.get("amount") or 0} for e in (computed or {}).get("earnings") or []]
-        for e in earnings:
-            row = comp_rows.setdefault(e["code"], {"code": e["code"], "name": e["name"], "values": {}, "total": 0.0})
-            row["values"][m] = round(e["amount"])
-            row["total"] = round(row["total"] + e["amount"])
-
-    from app.routes.tax_declarations import declaration_for
-    decl = declaration_for(employee_id, fy)
-    prev_gross = float((decl.get("items") or {}).get("prevEmployer", {}).get("grossSalary") or decl.get("prevEmployerGross") or 0)
-    return {
-        "employee": {"_id": emp["_id"], "name": f"{emp.get('firstName')} {emp.get('lastName')}", "employeeCode": emp.get("employeeCode"),
-                     "pan": ((emp.get("statutory") or {}).get("panNumber") or (emp.get("statutory") or {}).get("panMasked") or "")},
-        "fy": fy, "months": month_meta, "components": list(comp_rows.values()),
-        "previousEmployerGross": round(prev_gross), "regime": decl.get("regime") or "NEW",
-    }
+    if fy and not re.match(r"^\d{4}-\d{2}$", fy):
+        raise ApiError(400, "Financial year must look like 2026-27.")
+    return tax_preview(emp, fy)
 
 
 # ------------------------------------------------------------------ settings & structures

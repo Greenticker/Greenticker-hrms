@@ -8,6 +8,7 @@ import { lifecycleService } from '../services/lifecycleService';
 import { attendanceService } from '../services/attendanceService';
 import { DocumentItem } from '../types/documents';
 import { LifecycleEvent } from '../types/lifecycle';
+import { PersonalChangeRequest } from '../components/employee/PersonalChangeRequest';
 import { AttendanceRecord, Shift } from '../types/attendance';
 import {
   ArrowLeft,
@@ -59,7 +60,8 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
     canEditSalary: boolean;
     canRequestBankChange: boolean;
     canReviewBankChange: boolean;
-  }>({ level: 'SELF', canEdit: false, canEditMaster: false, canEditSalary: false, canRequestBankChange: false, canReviewBankChange: false });
+    canReviewPersonalChange: boolean;
+  }>({ level: 'SELF', canEdit: false, canEditMaster: false, canEditSalary: false, canRequestBankChange: false, canReviewBankChange: false, canReviewPersonalChange: false });
 
   // Bank change (maker-checker)
   const emptyBank = { bankName: '', accountHolder: '', accountNumber: '', confirmAccountNumber: '', ifsc: '', branch: '', reason: '' };
@@ -117,6 +119,7 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
         canEditSalary: !!empRes.canEditSalary,
         canRequestBankChange: !!empRes.canRequestBankChange,
         canReviewBankChange: !!empRes.canReviewBankChange,
+        canReviewPersonalChange: !!empRes.canReviewPersonalChange,
       });
       setEmpDocs(docsRes.documents);
       setEmpLifecycle(lcRes.events);
@@ -252,8 +255,9 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
     setEditErrors([]);
     // Send only the fields this user may change: the employee their own contact details,
     // HR / admins the employment and statutory fields as well.
-    const selfKeys = ['personalEmail', 'phone', 'alternatePhone', 'currentAddress', 'emergencyContact'] as const;
+    const selfKeys = ['personalEmail', 'phone', 'alternatePhone', 'emergencyContact'] as const;
     const masterKeys = [
+      'currentAddress',
       'department', 'designation', 'grade', 'reportingManagerId', 'shift', 'location', 'extension',
       'annualSalary', 'panNumber', 'aadhaarNumber',
     ] as const;
@@ -482,6 +486,9 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
                   )}
                 </p>
               </div>
+            </div>
+            <div className="mt-4">
+              <PersonalChangeRequest employee={employee as any} isSelf={isSelf} canReview={!!access.canReviewPersonalChange} onChanged={fetchEmployeeDetail} />
             </div>
           </div>
 
@@ -1043,6 +1050,7 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
                 />
               </div>
 
+              {isMaster ? (
               <div className="pt-2 border-t border-slate-100 space-y-3">
                 <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Current Address</p>
                 <input
@@ -1071,6 +1079,11 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
                   ))}
                 </div>
               </div>
+              ) : (
+                <p className="pt-2 border-t border-slate-100 text-[11px] text-slate-500">
+                  To change your name, date of birth or address, close this and use <b>Request change</b> under Addresses (a proof document is needed).
+                </p>
+              )}
 
               <div className="pt-2 border-t border-slate-100 space-y-3">
                 <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Emergency Contact</p>

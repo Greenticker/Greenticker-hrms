@@ -40,7 +40,7 @@ _MASK = "•"
 # What a manager never sees about a reportee: pay, bank, identity numbers and medical details
 TEAM_HIDDEN_FIELDS = (
     "annualSalary", "bankInfo", "statutory", "salaryStructure", "pendingBankChange", "bankChangeHistory",
-    "bloodGroup", "medicalConditions", "medicalHistory", "disability", "allergies", "insurance",
+    "pendingPersonalChange", "personalChangeHistory", "bloodGroup", "medicalConditions", "medicalHistory", "disability", "allergies", "insurance",
 )
 
 

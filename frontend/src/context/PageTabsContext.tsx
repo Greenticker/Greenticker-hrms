@@ -19,15 +19,39 @@ interface PageTabsValue {
 
 const PageTabsContext = createContext<PageTabsValue | null>(null);
 
-export const PageTabsProvider: React.FC<{ page: string; sub: string | null; setSub: (sub: string) => void; children: React.ReactNode }> = ({
-  page, sub, setSub, children,
+// Sub-pages a page reported before, kept per role so the sidebar can show them (count, arrow) before the
+// page is opened in this session. Counts in labels, e.g. "Candidates (3)", are dropped: they would be stale.
+const CACHE = 'vetan.pageTabs.v1';
+const readCache = (key: string): Record<string, PageTab[]> => {
+  try {
+    const all = JSON.parse(localStorage.getItem(CACHE) || '{}');
+    return all && typeof all[key] === 'object' ? all[key] : {};
+  } catch {
+    return {};
+  }
+};
+const writeCache = (key: string, page: string, list: PageTab[]) => {
+  try {
+    const all = JSON.parse(localStorage.getItem(CACHE) || '{}') || {};
+    all[key] = { ...(all[key] || {}), [page]: list.map((t) => ({ id: t.id, label: t.label.replace(/\s*\(\d+\)$/, '') })) };
+    localStorage.setItem(CACHE, JSON.stringify(all));
+  } catch {
+    /* storage unavailable: the sidebar learns the sub-pages when each page opens */
+  }
+};
+
+export const PageTabsProvider: React.FC<{ page: string; sub: string | null; setSub: (sub: string) => void; cacheKey?: string; children: React.ReactNode }> = ({
+  page, sub, setSub, cacheKey = '', children,
 }) => {
-  const [tabs, setTabs] = useState<Record<string, PageTab[]>>({});
+  const [tabs, setTabs] = useState<Record<string, PageTab[]>>(() => readCache(cacheKey));
   const [current, setCurrent] = useState<Record<string, string>>({});
+  // Another role (role switch or employee view): start from what that role saw before
+  useEffect(() => { setTabs(readCache(cacheKey)); setCurrent({}); }, [cacheKey]);
   const report = useCallback((p: string, list: PageTab[], cur: string) => {
     setTabs((prev) => (JSON.stringify(prev[p]) === JSON.stringify(list) ? prev : { ...prev, [p]: list }));
     setCurrent((prev) => (prev[p] === cur ? prev : { ...prev, [p]: cur }));
-  }, []);
+    writeCache(cacheKey, p, list);
+  }, [cacheKey]);
   const value = useMemo(() => ({ page, sub, setSub, tabs, current, report }), [page, sub, setSub, tabs, current, report]);
   return <PageTabsContext.Provider value={value}>{children}</PageTabsContext.Provider>;
 };
