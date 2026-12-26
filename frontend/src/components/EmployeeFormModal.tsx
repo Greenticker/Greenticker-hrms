@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Mail, UserPlus, X } from 'lucide-react';
-import { EmployeeFormFields, EmployeeFormValues } from './EmployeeFormFields';
+import { CodeStatus, EmployeeFormFields, EmployeeFormValues } from './EmployeeFormFields';
+import { api } from '../services/api';
 import { employeeService } from '../services/employeeService';
 import { onboardingQueueService } from '../services/onboardingQueueService';
 import { attendanceService } from '../services/attendanceService';
@@ -12,6 +13,7 @@ import { apiErrorMessages } from '../utils/access';
 const INACTIVE = ['TERMINATED', 'EXITED', 'INACTIVE'];
 
 const blankForm = (): EmployeeFormValues => ({
+  employeeCode: '',
   firstName: '',
   middleName: '',
   lastName: '',
@@ -76,6 +78,32 @@ export const EmployeeFormModal: React.FC<Props> = ({ title, subtitle, submitLabe
 
   const patch = (p: Partial<EmployeeFormValues>) => setValues((prev) => ({ ...prev, ...p }));
 
+  // Employee code: start with the next free code, and check every change for duplicates as HR types
+  type CodeCheck = { suggested: string; code?: string; available?: boolean; problem?: string | null };
+  const [codeStatus, setCodeStatus] = useState<CodeStatus>({ state: 'idle' });
+  const [suggested, setSuggested] = useState('');
+  useEffect(() => {
+    api.get<CodeCheck>('/employees/code-check').then((r) => {
+      setSuggested(r.suggested);
+      setValues((v) => ({ ...v, employeeCode: v.employeeCode || r.suggested }));
+    }).catch(() => setCodeStatus({ state: 'bad', message: 'Could not get the next employee code. Type one in.' }));
+  }, []);
+  useEffect(() => {
+    const code = values.employeeCode.trim();
+    if (!code) { setCodeStatus({ state: 'idle' }); return; }
+    setCodeStatus({ state: 'checking' });
+    let stale = false;
+    const t = window.setTimeout(() => {
+      api.get<CodeCheck>(`/employees/code-check?code=${encodeURIComponent(code)}`).then((r) => {
+        if (stale) return;
+        setCodeStatus(r.available
+          ? { state: 'ok', message: `${r.code} is available${r.code === suggested ? ' (next free code)' : ''}.` }
+          : { state: 'bad', message: `${r.problem || 'This code cannot be used.'}${r.suggested ? ` The next free code is ${r.suggested}.` : ''}` });
+      }).catch(() => { if (!stale) setCodeStatus({ state: 'idle', message: 'Could not check the code now; it is checked again when you save.' }); });
+    }, 350);
+    return () => { stale = true; window.clearTimeout(t); };
+  }, [values.employeeCode, suggested]);
+
   useEffect(() => {
     const failed = (what: string) => () => setErrors((prev) => [...prev, `Could not load ${what}. Close this form and try again.`]);
     employeeService.getDepartments().then(({ departments: list }) => {
@@ -102,6 +130,14 @@ export const EmployeeFormModal: React.FC<Props> = ({ title, subtitle, submitLabe
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (codeStatus.state === 'bad') {
+      setErrors([codeStatus.message || 'Choose another employee code.']);
+      return;
+    }
+    if (codeStatus.state === 'checking') {
+      setErrors(['Wait a moment: the employee code is still being checked.']);
+      return;
+    }
     if (!/^\d{10,13}$/.test(values.phone.replace(/[\s\-()+]/g, ''))) {
       setErrors(['Mobile number must have 10 to 13 digits.']);
       return;
@@ -151,6 +187,7 @@ export const EmployeeFormModal: React.FC<Props> = ({ title, subtitle, submitLabe
               onAddDept={() => setQuickAdd('department')}
               onAddSubdept={() => setQuickAdd('subdepartment')}
               onAddDesignation={() => setQuickAdd('designation')}
+              codeStatus={codeStatus}
             />
           </div>
 
@@ -164,7 +201,7 @@ export const EmployeeFormModal: React.FC<Props> = ({ title, subtitle, submitLabe
             <button type="button" onClick={onClose} className="px-4 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg cursor-pointer">
               Cancel
             </button>
-            <button type="submit" disabled={busy} className="px-5 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-primary-hover disabled:opacity-50 rounded-lg cursor-pointer">
+            <button type="submit" disabled={busy || codeStatus.state === 'bad'} className="px-5 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-primary-hover disabled:opacity-50 rounded-lg cursor-pointer">
               {busy ? 'Submitting...' : submitLabel}
             </button>
           </div>

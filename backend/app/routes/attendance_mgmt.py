@@ -12,6 +12,7 @@ Finance / Accounts / Auditors have read-only access to attendance.
 """
 
 import csv
+import math
 import hashlib
 import io
 import re
@@ -28,7 +29,7 @@ from app.routes.common import audit, read_body, read_fields_and_files
 from app.routes.leave import credit_compoff, holidays_for
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
-from app.utils.jsutil import js_str, now_iso, now_ms, rand_base36, today_str
+from app.utils.jsutil import js_str, now_iso, now_ms, office_today_str, rand_base36, today_str
 from app.utils.workflow import (
     actor_name, add_payroll_input, cancel_payroll_inputs, employee_name, is_in_team, manager_of, my_employee_id,
     notify_employee, notify_roles,
@@ -62,7 +63,9 @@ def settings() -> dict:
             "halfDayMinHours": 4,
             "fullDayMinHours": 8,
         }
-    return modules_store.attendanceSettings["settings"]
+    s = modules_store.attendanceSettings["settings"]
+    s.setdefault("missedPunchDeductionDays", 1.0)  # PL (then LOP) per missed punch left unregularised
+    return s
 
 
 @router.get("/attendance/settings")
@@ -85,6 +88,14 @@ async def save_settings(request: Request, user: dict = Depends(require_role(ATT_
             if not lo <= v <= hi:
                 raise ApiError(400, f"{key} must be between {lo} and {hi}.")
             s[key] = v
+    if "missedPunchDeductionDays" in b:
+        try:
+            v = float(b["missedPunchDeductionDays"])
+        except (TypeError, ValueError):
+            v = -1
+        if v not in (0.5, 1.0):
+            raise ApiError(400, "A missed punch costs either half a day (0.5) or a full day (1).")
+        s["missedPunchDeductionDays"] = v
     if "outsideGeofence" in b:
         if b["outsideGeofence"] not in ("FLAG", "BLOCK"):
             raise ApiError(400, "outsideGeofence must be FLAG or BLOCK.")
@@ -117,6 +128,99 @@ def shift_for(emp: dict, on: str) -> Optional[dict]:
     return shift
 
 
+# ------------------------------------------------------------------ policy lists (attendance exception / payroll on attendance)
+
+INACTIVE_STATUSES = ("TERMINATED", "EXITED", "INACTIVE", "ABSCONDED", "DEACTIVATED")
+# list id -> (employee field, title). Both default to No.
+POLICY_LISTS = {
+    "exempt": ("attendanceExempt", "Attendance exception"),
+    "payroll": ("payrollOnAttendance", "Payroll on attendance"),
+}
+
+
+def is_exempt(emp: Optional[dict]) -> bool:
+    """Exempted employees do not follow the attendance policy: no late marks, no LOP or PL cut from attendance."""
+    return bool((emp or {}).get("attendanceExempt"))
+
+
+def pays_on_attendance(emp: Optional[dict]) -> bool:
+    """Salary follows attendance (absent days, half days and late marks become loss of pay). Default: no."""
+    return bool((emp or {}).get("payrollOnAttendance"))
+
+
+def policy_list_spec(list_id: str) -> tuple:
+    spec = POLICY_LISTS.get(list_id)
+    if not spec:
+        raise ApiError(404, "Unknown list. Use exempt or payroll.")
+    return spec
+
+
+def set_policy_flag(user: dict, emp: dict, list_id: str, value: bool, source: str) -> bool:
+    """Set one employee's yes/no on a list; True when it changed. Nobody changes their own."""
+    field, title = policy_list_spec(list_id)
+    if emp["_id"] == my_employee_id(user):
+        raise ApiError(403, f"You cannot change your own {title.lower()} setting. Another HR user has to do it.")
+    if js_str(emp.get("status") or "").upper() in INACTIVE_STATUSES:
+        raise ApiError(400, f"{employee_name(emp['_id'])} is no longer active ({emp.get('status')}).")
+    old = bool(emp.get(field))
+    if old == bool(value):
+        return False
+    emp[field] = bool(value)
+    emp[f"{field}UpdatedBy"] = actor_name(user)
+    emp[f"{field}UpdatedAt"] = now_iso()
+    audit(user, "ATTENDANCE_POLICY_LIST_UPDATED", "ATTENDANCE", "Employee", emp["_id"], {
+        "employeeCode": emp.get("employeeCode"), "list": title, "source": source,
+        "changes": [{"field": title, "oldValue": "Yes" if old else "No", "newValue": "Yes" if value else "No"}],
+    })
+    return True
+
+
+def _policy_rows(field: str) -> list:
+    rows = []
+    for e in db_store.employees.values():
+        if js_str(e.get("status") or "").upper() in INACTIVE_STATUSES:
+            continue
+        rows.append({"employeeId": e["_id"], "employeeCode": e.get("employeeCode"), "employeeName": employee_name(e["_id"]),
+                     "department": e.get("department"), "designation": e.get("designation"), "value": bool(e.get(field)),
+                     "updatedBy": e.get(f"{field}UpdatedBy"), "updatedAt": e.get(f"{field}UpdatedAt")})
+    return sorted(rows, key=lambda r: (r["employeeCode"] or "", r["employeeName"] or ""))
+
+
+@router.get("/attendance/policy-lists/{list_id}")
+async def get_policy_list(list_id: str, user: dict = Depends(require_role(ATT_READ_ALL, "FINANCE", "ACCOUNTS"))):
+    field, title = policy_list_spec(list_id)
+    rows = _policy_rows(field)
+    return {"list": list_id, "title": title, "rows": rows, "yes": sum(1 for r in rows if r["value"]),
+            "canEdit": user.get("role") in ATT_HR, "me": my_employee_id(user)}
+
+
+@router.put("/attendance/policy-lists/{list_id}")
+async def save_policy_list(list_id: str, request: Request, user: dict = Depends(require_role(ATT_HR))):
+    """Body: {changes: [{employeeId, value}]}. Every row is checked first; nothing is saved if any is wrong."""
+    field, title = policy_list_spec(list_id)
+    changes = (await read_body(request)).get("changes")
+    if not isinstance(changes, list) or not changes:
+        raise ApiError(400, "Nothing to save.")
+    errors, todo = [], []
+    for c in changes:
+        emp = db_store.employees.get(js_str((c or {}).get("employeeId") or ""))
+        if not emp:
+            errors.append("An employee in the list was not found.")
+            continue
+        if emp["_id"] == my_employee_id(user):
+            errors.append(f"You cannot change your own {title.lower()} setting.")
+            continue
+        if js_str(emp.get("status") or "").upper() in INACTIVE_STATUSES:
+            errors.append(f"{employee_name(emp['_id'])} is no longer active.")
+            continue
+        todo.append((emp, bool(c.get("value"))))
+    if errors:
+        raise ApiError(400, errors[0], errors=errors)
+    changed = sum(1 for emp, value in todo if set_policy_flag(user, emp, list_id, value, "SCREEN"))
+    rows = _policy_rows(field)
+    return {"list": list_id, "title": title, "changed": changed, "rows": rows, "yes": sum(1 for r in rows if r["value"])}
+
+
 def mark_timing(record: dict, emp: dict) -> None:
     """Late coming (after start + grace) and early going (before end), using the day's shift."""
     shift = shift_for(emp, record["date"])
@@ -131,7 +235,7 @@ def mark_timing(record: dict, emp: dict) -> None:
         if shift.get("isNightShift") and late < -12 * 60:
             late += 24 * 60
         record["lateMinutes"] = max(0, late)
-        record["isLate"] = late > grace
+        record["isLate"] = late > grace and not is_exempt(emp)
         if record["isLate"] and record.get("status") in ("PRESENT", None):
             record["status"] = "LATE"
     if end is not None and cout is not None:
@@ -258,7 +362,7 @@ async def raise_request(request: Request, user: dict = Depends(require_auth)):
         d = date.fromisoformat(day)
     except ValueError:
         raise ApiError(400, "Date must be YYYY-MM-DD.")
-    if d > date.today():
+    if day > office_today_str():
         raise ApiError(400, "You cannot raise this for a future date.")
     if not reason:
         raise ApiError(400, "Give a reason.")
@@ -388,7 +492,7 @@ def check_attendance_row(emp: dict, row: dict) -> dict:
     errors = []
     day, cin, cout = row["date"], row["checkInTime"], row["checkOutTime"]
     status = row["status"] or "PRESENT"
-    if day > date.today().isoformat():
+    if day > office_today_str():
         errors.append("Date is in the future.")
     if emp.get("joiningDate") and day < emp["joiningDate"][:10]:
         errors.append(f"Date is before the employee joined ({emp['joiningDate'][:10]}).")
@@ -548,13 +652,38 @@ def _month_days(month: str) -> list:
     return out
 
 
-def summarise(emp: dict, month: str) -> dict:
+def regularization_requested(emp_id: str, day: str) -> bool:
+    """A regularization raised for the day that is waiting or was approved: the missed punch is being dealt with."""
+    return any(r for r in modules_store.attendanceRequests.values()
+               if r.get("employeeId") == emp_id and r.get("date") == day and r.get("kind") == "REGULARIZATION"
+               and r.get("status") in ("PENDING", "APPROVED"))
+
+
+def is_missed_punch(rec: Optional[dict], day: str, today: str) -> bool:
+    """Only one of check-in / check-out on a past day, not corrected since."""
+    if not rec or day >= today or rec.get("isRegularized"):
+        return False
+    return bool(rec.get("checkInTime")) != bool(rec.get("checkOutTime"))
+
+
+def pl_available(emp_id: str, credit_back: float = 0.0) -> float:
+    """Privilege (earned) leave the employee can still use, in half days. `credit_back` adds back what an
+    earlier finalise of the same month already took, so re-finalising does not take it twice."""
+    from app.routes.leave import balance_view
+    row = next((r for r in balance_view(emp_id) if r.get("code") == "EL"), None)
+    if not row or row.get("available") is None:
+        return 0.0
+    return math.floor(((row["available"] or 0) + credit_back) * 2 + 1e-9) / 2
+
+
+def summarise(emp: dict, month: str, pl_credit_back: float = 0.0) -> dict:
     from app.routes.leave import _settings as leave_settings
     weekend = set(leave_settings().get("weekendDays") or [5, 6])
     hols = holidays_for(emp)
     joined = (emp.get("joiningDate") or "0000")[:10]
     exited = (emp.get("exitedOn") or "9999")[:10]
-    last_day = min(date.today().isoformat(), exited)
+    today = office_today_str()
+    last_day = min(today, exited)
     recs = {r["date"]: r for r in db_store.attendanceRecords.values() if r.get("employeeId") == emp["_id"] and (r.get("date") or "").startswith(month)}
     leave_days = {}
     for lr in modules_store.leaveRequests.values():
@@ -565,6 +694,7 @@ def summarise(emp: dict, month: str) -> dict:
                 leave_days[d.isoformat()] = 0.5 if lr.get("isHalfDay") else 1
     working = present = absent = half = on_leave = 0.0
     late = 0
+    missed: list = []
     for d in _month_days(month):
         day = d.isoformat()
         if day < joined or day > last_day or d.weekday() in weekend or day in hols:
@@ -576,6 +706,9 @@ def summarise(emp: dict, month: str) -> dict:
             if leave_days[day] == 0.5 and rec and rec.get("status") in PRESENT_STATUSES:
                 present += 0.5
             continue
+        if is_missed_punch(rec, day, today) and not regularization_requested(emp["_id"], day):
+            missed.append(day)
+            continue
         if rec and rec.get("status") in PRESENT_STATUSES:
             if rec.get("status") == "HALF_DAY":
                 present += 0.5
@@ -585,14 +718,50 @@ def summarise(emp: dict, month: str) -> dict:
             late += 1 if rec.get("isLate") or rec.get("status") == "LATE" else 0
         else:
             absent += 1
+    exempt, on_attendance = is_exempt(emp), pays_on_attendance(emp)
     per_half = int(settings()["lateMarksPerHalfDay"])
-    late_deduction = (late // per_half) * 0.5
+    late_deduction = 0.0 if exempt else (late // per_half) * 0.5
+    # Absent days, half days and late marks cost pay only for people paid on attendance
+    attendance_lop = absent + half + late_deduction if on_attendance and not exempt else 0.0
+    # A missed punch nobody asked to regularise is taken from privilege leave, and as loss of pay once that runs out
+    missed_days = 0.0 if exempt else len(missed) * float(settings()["missedPunchDeductionDays"])
+    pl_cut = min(missed_days, pl_available(emp["_id"], pl_credit_back)) if missed_days else 0.0
+    missed_lop = round(missed_days - pl_cut, 2)
     ot_hours = sum(r.get("hours") or 0 for r in modules_store.attendanceRequests.values()
                    if r["employeeId"] == emp["_id"] and r["kind"] == "OVERTIME" and r["status"] == "APPROVED" and r["date"].startswith(month))
     return {"employeeId": emp["_id"], "employeeName": employee_name(emp["_id"]), "employeeCode": emp.get("employeeCode"),
             "department": emp.get("department"), "month": month, "workingDays": working, "presentDays": present,
             "leaveDays": on_leave, "halfDays": half, "absentDays": absent, "lateMarks": late, "lateDeductionDays": late_deduction,
-            "lopDays": absent + half + late_deduction, "approvedOvertimeHours": round(ot_hours, 2)}
+            "attendanceExempt": exempt, "payrollOnAttendance": on_attendance,
+            "missedPunches": len(missed), "missedPunchDates": missed, "plDeducted": pl_cut, "missedPunchLopDays": missed_lop,
+            "attendanceLopDays": attendance_lop, "lopDays": round(attendance_lop + missed_lop, 2), "approvedOvertimeHours": round(ot_hours, 2)}
+
+
+def _missed_punch_adjustment_id(emp_id: str, month: str) -> str:
+    return f"ladj_missedpunch_{month}_{emp_id}"
+
+
+def _give_back_pl(emp_id: str, month: str, days: float) -> None:
+    """Undo the privilege leave an earlier finalise of this month took (before finalising it again)."""
+    from app.routes.leave import _balance_doc
+    modules_store.leaveAdjustments.pop(_missed_punch_adjustment_id(emp_id, month), None)
+    if days:
+        b = _balance_doc(emp_id)["earned"]
+        b["used"] = round(max(0.0, (b.get("used") or 0) - days), 2)
+
+
+def _take_pl(user: dict, emp_id: str, month: str, days: float, dates: list) -> None:
+    from app.routes.leave import _balance_doc
+    b = _balance_doc(emp_id)["earned"]
+    b["used"] = round((b.get("used") or 0) + days, 2)
+    listed = ", ".join(dates)
+    aid = _missed_punch_adjustment_id(emp_id, month)
+    modules_store.leaveAdjustments[aid] = {
+        "_id": aid, "employeeId": emp_id, "leaveType": "EL", "days": -days, "kind": "MISSED_PUNCH", "month": month,
+        "reason": f"Missed punch without a regularization request: {listed}", "by": actor_name(user), "byUserId": user["_id"], "at": now_iso()}
+    notify_employee(emp_id, "Privilege leave deducted for missed punches",
+                    f"{days:g} day(s) of privilege leave were deducted for {month} because a punch was missing and no regularization was raised ({listed}).",
+                    "ATTENDANCE")
 
 
 @router.get("/attendance/summary")
@@ -614,22 +783,38 @@ async def finalize_month(request: Request, user: dict = Depends(require_role(ATT
     month = js_str(b.get("month") or "")[:7]
     if not re.match(r"^\d{4}-\d{2}$", month):
         raise ApiError(400, "Month must be YYYY-MM.")
-    if month > today_str()[:7]:
+    if month > office_today_str()[:7]:
         raise ApiError(400, "You cannot finalise a future month.")
     if is_locked(month):
         raise ApiError(423, f"{month} is locked; unlock it to re-finalise.")
-    rows = {e["_id"]: summarise(e, month) for e in db_store.employees.values() if e.get("status") not in ("TERMINATED", "INACTIVE")}
+    before = ((modules_store.attendanceSummaries.get(month) or {}).get("rows") or {})
+    taken = {emp_id: float(r.get("plDeducted") or 0) for emp_id, r in before.items()}
+    rows = {e["_id"]: summarise(e, month, taken.get(e["_id"], 0.0)) for e in db_store.employees.values()
+            if e.get("status") not in ("TERMINATED", "INACTIVE")}
     if b.get("dryRun"):
         return {"dryRun": True, "rows": list(rows.values())}
+    for emp_id in set(taken) - set(rows):
+        _give_back_pl(emp_id, month, taken[emp_id])
     for emp_id, row in rows.items():
+        _give_back_pl(emp_id, month, taken.get(emp_id, 0.0))
+        if row["plDeducted"]:
+            _take_pl(user, emp_id, month, row["plDeducted"], row["missedPunchDates"])
         cancel_payroll_inputs(f"attendance:{month}:{emp_id}")
         if row["lopDays"]:
+            parts = []
+            if row["attendanceLopDays"]:
+                parts.append(f"absent {row['absentDays']:g}, half days {row['halfDays']:g}, late {row['lateDeductionDays']:g}")
+            if row["missedPunchLopDays"]:
+                parts.append(f"missed punches {row['missedPunchLopDays']:g} (no privilege leave left)")
             add_payroll_input(emp_id, month, "LOP_DAYS", days=row["lopDays"], source="ATTENDANCE", source_id=f"attendance:{month}:{emp_id}",
-                              label=f"Attendance LOP {month} (absent {row['absentDays']:g}, half days {row['halfDays']:g}, late {row['lateDeductionDays']:g})",
-                              by=user)
+                              label=f"Attendance LOP {month} ({'; '.join(parts)})", by=user)
     modules_store.attendanceSummaries[month] = {"_id": month, "rows": rows, "by": actor_name(user), "at": now_iso()}
     audit(user, "ATTENDANCE_MONTH_FINALISED", "ATTENDANCE", "AttendanceMonth", month,
           {"employees": len(rows), "lopDays": sum(r["lopDays"] for r in rows.values())})
+    if any(r["missedPunches"] for r in rows.values()):
+        audit(user, "ATTENDANCE_MISSED_PUNCHES_DEDUCTED", "ATTENDANCE", "AttendanceMonth", month, {
+            "missedPunches": sum(r["missedPunches"] for r in rows.values()), "plDeducted": sum(r["plDeducted"] for r in rows.values()),
+            "missedPunchLopDays": sum(r["missedPunchLopDays"] for r in rows.values())})
     return {"dryRun": False, "rows": list(rows.values())}
 
 
@@ -679,14 +864,14 @@ async def my_month(month: Optional[str] = None, employeeId: Optional[str] = None
     emp = db_store.employees.get(emp_id)
     if not emp:
         raise ApiError(404, "Employee not found.")
-    month = (month or today_str()[:7])[:7]
+    month = (month or office_today_str()[:7])[:7]
     if not re.match(r"^\d{4}-\d{2}$", month):
         raise ApiError(400, "Month must be YYYY-MM.")
 
     s = settings()
     weekend = set(leave_settings().get("weekendDays") or [5, 6])
     hols = holidays_for(emp)
-    today = today_str()
+    today = office_today_str()
     joined = (emp.get("joiningDate") or "0000")[:10]
     recs = {r["date"]: r for r in db_store.attendanceRecords.values() if r.get("employeeId") == emp_id and (r.get("date") or "").startswith(month)}
     leaves = {}
@@ -698,13 +883,26 @@ async def my_month(month: Optional[str] = None, employeeId: Optional[str] = None
                                              "half": bool(lr.get("isHalfDay"))}
 
     days, tot = [], {"workedMinutes": 0, "expectedMinutes": 0, "overtimeMinutes": 0, "shortMinutes": 0, "lateMarks": 0,
-                     "present": 0.0, "absent": 0, "leave": 0.0, "halfDays": 0, "holidays": 0, "weeklyOffs": 0}
+                     "present": 0.0, "absent": 0, "leave": 0.0, "halfDays": 0, "holidays": 0, "weeklyOffs": 0, "missedPunches": 0}
+    exempt = is_exempt(emp)
     for d in _month_days(month):
         day = d.isoformat()
         win = shift_window(shift_for(emp, day))
         rec = recs.get(day)
         row = {"date": day, "weekday": d.strftime("%a"), "shift": win["name"], "shiftStart": win["startTime"], "shiftEnd": win["endTime"]}
-        if day in hols:
+        off = hols.get(day) or ("Weekly off" if d.weekday() in weekend else None)
+        if off and rec and (rec.get("checkInTime") or rec.get("checkOutTime")):
+            # Worked on a weekly off / holiday: show the punches (comp-off can be claimed for it)
+            worked = int(rec.get("totalMinutesWorked") or 0) if rec.get("checkOutTime") else 0
+            row.update(kind="WORKED_OFF_DAY", label=f"Worked on {off.lower() if off == 'Weekly off' else off}", offDay=off,
+                       checkIn=rec.get("checkInTime"), checkOut=rec.get("checkOutTime"), workedMinutes=worked, overtimeMinutes=worked,
+                       regularized=bool(rec.get("isRegularized")), workMode=rec.get("workMode"))
+            if day == today and not rec.get("checkOutTime"):
+                row["leaveAt"] = leave_times(rec.get("checkInTime"), win)
+            tot["workedMinutes"] += worked
+            tot["overtimeMinutes"] += worked
+            tot["holidays" if day in hols else "weeklyOffs"] += 1
+        elif day in hols:
             row.update(kind="HOLIDAY", label=hols[day])
             tot["holidays"] += 1
         elif d.weekday() in weekend:
@@ -719,6 +917,12 @@ async def my_month(month: Optional[str] = None, employeeId: Optional[str] = None
         elif day in leaves and not (rec and rec.get("checkInTime") and leaves[day]["half"]):
             row.update(kind="LEAVE", label=leaves[day]["type"], leave=leaves[day])
             tot["leave"] += 0.5 if leaves[day]["half"] else 1
+        elif is_missed_punch(rec, day, today):
+            requested = regularization_requested(emp_id, day)
+            row.update(kind="MISSED_PUNCH", label="Regularization raised" if requested else "Missed punch",
+                       checkIn=rec.get("checkInTime"), checkOut=rec.get("checkOutTime"), regularizationRaised=requested,
+                       workMode=rec.get("workMode"))
+            tot["missedPunches"] += 0 if requested else 1
         elif rec and rec.get("checkInTime"):
             status = rec.get("status") or "PRESENT"
             row.update(kind=status, label=status.replace("_", " ").title(), checkIn=rec.get("checkInTime"), checkOut=rec.get("checkOutTime"),
@@ -749,7 +953,8 @@ async def my_month(month: Optional[str] = None, employeeId: Optional[str] = None
 
     tot["balanceMinutes"] = tot["overtimeMinutes"] - tot["shortMinutes"]
     per_half = int(s["lateMarksPerHalfDay"])
-    tot["lateDeductionDays"] = (tot["lateMarks"] // per_half) * 0.5
+    tot["lateDeductionDays"] = 0 if exempt else (tot["lateMarks"] // per_half) * 0.5
+    missed_cost = float(s["missedPunchDeductionDays"])
     today_shift = shift_window(shift_for(emp, today))
     today_rec = db_store.attendanceRecords.get(f"att_{emp_id}_{today}") or next(
         (r for r in db_store.attendanceRecords.values() if r.get("employeeId") == emp_id and r.get("date") == today), None)
@@ -766,16 +971,29 @@ async def my_month(month: Optional[str] = None, employeeId: Optional[str] = None
         "lines": [
             f"Your shift: {today_shift['name']}, {today_shift['startTime']} to {today_shift['endTime']}, including a {today_shift['breakMinutes']}-minute break.",
             f"Grace period: {today_shift['graceMinutes']} minutes. A check-in after {_hhmm((_minutes(today_shift['startTime']) or 0) + today_shift['graceMinutes'])} is a late mark.",
-            f"Every {per_half} late marks in a month cost half a day's pay (loss of pay).",
+            (f"Every {per_half} late marks in a month cost half a day's pay (loss of pay)." if pays_on_attendance(emp)
+             else f"Late marks are recorded (every {per_half} count as half a day), but they reduce pay only for employees paid on attendance."),
             f"Under {float(s['halfDayMinHours']):g} hours of work (after the break) is a half day; a full day is {float(s['fullDayMinHours']):g} hours.",
             "Leaving before your shift ends is marked as early going.",
             f"Overtime needs approval and is paid at {float(s['otMultiplier']):g}x your hourly rate.",
             f"Comp-off for working on a weekly off or holiday must be used within {int(s['compOffExpiryDays'])} days.",
             "Check-in and check-out need your GPS location; " + ("punches outside the office geo-fence are blocked." if s["outsideGeofence"] == "BLOCK"
                                                                   else "punches outside the office geo-fence are accepted but flagged."),
-            "Missed a punch or wrong time? Raise a regularization request from Attendance.",
+            f"Missed a punch? Raise a regularization request before the month is finalised. Otherwise each missed punch costs "
+            f"{'half a day' if missed_cost == 0.5 else 'a full day'} of privilege leave, or loss of pay if you have no privilege leave left.",
+            ("Your salary is paid on attendance: absent days, half days and late-mark deductions are loss of pay."
+             if pays_on_attendance(emp) else "Your salary is not paid on attendance: absent days and late marks do not reduce it."),
         ],
+        "exempt": exempt,
+        "payrollOnAttendance": pays_on_attendance(emp),
+        "missedPunchDeductionDays": missed_cost,
     }
+    if exempt:
+        rules["lines"] = [
+            "You are exempted from the attendance policy: late marks, missed punches and absences are not deducted from your leave or pay.",
+            f"Your shift for reference: {today_shift['name']}, {today_shift['startTime']} to {today_shift['endTime']}.",
+            "Please keep punching in and out so your attendance record stays complete.",
+        ]
     today_info = None
     if today.startswith(month) or not month:
         cin = (today_rec or {}).get("checkInTime")

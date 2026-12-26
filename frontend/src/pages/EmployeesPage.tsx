@@ -31,7 +31,7 @@ const EMPLOYEE_UPLOADS = {
   employees: {
     title: 'New employees',
     menu: 'Create employee records and logins',
-    description: 'Every row is checked like the Add Employee form: required fields, valid PAN, Aadhaar and mobile, departments that exist, and no e-mail, PAN or Aadhaar already in use. Employee codes are given automatically.',
+    description: 'Every row is checked like the Add Employee form: required fields, valid PAN, Aadhaar and mobile, departments that exist, and no e-mail, PAN or Aadhaar already in use. Employee code is optional: leave it blank for the next free code; a code already used by anyone (including former employees) is refused.',
   },
   'employee-ids': {
     title: 'Statutory IDs',

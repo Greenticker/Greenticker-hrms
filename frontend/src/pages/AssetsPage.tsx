@@ -20,19 +20,22 @@ const READ_ALL = moduleRoles('asset', [...ADMINS, 'HR', 'FINANCE', 'ACCOUNTS', '
 // May record new assets (mirrors ASSET_CREATORS in the API). Issuing etc. stays admin-only.
 const CREATORS = moduleRoles('asset', [...ADMINS, 'HR'], 'write');
 
+/** The Assets sub-pages a role sees (also used by the sidebar before the page is opened). */
+export const assetTabs = (role: string, hasEmployee: boolean) => {
+  const t: { id: Tab; label: string }[] = [];
+  if (hasEmployee) t.push({ id: 'mine', label: 'My assets' });
+  t.push({ id: 'requests', label: 'Requests' });
+  if (READ_ALL.includes(role)) t.push({ id: 'all', label: 'Asset master' }, { id: 'register', label: 'Register & depreciation' });
+  return t;
+};
+
 export const AssetsPage: React.FC = () => {
   const { user } = useAuth();
   const role = user?.role || '';
   const hasEmployee = !!(user?.employee || user?.employeeId);
   const isAdmin = ADMINS.includes(role);
   const canCreate = CREATORS.includes(role);
-  const tabs = useMemo(() => {
-    const t: { id: Tab; label: string }[] = [];
-    if (hasEmployee) t.push({ id: 'mine', label: 'My assets' });
-    t.push({ id: 'requests', label: 'Requests' });
-    if (READ_ALL.includes(role)) t.push({ id: 'all', label: 'Asset master' }, { id: 'register', label: 'Register & depreciation' });
-    return t;
-  }, [hasEmployee, role]);
+  const tabs = useMemo(() => assetTabs(role, hasEmployee), [hasEmployee, role]);
   // Asset admins (e.g. the IT head) land on the asset master, everyone else on their own assets
   // Shown as sub-items of Assets in the sidebar
   const [tab, setTab] = usePageTabs<Tab>('assets', tabs, isAdmin && tabs.some((t) => t.id === 'all') ? 'all' : undefined);

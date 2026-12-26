@@ -268,6 +268,46 @@ export interface IncomeTaxPreview {
   };
 }
 
+export interface MonthlyChallan {
+  _id: string; month: string; fy: string; quarter: string; dueDate: string; lateByDays: number;
+  challanSerialNo: string; bsrCode: string; bankName: string; voucherDate: string; paymentDate: string; deductionDate: string;
+  minorHead: string; minorHeadLabel: string; chequeDdNumber: string | null; ackNumber: string | null;
+  tds: number; surcharge: number; educationCess: number; interest: number; others: number; lateFee: number; totalAmount: number;
+  allocated: string[]; allocatedCount: number; allocatedTax: number; challanTax: number; inForm24Q?: boolean;
+  recordedBy?: string; recordedAt?: string; updatedBy?: string; updatedAt?: string;
+}
+export type ChallanStatus = 'DEPOSITED' | 'DEPOSITED_LATE' | 'PART_ALLOCATED' | 'NO_PAYROLL' | 'NO_TDS' | 'DUE' | 'OVERDUE';
+export interface ChallanMonth {
+  month: string; quarter: string; dueDate: string; employees: number; tdsDeducted: number; tdsAllocated: number; notAllocated: number;
+  status: ChallanStatus; challans: MonthlyChallan[];
+}
+export interface ChallanEmployee {
+  employeeId: string; employeeName: string; employeeCode: string; panNumber: string;
+  months: Record<string, { deducted: number; deposited: number; challan: string | null }>;
+  tdsDeducted: number; tdsDeposited: number; pending: number;
+}
+export interface ChallanTreeMonth { month: string; quarter: string; status: ChallanStatus; tdsDeducted: number; tdsAllocated: number; challans: { _id: string; challanSerialNo: string; totalAmount: number }[] }
+export interface ChallanView {
+  fy: string; quarter: string; month: string; years: string[];
+  quarters: { id: string; label: string; months: string[] }[];
+  tree: ChallanTreeMonth[];
+  months: ChallanMonth[]; employees: ChallanEmployee[]; canEdit: boolean; minorHeads: { id: string; label: string }[];
+  totals: {
+    tdsDeducted: number; tdsDeposited: number; challanTax: number; surcharge: number; educationCess: number; interest: number; others: number;
+    lateFee: number; totalPaid: number; challans: number; pendingMonths: number; pending: number;
+  };
+}
+export interface ChallanRow {
+  key: string; employeeId: string; employeeName: string; employeeCode: string; panNumber: string; type: string; tds: number; taxable: number;
+  allocatedTo: { _id: string; challanSerialNo: string } | null;
+}
+export interface ChallanDetail { challan: MonthlyChallan; rows: ChallanRow[]; canEdit: boolean }
+export interface ChallanInput {
+  month: string; challanSerialNo: string; totalAmount: string; voucherDate: string; bsrCode: string; bankName: string;
+  tds: string; surcharge: string; educationCess: string; interest: string; others: string; chequeDdNumber: string;
+  paymentDate: string; deductionDate: string; ackNumber: string; minorHead: string; lateFee: string;
+}
+
 export const payrollService = {
   myPayslips: () => request<{ payslips: PayslipFull[] }>('/payroll/payslips'),
   payslipsFor: (month: string) => request<{ payslips: PayslipFull[] }>(`/payroll/payslips?month=${month}`),
@@ -301,6 +341,14 @@ export const payrollService = {
   resetScheduleMonth: (id: string, month: string) => send<{ schedule: PaySchedule }>(`/payroll/schedules/${id}/months/${month}`, 'DELETE'),
   stopSchedule: (id: string, fromMonth: string, reason: string) => send<{ schedule: PaySchedule }>(`/payroll/schedules/${id}/stop`, 'POST', { fromMonth, reason }),
   deleteSchedule: (id: string) => send(`/payroll/schedules/${id}`, 'DELETE'),
+
+  challans: (fy: string, quarter: string, month: string) =>
+    request<ChallanView>(`/payroll/challans?fy=${encodeURIComponent(fy)}&quarter=${quarter}&month=${month}`),
+  monthlyChallan: (id: string) => request<ChallanDetail>(`/payroll/challans/${id}`),
+  recordMonthlyChallan: (data: ChallanInput) => send<ChallanDetail>('/payroll/challans', 'POST', data),
+  editMonthlyChallan: (id: string, data: ChallanInput) => send<ChallanDetail>(`/payroll/challans/${id}`, 'PUT', data),
+  deleteMonthlyChallan: (id: string) => send(`/payroll/challans/${id}`, 'DELETE'),
+  allocateChallan: (id: string, keys: string[], on: boolean) => send<ChallanDetail>(`/payroll/challans/${id}/${on ? 'allocate' : 'unallocate'}`, 'POST', { keys }),
 
   salaryControls: () => request<{ controls: SalaryControl[] }>('/payroll/salary-controls'),
   addSalaryControl: (data: { employeeId: string; type: SalaryControl['type']; fromMonth: string; toMonth: string; reason: string }) =>

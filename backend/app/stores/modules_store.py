@@ -75,6 +75,7 @@ class ModulesStore:
         self.resignations: dict = {}
         # Recruitment > JD & screening: job descriptions, their interview questions and resume scores
         self.jobDescriptions: dict = {}
+        self.tdsChallans: dict = {}
         # Leave rules and payroll inputs (filled with defaults on first use)
         self.leaveTypes: dict = {}
         self.leaveSettings: dict = {}

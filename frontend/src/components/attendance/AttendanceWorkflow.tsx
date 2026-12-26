@@ -6,6 +6,8 @@ import { apiErrorMessages, canWriteMaster, isReadOnlyRole, moduleRoles } from '.
 import { Lock, Unlock, Upload, X } from 'lucide-react';
 import { BulkUploadButton } from '../common/BulkUpload';
 import { MyMonth } from './MyMonth';
+import { PolicyList } from './PolicyList';
+import { officeMonth, officeToday } from '../../utils/officeDate';
 
 /**
  * Attendance requests (regularization / overtime / comp-off), manager approvals, the month
@@ -44,19 +46,47 @@ interface SummaryRow {
   lateDeductionDays: number;
   lopDays: number;
   approvedOvertimeHours: number;
+  attendanceExempt?: boolean;
+  payrollOnAttendance?: boolean;
+  missedPunches?: number;
+  missedPunchDates?: string[];
+  plDeducted?: number;
+  missedPunchLopDays?: number;
+  attendanceLopDays?: number;
 }
 
 const KIND_LABEL: Record<Kind, string> = { REGULARIZATION: 'Regularization (missed punch)', OVERTIME: 'Overtime', COMP_OFF: 'Comp-off' };
 const STATUS_STYLE: Record<string, string> = { PENDING: 'bg-amber-100 text-amber-800', APPROVED: 'bg-emerald-100 text-emerald-800', REJECTED: 'bg-rose-100 text-rose-800' };
 const inputCls = 'w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary/25';
 const btn = (tone: string) => `px-3 py-1.5 rounded-lg font-semibold text-xs cursor-pointer disabled:opacity-50 ${tone}`;
-const thisMonth = () => new Date().toISOString().slice(0, 7);
+const thisMonth = officeMonth;
 const ATT_HR = moduleRoles('attendance', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'], 'write');
 const ATT_ADMIN = moduleRoles('attendance', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2'], 'write');
 const DEVICE_ADMIN = moduleRoles('attendance', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2'], 'write', false);
 const ATT_TOOLS = moduleRoles('attendance', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'AUDITORS']);
+// Attendance exception / Payroll on attendance lists: HR edits; admins, auditors and finance can look
+const POLICY_VIEW = moduleRoles('attendance', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'AUDITORS', 'FINANCE', 'ACCOUNTS']);
 
 /** Attendance's sub-pages (sidebar): "Today" shows `today` (check-in and log), the rest the request panel. */
+type AttTab = 'today' | 'calendar' | 'requests' | 'approvals' | 'summary' | 'exceptions' | 'payrollbasis' | 'tools';
+
+/** The Attendance sub-pages a role sees; `approvals` is the count waiting (unknown until the page loads its data). */
+export const attendanceTabs = (role: string, hasEmployee: boolean, approvals?: number) => {
+  const readOnly = isReadOnlyRole(role);
+  const isHr = ATT_HR.includes(role);
+  const rows: [AttTab, string, boolean][] = [
+    ['today', 'Today', true],
+    ['calendar', 'My calendar & rules', hasEmployee],
+    ['requests', 'My requests', !readOnly],
+    ['approvals', approvals === undefined ? 'Approvals' : `Approvals (${approvals})`, (approvals || 0) > 0 || role === 'MANAGER' || isHr],
+    ['summary', 'Month summary', true],
+    ['exceptions', 'Attendance exception', POLICY_VIEW.includes(role)],
+    ['payrollbasis', 'Payroll on attendance', POLICY_VIEW.includes(role)],
+    ['tools', 'HR tools', ATT_TOOLS.includes(role)],
+  ];
+  return rows.filter(([, , s]) => s).map(([id, label]) => ({ id, label }));
+};
+
 export const AttendanceWorkflow: React.FC<{ today: React.ReactNode }> = ({ today }) => {
   const { user } = useAuth();
   const role = user?.role || 'EMPLOYEE';
@@ -133,18 +163,9 @@ export const AttendanceWorkflow: React.FC<{ today: React.ReactNode }> = ({ today
     </div>
   );
 
-  type AttTab = 'today' | 'calendar' | 'requests' | 'approvals' | 'summary' | 'tools';
-  const tabs: [AttTab, string, boolean][] = [
-    ['today', 'Today', true],
-    ['calendar', 'My calendar & rules', !!(user?.employee || user?.employeeId)],
-    ['requests', 'My requests', !readOnly],
-    ['approvals', `Approvals (${approvals.length})`, approvals.length > 0 || role === 'MANAGER' || isHr],
-    ['summary', 'Month summary', true],
-    ['tools', 'HR tools', ATT_TOOLS.includes(role)],
-  ];
-
-  const shown = tabs.filter(([, , s]) => s);
-  const [tab] = usePageTabs<AttTab>('attendance', shown.map(([id, label]) => ({ id, label })), 'today');
+  const shownTabs = attendanceTabs(role, !!(user?.employee || user?.employeeId), approvals.length);
+  const shown = shownTabs.map(({ id, label }) => [id, label] as [AttTab, string]);
+  const [tab] = usePageTabs<AttTab>('attendance', shownTabs, 'today');
   if (tab === 'today') return <>{today}</>;
 
   return (
@@ -152,7 +173,7 @@ export const AttendanceWorkflow: React.FC<{ today: React.ReactNode }> = ({ today
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-slate-900">{shown.find(([id]) => id === tab)?.[1]}</h2>
         {tab === 'requests' && !readOnly && (
-          <button onClick={() => { setErrors([]); setForm({ kind: 'REGULARIZATION', date: new Date().toISOString().slice(0, 10), checkInTime: '09:00', checkOutTime: '18:00', hours: '', reason: '' }); }} className={btn('bg-primary text-white')}>
+          <button onClick={() => { setErrors([]); setForm({ kind: 'REGULARIZATION', date: officeToday(), checkInTime: '09:00', checkOutTime: '18:00', hours: '', reason: '' }); }} className={btn('bg-primary text-white')}>
             Raise request
           </button>
         )}
@@ -170,6 +191,8 @@ export const AttendanceWorkflow: React.FC<{ today: React.ReactNode }> = ({ today
       )}
       {tab === 'calendar' && <MyMonth />}
       {tab === 'summary' && <MonthSummary canFinalise={isHr} flash={flash} />}
+      {tab === 'exceptions' && <PolicyList list="exempt" />}
+      {tab === 'payrollbasis' && <PolicyList list="payroll" />}
       {tab === 'tools' && <HrTools role={role} flash={flash} />}
 
       {form && (
@@ -178,7 +201,7 @@ export const AttendanceWorkflow: React.FC<{ today: React.ReactNode }> = ({ today
             <select value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value as Kind })} aria-label="Request type" className={inputCls}>
               {(Object.keys(KIND_LABEL) as Kind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
             </select>
-            <input type="date" required max={new Date().toISOString().slice(0, 10)} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} aria-label="Date" className={inputCls} />
+            <input type="date" required max={officeToday()} value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} aria-label="Date" className={inputCls} />
             {form.kind === 'REGULARIZATION' && (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input type="time" required value={form.checkInTime} onChange={(e) => setForm({ ...form, checkInTime: e.target.value })} aria-label="Check-in" className={inputCls} />
@@ -243,10 +266,10 @@ const MonthSummary: React.FC<{ canFinalise: boolean; flash: (t: string, ok?: boo
         {canFinalise && data && !data.locked && (
           <button
             onClick={async () => {
-              if (!window.confirm(`Finalise ${month}? Absent days, half days and late-mark deductions are sent to payroll as LOP.`)) return;
+              if (!window.confirm(`Finalise ${month}?\n\n• Missed punches with no regularization request are deducted from privilege leave, or sent to payroll as LOP when there is none left.\n• Absent days, half days and late marks are sent as LOP only for employees paid on attendance.\n• Exempted employees are not deducted.`)) return;
               try {
                 await request('/attendance/finalize', { method: 'POST', body: JSON.stringify({ month }) });
-                flash('Month finalised; LOP sent to payroll.');
+                flash('Month finalised: privilege leave deducted for missed punches and LOP sent to payroll.');
                 load();
               } catch (err: any) {
                 flash(err.message, false);
@@ -261,14 +284,21 @@ const MonthSummary: React.FC<{ canFinalise: boolean; flash: (t: string, ok?: boo
       <div className="overflow-x-auto border border-slate-200 rounded-xl">
         <table className="w-full text-left">
           <thead className="bg-slate-50 text-[10px] uppercase font-bold text-slate-500">
-            <tr>{['Employee', 'Working', 'Present', 'Leave', 'Absent', 'Half days', 'Late', 'Late deduction', 'LOP days', 'OT hours'].map((h) => <th key={h} className="py-2 px-3">{h}</th>)}</tr>
+            <tr>{['Employee', 'Working', 'Present', 'Leave', 'Absent', 'Half days', 'Late', 'Late deduction', 'Missed punches', 'PL deducted', 'LOP days', 'OT hours'].map((h) => <th key={h} className="py-2 px-3">{h}</th>)}</tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {data?.rows.map((r) => (
               <tr key={r.employeeId}>
-                <td className="py-2 px-3 font-semibold">{r.employeeName} <span className="text-slate-400 font-normal">{r.employeeCode}</span></td>
-                {[r.workingDays, r.presentDays, r.leaveDays, r.absentDays, r.halfDays, r.lateMarks, r.lateDeductionDays, r.lopDays, r.approvedOvertimeHours].map((v, i) => (
-                  <td key={i} className={`py-2 px-3 font-mono ${i === 7 && v ? 'text-rose-700 font-bold' : ''}`}>{v}</td>
+                <td className="py-2 px-3 font-semibold">
+                  {r.employeeName} <span className="text-slate-400 font-normal">{r.employeeCode}</span>
+                  <div className="flex flex-wrap gap-1 mt-0.5">
+                    {r.attendanceExempt && <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">Exempted</span>}
+                    {r.payrollOnAttendance && <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-semibold">Paid on attendance</span>}
+                  </div>
+                </td>
+                {[r.workingDays, r.presentDays, r.leaveDays, r.absentDays, r.halfDays, r.lateMarks, r.lateDeductionDays, r.missedPunches ?? 0, r.plDeducted ?? 0, r.lopDays, r.approvedOvertimeHours].map((v, i) => (
+                  <td key={i} title={i === 7 && r.missedPunchDates?.length ? r.missedPunchDates.join(', ') : undefined}
+                    className={`py-2 px-3 font-mono ${i === 9 && v ? 'text-rose-700 font-bold' : ''} ${(i === 7 || i === 8) && v ? 'text-fuchsia-700 font-bold' : ''}`}>{v}</td>
                 ))}
               </tr>
             ))}
@@ -376,6 +406,13 @@ const HrTools: React.FC<{ role: string; flash: (t: string, ok?: boolean) => void
               <input type="number" disabled={!canEdit} value={settings[k]} onChange={(e) => setSettings({ ...settings, [k]: Number(e.target.value) })} className="w-20 rounded border border-slate-300 px-2 py-1" />
             </label>
           ))}
+          <label className="flex items-center justify-between gap-2">
+            <span>Each missed punch left unregularised costs</span>
+            <select disabled={!canEdit} value={settings.missedPunchDeductionDays ?? 1} onChange={(e) => setSettings({ ...settings, missedPunchDeductionDays: Number(e.target.value) })} className="rounded border border-slate-300 px-2 py-1">
+              <option value={1}>1 day of PL</option>
+              <option value={0.5}>Half a day of PL</option>
+            </select>
+          </label>
           <label className="flex items-center justify-between gap-2">
             <span>Punch outside geo-fence</span>
             <select disabled={!canEdit} value={settings.outsideGeofence} onChange={(e) => setSettings({ ...settings, outsideGeofence: e.target.value })} className="rounded border border-slate-300 px-2 py-1">

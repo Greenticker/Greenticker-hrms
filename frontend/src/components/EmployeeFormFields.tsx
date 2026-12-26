@@ -8,6 +8,8 @@ import { Shift } from '../types/attendance';
  * them during onboarding and they reach the employee record when HR approves it.
  */
 export interface EmployeeFormValues {
+  /** The login ID. Prefilled with the next free code; must not belong to anyone else. */
+  employeeCode: string;
   firstName: string;
   /** Optional. */
   middleName: string;
@@ -43,15 +45,33 @@ interface Props {
   onAddDept?: () => void;
   onAddSubdept?: () => void;
   onAddDesignation?: () => void;
+  /** Result of the live duplicate check of the employee code. */
+  codeStatus?: CodeStatus;
 }
+
+export type CodeStatus = { state: 'idle' | 'checking' | 'ok' | 'bad'; message?: string };
 
 const inp = 'mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary/25';
 
 export const EmployeeFormFields: React.FC<Props> = ({
   value, onChange, departments, subdepartments, designations, grades, locations, shifts, managers,
-  onAddDept, onAddSubdept, onAddDesignation,
+  onAddDept, onAddSubdept, onAddDesignation, codeStatus,
 }) => (
   <div className="space-y-3">
+    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div>
+        <label htmlFor="employee-code" className="block text-xs font-semibold text-slate-700">Employee Code *</label>
+        <input id="employee-code" type="text" required value={value.employeeCode} maxLength={20} autoComplete="off" spellCheck={false}
+          onChange={(e) => onChange({ employeeCode: e.target.value.toUpperCase().replace(/\s+/g, '') })}
+          aria-invalid={codeStatus?.state === 'bad'} aria-describedby="employee-code-status"
+          className={`${inp} font-mono uppercase ${codeStatus?.state === 'bad' ? 'border-rose-400 focus:ring-rose-300' : codeStatus?.state === 'ok' ? 'border-emerald-400' : ''}`} placeholder="RHA-045" />
+      </div>
+      <p id="employee-code-status" role="status" className={`sm:col-span-2 self-end pb-1.5 text-[11px] ${
+        codeStatus?.state === 'bad' ? 'text-rose-700 font-semibold' : codeStatus?.state === 'ok' ? 'text-emerald-700 font-semibold' : 'text-slate-500'}`}>
+        {codeStatus?.state === 'checking' ? 'Checking the code…' : codeStatus?.message || 'This is the employee\'s login ID. It must not belong to anyone else, past or present.'}
+      </p>
+    </div>
+
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
       <div>
         <label className="block text-xs font-semibold text-slate-700">First Name *</label>

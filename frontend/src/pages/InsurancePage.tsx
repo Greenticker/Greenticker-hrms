@@ -15,21 +15,24 @@ const READ_ALL = moduleRoles('insurance', ['HR', 'ADMIN', 'SUPER_ADMIN', 'ADMIN_
 const PREMIUM_READ = moduleRoles('insurance', ['FINANCE', 'ACCOUNTS', 'AUDITORS', 'HR']);
 const PREMIUM = moduleRoles('insurance', ['FINANCE'], 'write');
 const FILES_READ = moduleRoles('insurance', ['HR', 'AUDITORS']);
+
+/** The Employee Benefits sub-pages a role sees (also used by the sidebar before the page is opened). */
+export const insuranceTabs = (role: string, hasEmployee: boolean) => {
+  const t: { id: Tab; label: string }[] = [];
+  if (hasEmployee) t.push({ id: 'mine', label: 'My benefits' }, { id: 'claims', label: 'Claims' });
+  if (READ_ALL.includes(role) || PREMIUM_READ.includes(role)) t.push({ id: 'policies', label: 'Policies' });
+  if (READ_ALL.includes(role)) t.push({ id: 'enrollments', label: 'Enrolments & dependents' });
+  if (FILES_READ.includes(role)) t.push({ id: 'files', label: 'Exited members' });
+  if (PREMIUM_READ.includes(role)) t.push({ id: 'premiums', label: 'Premium payments' });
+  return t.length ? t : [{ id: 'mine' as Tab, label: 'My benefits' }];
+};
 const RELATIONS = ['SPOUSE', 'CHILD', 'PARENT', 'PARENT_IN_LAW'];
 
 export const InsurancePage: React.FC = () => {
   const { user } = useAuth();
   const role = user?.role || '';
   const hasEmployee = !!(user?.employee || user?.employeeId);
-  const tabs = useMemo(() => {
-    const t: { id: Tab; label: string }[] = [];
-    if (hasEmployee) t.push({ id: 'mine', label: 'My benefits' }, { id: 'claims', label: 'Claims' });
-    if (READ_ALL.includes(role) || PREMIUM_READ.includes(role)) t.push({ id: 'policies', label: 'Policies' });
-    if (READ_ALL.includes(role)) t.push({ id: 'enrollments', label: 'Enrolments & dependents' });
-    if (FILES_READ.includes(role)) t.push({ id: 'files', label: 'Exited members' });
-    if (PREMIUM_READ.includes(role)) t.push({ id: 'premiums', label: 'Premium payments' });
-    return t.length ? t : [{ id: 'mine' as Tab, label: 'My benefits' }];
-  }, [hasEmployee, role]);
+  const tabs = useMemo(() => insuranceTabs(role, hasEmployee), [hasEmployee, role]);
   // Shown as sub-items of Employee Benefits in the sidebar
   const [tab, setTab] = usePageTabs<Tab>('insurance', tabs);
   const [msg, setMsg] = useState<MsgState>(null);

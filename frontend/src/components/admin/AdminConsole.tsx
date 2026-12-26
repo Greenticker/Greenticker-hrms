@@ -68,7 +68,7 @@ const Users: React.FC<SetMsg & { canEdit: boolean; isSA: boolean }> = ({ setMsg,
   const load = () => api.get<any>('/admin/users').then(setData).catch((e) => setMsg(errMsg(e)));
   useEffect(() => { load(); if (canEdit) employeeService.getEmployees().then((r) => setEmps(r.employees || [])).catch(() => undefined); }, [canEdit]);
   const linked = new Set(data.users.map((u) => u.employeeId));
-  const act = async (fn: () => Promise<any>, ok: string) => { try { const r = await fn(); setMsg(okMsg(r?.pendingApproval ? 'Role change sent to the Super Admin for approval.' : ok)); load(); } catch (e) { setMsg(errMsg(e)); } };
+  const act = async (fn: () => Promise<any>, ok: string) => { try { const r = await fn(); setMsg(okMsg(r?.pendingApproval ? 'Role change sent to the Super Admin for approval.' : r?.message || ok)); load(); } catch (e) { setMsg(errMsg(e)); } };
   const rows = data.users.filter((u) => !q || `${u.email} ${u.name} ${u.role}`.toLowerCase().includes(q.toLowerCase()));
   return (
     <div className={card}>
@@ -117,32 +117,71 @@ const ACCESS_TONE: Record<Access, string> = {
   NO_ACCESS: 'bg-slate-50 text-slate-500 border-slate-200',
 };
 
-/** Role permissions per module (Admin > Roles). The Super Admin and the admins change them; others see them. */
+/** Role permissions per module (Admin > Roles). The Super Admin and the admins change them; others see them.
+ *  Changes are kept as a draft until Save; Cancel throws them away. The header row and module column stay in view. */
 const Roles: React.FC<SetMsg & { isOwner: boolean }> = ({ setMsg, isOwner }) => {
   const [data, setData] = useState<any>(null);
   const [busy, setBusy] = useState('');
+  const [draft, setDraft] = useState<Record<string, string>>({}); // "role|module" -> READ_WRITE | READ_ONLY | NO_ACCESS | DEFAULT
   const load = () => api.get<any>('/admin/roles').then(setData).catch((e) => setMsg(errMsg(e)));
   useEffect(() => { load(); }, []);
+  const pending = Object.keys(draft).length;
+  // Leaving the page with unsaved changes asks first
+  useEffect(() => {
+    if (!pending) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [pending]);
   if (!data) return <p className="text-xs text-slate-500">Role permissions are managed by the administrators.</p>;
   const roles: { role: string; label: string }[] = data.roles || Object.keys(data.matrix[0]?.access || {}).map((r) => ({ role: r, label: r }));
   const labelOf = (r: string) => roles.find((x) => x.role === r)?.label || r;
   const overridden = (module: string, role: string): Access | undefined => data.overrides?.[module]?.[role];
   const changedCount = (role: string) => data.matrix.filter((m: any) => overridden(m.module, role)).length;
   const canReset = (role: string) => data.canEdit && changedCount(role) > 0 && data.matrix.some((m: any) => overridden(m.module, role) && m.editable?.[role]);
+  const pendingFor = (role: string) => Object.keys(draft).filter((k) => k.startsWith(`${role}|`)).length;
 
-  const set = async (role: string, m: any, value: string) => {
-    setBusy(`${role}:${m.module}`);
+  const choose = (role: string, m: any, value: string) => {
+    const key = `${role}|${m.module}`;
+    const saved = overridden(m.module, role) || 'DEFAULT';
+    setDraft((d) => {
+      const n = { ...d };
+      if (value === saved) delete n[key]; else n[key] = value; // picking the saved value again is no change
+      return n;
+    });
+  };
+  const cancel = () => { setDraft({}); setMsg(null); };
+  const save = async () => {
+    const byRole: Record<string, Record<string, string>> = {};
+    Object.entries(draft).forEach(([key, value]) => {
+      const [role, module] = key.split('|');
+      (byRole[role] ||= {})[module] = value;
+    });
+    setBusy('save');
+    const done: string[] = [];
     try {
-      await api.put(`/admin/roles/${role}/permissions`, { [m.module]: value });
-      setMsg(okMsg(`${labelOf(role)} · ${m.label}: ${value === 'DEFAULT' ? `back to default (${ACCESS_LABEL[m.defaults[role] as Access].toLowerCase()})` : ACCESS_LABEL[value as Access].toLowerCase()}. Logged; it applies at once.`));
+      for (const [role, changes] of Object.entries(byRole)) {
+        await api.put(`/admin/roles/${role}/permissions`, changes);
+        done.push(role);
+      }
+      setDraft({});
+      setMsg(okMsg(`Saved ${pending} change${pending === 1 ? '' : 's'} (${done.map(labelOf).join(', ')}). Logged in the audit trail; it applies at once.`));
+    } catch (e) {
+      // Roles saved before the error stay saved; keep the rest as a draft to fix and save again
+      setDraft((d) => Object.fromEntries(Object.entries(d).filter(([k]) => !done.includes(k.split('|')[0]))));
+      const err = errMsg(e);
+      setMsg(done.length ? { ok: false, text: [`Saved ${done.map(labelOf).join(', ')}. Not saved:`, ...(err?.text || [])] } : err);
+    } finally {
+      setBusy('');
       await load();
-    } catch (e) { setMsg(errMsg(e)); } finally { setBusy(''); }
+    }
   };
   const reset = async (role: string) => {
-    if (!window.confirm(`Put every module you can change for ${labelOf(role)} back to its default?`)) return;
+    if (!window.confirm(`Put every module you can change for ${labelOf(role)} back to its default? This is saved straight away.`)) return;
     setBusy(role);
     try {
       const r = await api.post<any>(`/admin/roles/${role}/reset`, {});
+      setDraft((d) => Object.fromEntries(Object.entries(d).filter(([k]) => !k.startsWith(`${role}|`))));
       setMsg(okMsg(`${labelOf(role)}: ${r.reset} module${r.reset === 1 ? '' : 's'} back to default (logged).`));
       await load();
     } catch (e) { setMsg(errMsg(e)); } finally { setBusy(''); }
@@ -153,7 +192,7 @@ const Roles: React.FC<SetMsg & { isOwner: boolean }> = ({ setMsg, isOwner }) => 
       <div className="text-xs text-slate-600 space-y-1">
         {data.canEdit ? (
           <>
-            <p>Choose what each role can do in each module. A change applies straight away across the app (menus update when people reload) and is written to the audit log. <b>Default</b> is what the role gets out of the box.</p>
+            <p>Choose what each role can do in each module, then press <b>Save changes</b>. Saved changes apply straight away across the app and are written to the audit log; <b>Cancel</b> discards what you have not saved. <b>Default</b> is what the role gets out of the box.</p>
             {isOwner
               ? <p className="text-slate-500">You can change every cell. Approval steps (payroll, F&amp;F, claims, journals) can be taken away from a role but are never handed out by a setting, and everyone keeps access to their own records.</p>
               : <p className="text-slate-500">Fixed rules: Auditors stay read-only; admins never get payroll; approval steps (payroll, F&amp;F, claims, journals) are never handed out by a setting; everyone keeps access to their own records. Only the Super Admin and the main Admin can change admin roles, the Super Admin, payroll, the audit log and system configuration.</p>}
@@ -162,17 +201,31 @@ const Roles: React.FC<SetMsg & { isOwner: boolean }> = ({ setMsg, isOwner }) => 
         <div className="flex flex-wrap gap-2 pt-1">
           {(Object.keys(ACCESS_LABEL) as Access[]).map((a) => <span key={a} className={`border rounded px-1.5 py-0.5 ${ACCESS_TONE[a]}`}>{ACCESS_SHORT[a]} = {ACCESS_LABEL[a]}</span>)}
           <span className="border rounded px-1.5 py-0.5 border-indigo-500 text-indigo-700">changed from default</span>
+          {data.canEdit && <span className="border rounded px-1.5 py-0.5 border-amber-500 bg-amber-50 text-amber-800">not saved yet</span>}
         </div>
       </div>
-      <div className="overflow-x-auto">
+
+      {data.canEdit && (
+        <div className="flex flex-wrap items-center justify-end gap-2 text-xs">
+          <span className={pending ? 'text-amber-700 font-semibold' : 'text-slate-400'}>
+            {pending ? `${pending} unsaved change${pending === 1 ? '' : 's'}` : 'No unsaved changes'}
+          </span>
+          <button className={btn(SECONDARY)} disabled={!pending || !!busy} onClick={cancel}>Cancel</button>
+          <button className={btn(PRIMARY)} disabled={!pending || !!busy} onClick={save}>{busy === 'save' ? 'Saving…' : 'Save changes'}</button>
+        </div>
+      )}
+
+      {/* Scrolls inside its own box so the header row and the module column stay frozen */}
+      <div className="overflow-auto max-h-[70vh] border border-slate-200 rounded-lg">
         <table className="text-[11px] w-full border-separate border-spacing-0">
           <thead>
             <tr className="text-left text-slate-500 align-bottom">
-              <th className="py-2 pr-2 sticky left-0 bg-white z-[1] min-w-[11rem]">Module</th>
+              <th className="py-2 px-2 sticky top-0 left-0 z-[3] bg-slate-50 border-b border-slate-200 min-w-[11rem]">Module</th>
               {roles.map(({ role, label }) => (
-                <th key={role} className="px-1 py-2 font-semibold min-w-[6.5rem]">
-                  <div>{label}</div>
+                <th key={role} className="px-1 py-2 font-semibold min-w-[6.5rem] sticky top-0 z-[2] bg-slate-50 border-b border-slate-200">
+                  <div className="text-slate-700">{label}</div>
                   {changedCount(role) > 0 && <div className="font-normal text-indigo-700">{changedCount(role)} changed</div>}
+                  {pendingFor(role) > 0 && <div className="font-normal text-amber-700">{pendingFor(role)} unsaved</div>}
                   {canReset(role) && (
                     <button className="font-normal text-[10px] underline text-slate-600 hover:text-slate-900 disabled:opacity-50" disabled={!!busy} onClick={() => reset(role)}>Reset</button>
                   )}
@@ -182,22 +235,26 @@ const Roles: React.FC<SetMsg & { isOwner: boolean }> = ({ setMsg, isOwner }) => 
           </thead>
           <tbody>
             {data.matrix.map((m: any) => (
-              <tr key={m.module} className="border-t border-slate-100">
-                <td className="py-1.5 pr-2 font-semibold text-slate-800 sticky left-0 bg-white border-t border-slate-100">{m.label || m.module.replace(/_/g, ' ')}</td>
+              <tr key={m.module}>
+                <td className="py-1.5 px-2 font-semibold text-slate-800 sticky left-0 z-[1] bg-white border-t border-slate-100">{m.label || m.module.replace(/_/g, ' ')}</td>
                 {roles.map(({ role, label }) => {
                   const value: Access = m.access[role];
                   const own = overridden(m.module, role);
-                  const tone = `${ACCESS_TONE[value]} ${own ? 'border-indigo-500! ring-1 ring-indigo-200' : ''}`;
+                  const draftValue = draft[`${role}|${m.module}`];
+                  const shown = (draftValue && draftValue !== 'DEFAULT' ? draftValue : draftValue === 'DEFAULT' ? m.defaults[role] : value) as Access;
+                  const tone = draftValue
+                    ? `${ACCESS_TONE[shown]} border-amber-500! ring-2 ring-amber-200 bg-amber-50!`
+                    : `${ACCESS_TONE[value]} ${own ? 'border-indigo-500! ring-1 ring-indigo-200' : ''}`;
                   return (
                     <td key={role} className="px-1 py-1 border-t border-slate-100">
                       {m.editable?.[role] ? (
                         <select
                           aria-label={`${label}: ${m.label}`}
-                          title={own ? `Changed from default (${ACCESS_LABEL[m.defaults[role] as Access]})` : 'Default'}
-                          disabled={busy === `${role}:${m.module}` || busy === role}
+                          title={draftValue ? 'Not saved yet' : own ? `Changed from default (${ACCESS_LABEL[m.defaults[role] as Access]})` : 'Default'}
+                          disabled={!!busy}
                           className={`w-full border rounded px-1 py-0.5 ${tone}`}
-                          value={own || 'DEFAULT'}
-                          onChange={(e) => set(role, m, e.target.value)}
+                          value={draftValue || own || 'DEFAULT'}
+                          onChange={(e) => choose(role, m, e.target.value)}
                         >
                           <option value="DEFAULT">Default · {ACCESS_SHORT[m.defaults[role] as Access]}</option>
                           {(Object.keys(ACCESS_LABEL) as Access[])

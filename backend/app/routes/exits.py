@@ -259,9 +259,8 @@ def deactivate_due_exits(today: Optional[str] = None) -> list:
         emp["exitedOn"] = sep["lastWorkingDay"]
         emp["exitId"] = sep["_id"]
         user = _user_for_employee(emp["_id"])
-        if user:
-            user["isActive"] = False
-            user["deactivatedOn"] = now_iso()
+        from app.routes.admin import disable_login_on_exit
+        disable_login_on_exit(user, SYSTEM_ACTOR)
         sep["employeeDeactivatedOn"] = now_iso()
         audit(SYSTEM_ACTOR, "EMPLOYEE_EXITED", "EXIT", "Employee", emp["_id"], {
             "field": "status", "old": "ACTIVE", "new": "EXITED", "lastWorkingDay": sep["lastWorkingDay"],
@@ -466,10 +465,8 @@ async def initiate_exit(request: Request, user: dict = Depends(require_role(EXIT
         emp["status"] = "ABSCONDED"
         emp["exitedOn"] = separation["lastWorkingDay"]
         emp["exitId"] = sep_id
-        absconder_user = _user_for_employee(emp["_id"])
-        if absconder_user:
-            absconder_user["isActive"] = False
-            absconder_user["deactivatedOn"] = now_iso()
+        from app.routes.admin import disable_login_on_exit
+        disable_login_on_exit(_user_for_employee(emp["_id"]), user)
         separation["employeeDeactivatedOn"] = now_iso()
     # Group insurance ends on the last working day (insurer deletion list picks it up)
     from app.routes.benefits import end_coverage

@@ -50,6 +50,19 @@ def today_str() -> str:
     return now_iso()[:10]
 
 
+OFFICE_TZ = timezone(timedelta(hours=5, minutes=30))
+
+
+def office_today_str() -> str:
+    """Today's date at the office (IST). Attendance is filed by the office's calendar day, not the server's UTC one."""
+    return datetime.now(OFFICE_TZ).date().isoformat()
+
+
+def office_hhmm() -> str:
+    """The time now at the office (IST), HH:MM."""
+    return datetime.now(OFFICE_TZ).strftime("%H:%M")
+
+
 def local_hhmm() -> str:
     """new Date().toLocaleTimeString('en-US', {hour: '2-digit', minute: '2-digit', hour12: false})"""
     return datetime.now().strftime("%H:%M")

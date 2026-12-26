@@ -43,6 +43,19 @@ const Errors: React.FC<{ list: string[] }> = ({ list }) =>
     </div>
   ) : null;
 
+/** The Leave sub-pages a role sees; `approvals` is the count waiting (unknown until the page loads its data). */
+export const leaveTabs = (role: string, hasEmployee: boolean, approvals?: number) => {
+  const isHr = LEAVE_HR.includes(role);
+  const rows: [Tab, string, boolean][] = [
+    ['mine', 'My Leave', hasEmployee],
+    ['approvals', approvals === undefined ? 'Approvals' : `Approvals (${approvals})`, (approvals || 0) > 0 || role === 'MANAGER' || isHr],
+    ['calendar', 'Team Calendar', true],
+    ['all', 'All Requests', LEAVE_READ_ALL.includes(role)],
+    ['settings', 'Leave Settings', isHr || role === 'AUDITORS'],
+  ];
+  return rows.filter(([, , show]) => show).map(([id, label]) => ({ id, label }));
+};
+
 export const LeavePage: React.FC = () => {
   const { user } = useAuth();
   const role = user?.role || 'EMPLOYEE';
@@ -196,15 +209,8 @@ export const LeavePage: React.FC = () => {
     </div>
   );
 
-  const tabs: [Tab, string, boolean][] = [
-    ['mine', 'My Leave', !!user?.employeeId || !!user?.employee],
-    ['approvals', `Approvals (${approvals.length})`, approvals.length > 0 || role === 'MANAGER' || isHr],
-    ['calendar', 'Team Calendar', true],
-    ['all', 'All Requests', seesAll],
-    ['settings', 'Leave Settings', isHr || role === 'AUDITORS'],
-  ];
   // Shown as sub-items of Leave in the sidebar
-  const [tab, setTab] = usePageTabs<Tab>('leave', tabs.filter(([, , show]) => show).map(([id, label]) => ({ id, label })), 'mine');
+  const [tab, setTab] = usePageTabs<Tab>('leave', leaveTabs(role, !!user?.employeeId || !!user?.employee, approvals.length), 'mine');
 
   return (
     <div className="space-y-6">

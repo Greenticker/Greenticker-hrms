@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { defaultPageTabs } from '../../utils/navTabs';
 import { usePageTabsState } from '../../context/PageTabsContext';
 import { Role } from '../../types/auth';
 import { ModuleId, moduleAllows } from '../../utils/access';
@@ -29,7 +30,7 @@ import {
   Settings,
   Clock,
   CalendarDays,
-  Receipt,
+  ReceiptIndianRupee,
   Package,
   HeartPulse,
   Landmark,
@@ -83,6 +84,8 @@ interface NavModule {
   page?: string;
   /** Related pages listed after the tabs. */
   links?: NavLink[];
+  /** A role given access to this module in Admin > Roles also sees the entry (the listed roles always do: they have self-service there). */
+  module?: ModuleId;
 }
 
 interface NavGroup {
@@ -235,7 +238,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
   const modules: NavModule[] = useMemo(
     () => [
       {
-        id: 'recruitment', page: 'recruitment', label: 'Hiring', icon: Briefcase,
+        id: 'recruitment', page: 'recruitment', label: 'Hiring', icon: Briefcase, module: 'recruitment',
         roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'AUDITORS', 'ADMIN', 'MANAGER', 'EMPLOYEE'],
       },
       { id: 'performance', page: 'performance', label: 'Performance', icon: Target, roles: ALL_ENTERPRISE_ROLES },
@@ -244,7 +247,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
         id: 'attendance', page: 'attendance', label: 'Attendance', icon: Clock, roles: ALL_ENTERPRISE_ROLES,
         links: [{ target: 'shifts', label: 'Shifts', roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'ADMIN', 'MANAGER'], module: 'attendance' }],
       },
-      { id: 'expenses', page: 'expenses', label: 'Expense Claims', icon: Receipt, roles: ALL_ENTERPRISE_ROLES },
+      { id: 'expenses', page: 'expenses', label: 'Expense Claims', icon: ReceiptIndianRupee, roles: ALL_ENTERPRISE_ROLES },
       { id: 'assets', page: 'assets', label: 'Assets', icon: Package, roles: ALL_ENTERPRISE_ROLES },
       { id: 'insurance', page: 'insurance', label: 'Employee Benefits', icon: HeartPulse, roles: ALL_ENTERPRISE_ROLES },
       {
@@ -332,15 +335,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
           key={item.id}
           onClick={() => onSelectTab(item.id)}
           aria-current={isActive ? 'page' : undefined}
-          className={`group w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-all duration-200 cursor-pointer text-left ${
+          className={`group w-full flex items-center justify-between px-3 py-2 rounded-xl text-[12px] font-semibold transition-all duration-200 cursor-pointer text-left ${
             isActive ? 'bg-white/[0.09] text-white ring-1 ring-white/10' : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
           }`}
         >
           <span className="flex items-center gap-2.5 truncate">
-            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+            <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
               isActive ? 'bg-accent/20 text-primary-light' : 'bg-white/[0.06] text-slate-400 group-hover:text-primary-light'
             }`}>
-              <Icon className="w-[17px] h-[17px]" />
+              <Icon className="w-[15px] h-[15px]" />
             </span>
             <span className="truncate">{item.label}</span>
           </span>
@@ -356,7 +359,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
         onClick={() => onSelectTab(item.id)}
         aria-current={isActive ? 'page' : undefined}
         className={`group w-full flex items-center justify-between rounded-xl font-medium transition-all duration-200 cursor-pointer text-left ${
-          nested ? 'px-3 py-2 text-[13px]' : 'px-3 py-2.5 text-sm'
+          nested ? 'px-3 py-1.5 text-[12px]' : 'px-3 py-2.5 text-sm'
         } ${
           isActive
             ? 'bg-primary text-white ring-1 ring-white/10 font-semibold'
@@ -367,7 +370,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
       >
         <span className="flex items-center gap-2.5 truncate">
           <Icon
-            className={`w-[17px] h-[17px] shrink-0 transition-colors ${
+            className={`w-[15px] h-[15px] shrink-0 transition-colors ${
               isActive ? 'text-white' : 'text-slate-400 group-hover:text-primary-light'
             }`}
           />
@@ -382,21 +385,25 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
     );
   };
 
+  // Sub-pages are listed A to Z
+  const byLabel = (x: { label: string }, y: { label: string }) => x.label.localeCompare(y.label, undefined, { sensitivity: 'base', numeric: true });
   const subItemsOf = (m: NavModule) => {
-    const tabs = m.page ? pageTabs?.tabs[m.page] || [] : [];
+    // What the page reported (or remembered); before that, the same list the page would build for this role
+    const tabs = m.page ? pageTabs?.tabs[m.page] || defaultPageTabs(m.page, role, !!(user?.employee || user?.employeeId)) : [];
     const cur = m.page ? pageTabs?.current[m.page] : undefined;
-    const fromPage = tabs.length > 1
+    const fromPage = tabs.length > 0
       ? tabs.map((t) => ({ key: `${m.page}/${t.id}`, target: `${m.page}/${t.id}`, label: t.label, active: activeTab === m.page && cur === t.id }))
       : [];
     const links = (m.links || [])
       .filter((l) => allowedFor(l))
       .map((l) => ({ key: l.target, target: l.target, label: l.label, active: activeTab === l.target }));
-    return [...fromPage, ...links];
+    return [...fromPage, ...links].sort(byLabel);
   };
   const moduleTarget = (m: NavModule) => m.page || (m.links || []).find((l) => allowedFor(l))?.target;
   const moduleActive = (m: NavModule) => activeTab === m.page || (m.links || []).some((l) => l.target === activeTab);
   const visibleModules = modules.filter((m) => {
-    if (!m.roles.includes(role) || !moduleTarget(m)) return false;
+    const granted = !!m.module && moduleAllows(role, [], m.module, 'read', true);
+    if (!(m.roles.includes(role) || granted) || !moduleTarget(m)) return false;
     if (!searchTerm) return true;
     return m.label.toLowerCase().includes(searchTerm) || subItemsOf(m).some((x) => x.label.toLowerCase().includes(searchTerm));
   });
@@ -426,15 +433,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
           onClick={onClick}
           aria-expanded={subs.length ? expanded : undefined}
           aria-current={active && !subs.length ? 'page' : undefined}
-          className={`group w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-all duration-200 cursor-pointer ${
+          className={`group w-full flex items-center justify-between px-3 py-2 rounded-xl text-[12px] font-semibold transition-all duration-200 cursor-pointer ${
             active ? 'bg-white/[0.09] text-white ring-1 ring-white/10' : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
           }`}
         >
           <span className="flex items-center gap-2.5 truncate">
-            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+            <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
               active ? 'bg-accent/20 text-primary-light' : 'bg-white/[0.06] text-slate-400 group-hover:text-primary-light'
             }`}>
-              <Icon className="w-[17px] h-[17px]" />
+              <Icon className="w-[15px] h-[15px]" />
             </span>
             <span className="truncate">{m.label}</span>
           </span>
@@ -448,13 +455,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
           )}
         </button>
         {expanded && (
-          <div className="ml-[27px] pl-3 mt-1.5 mb-2 border-l border-white/15 space-y-1">
+          <div className="ml-[25px] pl-3 mt-1.5 mb-2 border-l border-white/15 space-y-1">
             {subs.map((x) => (
               <button
                 key={x.key}
                 onClick={() => onSelectTab(x.target)}
                 aria-current={x.active ? 'page' : undefined}
-                className={`w-full text-left px-3 py-2 rounded-xl text-[13px] font-medium truncate transition-colors cursor-pointer ${
+                className={`w-full text-left px-3 py-1.5 rounded-xl text-[12px] font-medium truncate transition-colors cursor-pointer ${
                   x.active ? 'bg-primary text-white font-semibold ring-1 ring-white/10' : 'text-slate-300 hover:bg-white/[0.08] hover:text-white'
                 }`}
               >
@@ -468,7 +475,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
   };
 
   const visibleGroups = groups
-    .map((g) => ({ ...g, items: g.items.filter(isVisible) }))
+    .map((g) => ({ ...g, items: g.items.filter(isVisible).sort(byLabel) }))
     .filter((g) => g.items.length > 0);
   const showDashboard = isVisible(dashboardItem);
   const showProfile = isVisible(profileItem);
@@ -579,8 +586,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
                 {entries.map((entry) => {
                   if (entry.kind === 'module') return renderModule(entry.m);
                   const group = entry.g;
-                  // A group with only one page for this role shows as a plain link
-                  if (group.items.length === 1 && !searchTerm) return renderItem(group.items[0]);
+                  // Every group expands the same way for every role, even with a single page
 
                   const GroupIcon = group.icon;
                   const isExpanded = Boolean(searchTerm) || openGroups.has(group.id);
@@ -590,17 +596,17 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
                       <button
                         onClick={() => toggleGroup(group.id)}
                         aria-expanded={isExpanded}
-                        className={`group w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] font-semibold transition-all duration-200 cursor-pointer ${
+                        className={`group w-full flex items-center justify-between px-3 py-2 rounded-xl text-[12px] font-semibold transition-all duration-200 cursor-pointer ${
                           hasActive && !isExpanded
                             ? 'bg-white/[0.09] text-white ring-1 ring-white/10'
                             : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
                         }`}
                       >
                         <span className="flex items-center gap-2.5 truncate">
-                          <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                          <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
                             hasActive || isExpanded ? 'bg-accent/20 text-primary-light' : 'bg-white/[0.06] text-slate-400 group-hover:text-primary-light'
                           }`}>
-                            <GroupIcon className="w-[17px] h-[17px]" />
+                            <GroupIcon className="w-[15px] h-[15px]" />
                           </span>
                           <span className="truncate">{group.title}</span>
                         </span>
@@ -616,7 +622,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
                         </span>
                       </button>
                       {isExpanded && (
-                        <div className="ml-[27px] pl-3 mt-1.5 mb-2 border-l border-white/15 space-y-1 animate-in fade-in slide-in-from-top-1 duration-150">
+                        <div className="ml-[25px] pl-3 mt-1.5 mb-2 border-l border-white/15 space-y-1 animate-in fade-in slide-in-from-top-1 duration-150">
                           {group.items.map((item) => renderItem(item, true))}
                         </div>
                       )}

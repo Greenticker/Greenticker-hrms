@@ -3,6 +3,7 @@ import { isReadOnlyRole } from '../utils/access';
 import { useAuth } from '../context/AuthContext';
 import { attendanceService } from '../services/attendanceService';
 import { getCurrentGPSLocation } from '../utils/gps';
+import { officeToday } from '../utils/officeDate';
 import { AttendanceRecord, AttendanceStats } from '../types/attendance';
 import {
   Clock,
@@ -61,7 +62,7 @@ export const AttendancePage: React.FC = () => {
     setLoading(true);
 
     try {
-      const todayStr = new Date().toISOString().split('T')[0];
+      const todayStr = officeToday();
 
       const res = await attendanceService.getAttendance({
         date: dateFilter === 'today' ? todayStr : undefined,

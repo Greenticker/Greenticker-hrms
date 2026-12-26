@@ -147,6 +147,19 @@ def require_role(*allowed_roles, module: Optional[str] = None) -> Callable:
     def dependency(request: Request) -> dict:
         user = require_auth(request)
         if not check_roles(user.get("role"), allowed_roles, request.method, module):
+            from app.auth.role_sets import blocked_by_setting
+            blocked = blocked_by_setting(user.get("role"), allowed_roles, request.method, module)
+            if blocked:
+                # Allowed by default, but Admin > Roles & permissions changed it: say so instead of listing roles
+                mod, setting = blocked
+                try:
+                    from app.routes.admin import MODULE_LABELS, ROLE_LABELS
+                except Exception:  # noqa: BLE001
+                    MODULE_LABELS, ROLE_LABELS = {}, {}
+                what = "read-only access" if setting == "READ_ONLY" else "no access"
+                raise ApiError(403, f"{ROLE_LABELS.get(user.get('role'), user.get('role'))} has {what} to "
+                                    f"{MODULE_LABELS.get(mod, (mod or '').replace('_', ' '))} (set in Admin > Roles & permissions). "
+                                    "Ask the Super Admin or the Admin to change it.")
             raise ApiError(
                 403,
                 f"Access Denied. Requires one of [{', '.join(role_names(allowed_roles))}]. Current role: {user.get('role')}",

@@ -6,7 +6,7 @@ import pytest
 from app.auth.security import generate_token
 from app.routes.attendance_mgmt import leave_times, shift_window
 from app.stores.db_store import db_store
-from app.utils.jsutil import today_str
+from app.utils.jsutil import office_today_str as today_str
 
 
 @pytest.fixture
@@ -43,8 +43,10 @@ def test_month_calendar_and_time_balance(client, emp):
     e, head, punch = emp
     month = today_str()[:7]
     # two working days earlier this month (or last month when today is early in the month)
+    from app.routes.leave import holidays_for
+    hols = holidays_for(e)
     days = [d for d in (date.fromisoformat(today_str()) - timedelta(days=i) for i in range(1, 25))
-            if d.weekday() < 5 and d.isoformat()[:7] == month][:2]
+            if d.weekday() < 5 and d.isoformat()[:7] == month and d.isoformat() not in hols][:2]
     if len(days) < 2:
         pytest.skip("too early in the month for two past working days")
     win = shift_window(db_store.resolve_shift(e.get("shift")))

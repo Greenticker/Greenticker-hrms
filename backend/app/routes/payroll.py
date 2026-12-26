@@ -1021,6 +1021,8 @@ async def remove_challan(challan_id: str, fy: str, quarter: str, user: dict = De
     challan = next((c for c in f["challans"] if c["id"] == challan_id), None)
     if not challan:
         raise ApiError(404, "Challan not found.")
+    if challan.get("monthlyId"):
+        raise ApiError(409, "This challan was recorded in Payroll > Challan payments. Change or delete it there.")
     f["challans"].remove(challan)
     audit(user, "TDS_CHALLAN_REMOVED", "PAYROLL", "TdsFiling", f["_id"], {"challanNumber": challan["challanNumber"], "total": challan["total"]})
     return {"statement": quarter_data(fy, quarter, company_identity(user))}

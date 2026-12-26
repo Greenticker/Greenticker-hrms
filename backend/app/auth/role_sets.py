@@ -124,6 +124,25 @@ def check_roles(role: Optional[str], allowed: tuple, method: Optional[str], modu
     return module_allows(module, plain, role, mode) if module else role in plain
 
 
+def blocked_by_setting(role: Optional[str], allowed: tuple, method: Optional[str], module: Optional[str] = None) -> Optional[tuple]:
+    """(module, setting) when the role would pass by default but a setting in Admin > Roles took the access away."""
+    mode = mode_of(method)
+    plain: list = []
+    for item in allowed:
+        if isinstance(item, ModuleRoles):
+            if role in tuple(item) and not item.allows(role, mode):
+                return item.module, role_setting(item.module, role)
+        elif isinstance(item, Fixed):
+            continue
+        elif isinstance(item, str):
+            plain.append(item)
+        else:
+            plain.extend(item)
+    if module and role in plain and not module_allows(module, plain, role, mode):
+        return module, role_setting(module, role)
+    return None
+
+
 def role_names(allowed: tuple) -> list:
     out: list = []
     for item in allowed:

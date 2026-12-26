@@ -14,10 +14,24 @@ import bcrypt
 
 from app.stores.seed import seed_container
 from app.utils.geofence import distance_from_office, is_valid_fix, is_within_office
-from app.utils.jsutil import clean_num, date_ms, js_round, local_hhmm, now_iso, now_ms, rand_base36, rand_int, today_str
+from app.utils.jsutil import clean_num, date_ms, js_round, now_iso, now_ms, office_hhmm, office_today_str, rand_base36, rand_int, today_str
 from app.utils.overtime import compute_shift_credit, gross_minutes_between
 
 INVITE_TTL_HOURS = 48
+_HHMM = re.compile(r"^([01]?\d|2[0-4]):([0-5]\d)$")
+
+
+class AttendanceConflict(ValueError):
+    """A punch that does not fit the day's record (already in, already out, out without in)."""
+
+
+def punch_time(client_time) -> str:
+    """The time the browser reported (HH:MM). Some browsers write midnight as 24:05; anything unreadable
+    falls back to the office clock rather than the server's (UTC) one."""
+    m = _HHMM.match(str(client_time or "").strip())
+    if not m:
+        return office_hhmm()
+    return f"{int(m.group(1)) % 24:02d}:{m.group(2)}"
 
 _WINDOW_RE = re.compile(r"(\d{2}:\d{2})\s*-\s*(\d{2}:\d{2})")
 
@@ -129,11 +143,17 @@ class DbStore:
         self.users[user_id] = new_user
 
         if emp_id not in self.employees:
+            # The demo code may already belong to someone in the data: never create a second employee with it
+            code = cfg["empCode"]
+            used = {(e.get("employeeCode") or "").strip().upper() for e in self.employees.values()}
+            if code.upper() in used:
+                n = max([int(m.group(1)) for m in (re.match(r"^[A-Z]+-(\d+)$", c) for c in used) if m] or [0]) + 1
+                code = f"RHA-{n:03d}"
             self.employees[emp_id] = {
                 "_id": emp_id,
                 "userId": user_id,
                 "organizationId": org_id,
-                "employeeCode": cfg["empCode"],
+                "employeeCode": code,
                 "firstName": cfg["firstName"],
                 "lastName": cfg["lastName"],
                 "gender": "Other",
@@ -421,8 +441,8 @@ class DbStore:
         if not emp:
             raise ValueError("Employee not found")
 
-        today = today_str()
-        now_time = client_time or local_hhmm()
+        today = office_today_str()
+        now_time = punch_time(client_time)
 
         work_mode = "WORK_FROM_HOME"
         check_in_distance_km = None
@@ -437,7 +457,13 @@ class DbStore:
             (r for r in self.attendanceRecords.values() if r.get("employeeId") == employee_id and r.get("date") == today),
             None,
         )
+        if existing and existing.get("checkOutTime"):
+            raise AttendanceConflict(f"You have already checked out today at {existing['checkOutTime']}. "
+                                     "If a time is wrong, raise a regularization request.")
+        if existing and existing.get("checkInTime"):
+            raise AttendanceConflict(f"You are already checked in since {existing['checkInTime']}.")
         if existing:
+            # A day filed earlier without punches (e.g. marked absent by an upload) now gets the check-in
             existing["checkInTime"] = now_time
             existing["status"] = "PRESENT"
             existing["workMode"] = work_mode
@@ -477,10 +503,10 @@ class DbStore:
         return new_record
 
     def check_out(self, employee_id: str, location: Optional[str] = None, geo: Optional[dict] = None, client_time: Optional[str] = None) -> dict:
-        now = datetime.now(timezone.utc)
-        today = now.strftime("%Y-%m-%d")
-        yesterday = (now - timedelta(days=1)).strftime("%Y-%m-%d")
-        now_time = client_time or local_hhmm()
+        office_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+        today = office_now.strftime("%Y-%m-%d")
+        yesterday = (office_now - timedelta(days=1)).strftime("%Y-%m-%d")
+        now_time = punch_time(client_time)
 
         records = list(self.attendanceRecords.values())
         record = next((r for r in records if r.get("employeeId") == employee_id and r.get("date") == today), None)
@@ -501,9 +527,12 @@ class DbStore:
             if open_from_yesterday:
                 record = open_from_yesterday
 
-        if not record:
-            record = self.check_in(employee_id)
-            record["checkInTime"] = "09:00"
+        if not record or not record.get("checkInTime"):
+            # Never invent a check-in time: the person punches in first, or raises a regularization
+            raise AttendanceConflict("You have not checked in today, so there is nothing to check out of. "
+                                     "If you forgot to check in, raise a regularization request.")
+        if record.get("checkOutTime"):
+            raise AttendanceConflict(f"You have already checked out today at {record['checkOutTime']}.")
 
         record["checkOutTime"] = now_time
         if location:

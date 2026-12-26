@@ -141,6 +141,40 @@ def _resolve_manager(value: str) -> Optional[dict]:
     return next((e for e in db_store.employees.values() if (e.get("employeeCode") or "").upper() == code), None)
 
 
+EMPLOYEE_CODE_RE = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,18}[A-Z0-9]$")
+
+
+def normalize_employee_code(value) -> str:
+    return re.sub(r"\s+", "", _text(value)).upper()
+
+
+def employee_code_holder(code: str, exclude_emp_id: Optional[str] = None) -> Optional[dict]:
+    """The employee who already has this code (any status: a leaver's code is never reused)."""
+    wanted = normalize_employee_code(code)
+    return next((e for e in db_store.employees.values()
+                 if e["_id"] != exclude_emp_id and normalize_employee_code(e.get("employeeCode")) == wanted), None)
+
+
+def employee_code_problem(code: str, exclude_emp_id: Optional[str] = None) -> Optional[str]:
+    """Why this employee code cannot be used, or None. The code is the employee's login ID, so it must be unique."""
+    code = normalize_employee_code(code)
+    if not code:
+        return "Employee code is required."
+    if not EMPLOYEE_CODE_RE.match(code) or "--" in code:
+        return "Employee code must be 3 to 20 characters: letters, digits and hyphens (e.g. RHA-045), starting and ending with a letter or digit."
+    if not re.search(r"\d", code):
+        return "Employee code must contain at least one digit (e.g. RHA-045)."
+    holder = employee_code_holder(code, exclude_emp_id)
+    if holder:
+        name = f"{holder.get('firstName') or ''} {holder.get('lastName') or ''}".strip()
+        left = " (a former employee; codes are never reused)" if holder.get("status") in INACTIVE_STATUSES else ""
+        return f"Employee code {code} is already used by {name}{left}. Choose another code."
+    # Logins without a work / personal e-mail sign in with the lower-case code as their e-mail
+    if any((u.get("email") or "").strip().lower() == code.lower() for u in db_store.users.values()):
+        return f"Employee code {code} is already used as a login ID. Choose another code."
+    return None
+
+
 def _next_employee_code() -> str:
     used = {(e.get("employeeCode") or "").upper() for e in db_store.employees.values()}
     highest = 0
@@ -240,6 +274,16 @@ def _validate_new(body: dict, index: dict, require_identity: bool = False) -> tu
         if not _text(body.get(key)):
             errors.append(f"{label} is required.")
 
+    code = normalize_employee_code(body.get("employeeCode"))
+    if code:
+        problem = employee_code_problem(code)
+        if not problem and code in index.setdefault("codes", set()):
+            problem = f"Employee code {code} is used twice in this upload."
+        if problem:
+            errors.append(problem)
+        else:
+            clean["employeeCode"] = code
+
     work_email = _text(body.get("workEmail")).lower()
     if work_email:
         if not EMAIL_RE.match(work_email):
@@ -278,6 +322,8 @@ def _validate_new(body: dict, index: dict, require_identity: bool = False) -> tu
             clean["probationMonths"] = int(months)
 
     if not errors:
+        if clean.get("employeeCode"):
+            index.setdefault("codes", set()).add(clean["employeeCode"])
         if work_email:
             index["emails"].add(work_email)
         if clean.get("panNumber"):
@@ -334,7 +380,11 @@ def _create_records(actor: dict, clean: dict) -> tuple:
     """Creates the login, employee record and onboarding submission. Returns (user, employee, submission)."""
     # The login ID is the employee code. Work email is optional; when present it is used as the
     # user's e-mail (for notifications / OTP), otherwise we fall back to personal email, then the code.
-    employee_code = _next_employee_code()
+    employee_code = clean.get("employeeCode") or _next_employee_code()
+    problem = employee_code_problem(employee_code)
+    if problem:
+        # Taken by someone else since the form was checked (e.g. two HR users at once)
+        raise ApiError(409, problem, errors=[problem])
     login_email = clean.get("workEmail") or clean.get("personalEmail") or employee_code.lower()
     new_user = db_store.create_user({
         "email": login_email,
@@ -473,6 +523,17 @@ async def peer_managers(search: Optional[str] = None, user: dict = Depends(requi
             "level": {"code": level, "name": (grade or {}).get("name")} if level else None,
             "basis": "GRADE" if level else "REPORTING_MANAGER",
             "reportsTo": me.get("reportingManagerName")}
+
+
+@router.get("/employees/code-check")
+async def check_employee_code(code: Optional[str] = None, actor: dict = Depends(require_master_write)):
+    """For the new-employee form: the next free code, and whether a typed code can be used."""
+    suggested = _next_employee_code()
+    if not _text(code):
+        return {"suggested": suggested}
+    clean = normalize_employee_code(code)
+    problem = employee_code_problem(clean)
+    return {"suggested": suggested, "code": clean, "available": problem is None, "problem": problem}
 
 
 @router.get("/employees/{emp_id}")

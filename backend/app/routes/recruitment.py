@@ -1194,6 +1194,7 @@ async def convert_to_employee(cand_id: str, request: Request, user: dict = Depen
     middle = " ".join(parts[1:-1])
     locs = {(loc.get("name") or "").lower() for loc in db_store.locations.values()}
     payload = {
+        "employeeCode": b.get("employeeCode"),
         "firstName": b.get("firstName") or first,
         "middleName": b.get("middleName") if "middleName" in b else middle,
         "lastName": b.get("lastName") or last,

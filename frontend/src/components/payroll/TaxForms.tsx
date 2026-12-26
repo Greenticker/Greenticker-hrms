@@ -372,7 +372,9 @@ export const Form27ATab: React.FC<{ canEdit: boolean }> = ({ canEdit }) => {
                 numFrom={3}
                 rows={s.challans.map((c) => [
                   formatDate(c.date), c.bsrCode, c.challanNumber, rs(c.tax), rs(c.cess), rs(c.interest), rs(c.total),
-                  ...(canChange ? [<span className="print:hidden"><Btn small tone="quiet" aria-label={`Remove challan ${c.challanNumber}`} onClick={() => remove(c.id, c.challanNumber)}>Remove</Btn></span>] : []),
+                  ...(canChange ? [<span className="print:hidden">{c.monthlyId
+                    ? <span className="text-[11px] text-slate-500" title="Change or delete it in Payroll > Challan payments">From Payroll challans</span>
+                    : <Btn small tone="quiet" aria-label={`Remove challan ${c.challanNumber}`} onClick={() => remove(c.id, c.challanNumber)}>Remove</Btn>}</span>] : []),
                 ])}
               />
             ) : <Empty title="No challans recorded for this quarter" />}

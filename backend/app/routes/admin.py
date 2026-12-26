@@ -503,13 +503,68 @@ async def set_status(uid: str, request: Request, user: dict = Depends(require_ro
         raise ApiError(404, "User not found.")
     if uid == user["_id"]:
         raise ApiError(403, "You cannot deactivate or reactivate your own login.")
-    if target.get("role") in SA and user.get("role") not in SA:
-        raise ApiError(403, "Only a Super Admin can change a Super Admin login.")
+    if target.get("role") in SA and user.get("role") not in OWNERS:
+        raise ApiError(403, "Only the Super Admin or the main Admin can change a Super Admin login.")
     active = bool((await read_body(request)).get("isActive"))
+    if not active and target.get("role") in SA and not other_active_super_admin(uid):
+        raise ApiError(409, "This is the only active Super Admin login. Give another login the Super Admin role first.")
     old = target.get("isActive", True)
     target["isActive"] = active
-    audit(user, "USER_ACTIVATED" if active else "USER_DEACTIVATED", "ADMIN", "User", uid, {"changes": [{"field": "isActive", "oldValue": old, "newValue": active}]})
-    return {"user": _user_row(target)}
+    changes = [{"field": "isActive", "oldValue": old, "newValue": active}]
+    message = None
+    if active and target.get("role") in SA:
+        left = detach_from_departed_employee(target)
+        if left:
+            changes.append({"field": "employeeId", "oldValue": left, "newValue": None})
+            message = ("Super Admin login reactivated. It was linked to an employee who has left, so it is now a system login "
+                       "with no employee record; link it to the person who should hold it when ready.")
+    audit(user, "USER_ACTIVATED" if active else "USER_DEACTIVATED", "ADMIN", "User", uid, {"changes": changes})
+    return {"user": _user_row(target), "message": message}
+
+
+EXITED_STATUSES = ("EXITED", "TERMINATED", "ABSCONDED", "INACTIVE", "DEACTIVATED")
+
+
+def other_active_super_admin(uid: str) -> bool:
+    return any(u["_id"] != uid and u.get("role") in SA and u.get("isActive", True) for u in db_store.users.values())
+
+
+def detach_from_departed_employee(login: dict) -> Optional[str]:
+    """A Super Admin login tied to someone who has left would be refused at sign-in. Unlink it (both ways) so the
+    login works on its own; returns the employee it was linked to, or None."""
+    emp = db_store.employees.get(login.get("employeeId") or "")
+    if not emp or emp.get("status") not in EXITED_STATUSES:
+        return None
+    login["detachedEmployeeId"] = emp["_id"]
+    login.pop("employeeId", None)
+    if emp.get("userId") == login["_id"]:
+        emp["userId"] = None
+    return emp["_id"]
+
+
+def disable_login_on_exit(login: Optional[dict], actor: dict) -> bool:
+    """Called when an employee leaves. Their login is switched off, except the last active Super Admin login:
+    that would lock everyone out of system settings, so it is detached from the employee instead and the
+    owners are told to give the role to someone else. Returns whether the login was switched off."""
+    if not login:
+        return False
+    if login.get("role") in SA and login.get("isActive", True) and not other_active_super_admin(login["_id"]):
+        emp_id = login.get("employeeId")
+        login["detachedEmployeeId"] = emp_id
+        login.pop("employeeId", None)
+        emp = db_store.employees.get(emp_id or "")
+        if emp and emp.get("userId") == login["_id"]:
+            emp["userId"] = None
+        for u in db_store.users.values():
+            if u.get("role") in OWNERS and u.get("isActive", True) and u["_id"] != login["_id"]:
+                notify_user(u["_id"], "Super Admin login kept active",
+                            f"{login.get('email')} belonged to an employee who has left. It was kept active (it is the only Super Admin) "
+                            "and unlinked from them. Give the Super Admin role to the right person.", "ADMIN")
+        audit(actor, "SUPER_ADMIN_LOGIN_KEPT", "ADMIN", "User", login["_id"], {"detachedEmployeeId": emp_id})
+        return False
+    login["isActive"] = False
+    login["deactivatedOn"] = now_iso()
+    return True
 
 
 @router.post("/admin/users/{uid}/unlock")

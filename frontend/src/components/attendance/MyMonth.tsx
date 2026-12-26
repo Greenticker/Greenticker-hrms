@@ -1,22 +1,23 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, Clock, LogOut, Scale, BookOpen } from 'lucide-react';
 import { api } from '../../services/api';
+import { officeMonth } from '../../utils/officeDate';
 
 type Day = {
   date: string; weekday: string; kind: string; label?: string; shift: string; shiftStart: string; shiftEnd: string;
   checkIn?: string; checkOut?: string; workedMinutes?: number; overtimeMinutes?: number; shortMinutes?: number;
   lateMinutes?: number; earlyMinutes?: number; isLate?: boolean; regularized?: boolean; workMode?: string;
-  leave?: { type: string; status: string; half: boolean }; leaveAt?: LeaveAt | null;
+  leave?: { type: string; status: string; half: boolean }; leaveAt?: LeaveAt | null; regularizationRaised?: boolean; offDay?: string;
 };
 type LeaveAt = { fullDayAt: string; halfDayAt: string; shiftEndsAt: string; note: string };
 type MonthView = {
   month: string;
   days: Day[];
   totals: { workedMinutes: number; expectedMinutes: number; overtimeMinutes: number; shortMinutes: number; balanceMinutes: number;
-    lateMarks: number; lateDeductionDays: number; present: number; absent: number; leave: number; halfDays: number; holidays: number; weeklyOffs: number };
+    lateMarks: number; lateDeductionDays: number; present: number; absent: number; leave: number; halfDays: number; holidays: number; weeklyOffs: number; missedPunches?: number };
   today: { date: string; checkIn?: string; checkOut?: string; leaveAt?: LeaveAt | null } | null;
   rules: { shift: { name: string; startTime: string; endTime: string; breakMinutes: number; graceMinutes: number; lengthMinutes: number };
-    graceMinutes: number; lateMarksPerHalfDay: number; lines: string[] };
+    graceMinutes: number; lateMarksPerHalfDay: number; lines: string[]; exempt?: boolean; missedPunchDeductionDays?: number };
 };
 
 const hm = (mins = 0) => `${Math.floor(Math.abs(mins) / 60)}h ${String(Math.abs(mins) % 60).padStart(2, '0')}m`;
@@ -39,15 +40,17 @@ const TONE: Record<string, string> = {
   LEAVE: 'bg-sky-50 border-sky-200 text-sky-800',
   HOLIDAY: 'bg-violet-50 border-violet-200 text-violet-800',
   WEEKLY_OFF: 'bg-slate-100 border-slate-200 text-slate-500',
+  WORKED_OFF_DAY: 'bg-indigo-50 border-indigo-200 text-indigo-800',
+  MISSED_PUNCH: 'bg-fuchsia-50 border-fuchsia-300 text-fuchsia-800',
   TODAY: 'bg-white border-primary text-slate-800',
   UPCOMING: 'bg-white border-slate-200 text-slate-400',
   NOT_JOINED: 'bg-white border-slate-100 text-slate-300',
 };
-const LEGEND: [string, string][] = [['PRESENT', 'Present'], ['LATE', 'Late'], ['HALF_DAY', 'Half day'], ['ABSENT', 'Absent'], ['LEAVE', 'Leave'], ['HOLIDAY', 'Holiday'], ['WEEKLY_OFF', 'Weekly off']];
+const LEGEND: [string, string][] = [['PRESENT', 'Present'], ['LATE', 'Late'], ['HALF_DAY', 'Half day'], ['ABSENT', 'Absent'], ['LEAVE', 'Leave'], ['HOLIDAY', 'Holiday'], ['WEEKLY_OFF', 'Weekly off'], ['MISSED_PUNCH', 'Missed punch'], ['WORKED_OFF_DAY', 'Worked on an off day']];
 
 /** The employee's month: calendar, time balance (overtime / short time), when to leave today, and the rules. */
 export const MyMonth: React.FC<{ employeeId?: string }> = ({ employeeId }) => {
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [month, setMonth] = useState(officeMonth());
   const [data, setData] = useState<MonthView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picked, setPicked] = useState<Day | null>(null);
@@ -62,7 +65,7 @@ export const MyMonth: React.FC<{ employeeId?: string }> = ({ employeeId }) => {
   const t = data.totals;
   const first = new Date(`${data.month}-01T00:00:00`);
   const lead = (first.getDay() + 6) % 7; // Monday first
-  const isCurrent = data.month === new Date().toISOString().slice(0, 7);
+  const isCurrent = data.month === officeMonth();
   const today = data.today;
   const shift = data.rules.shift;
 
@@ -104,7 +107,7 @@ export const MyMonth: React.FC<{ employeeId?: string }> = ({ employeeId }) => {
             ['Short time', hm(t.shortMinutes), 'less than your shift', 'text-rose-700'],
             ['Net balance', `${t.balanceMinutes < 0 ? '−' : '+'}${hm(t.balanceMinutes)}`, t.balanceMinutes < 0 ? 'you owe time' : 'ahead', t.balanceMinutes < 0 ? 'text-rose-700' : 'text-emerald-700'],
             ['Late marks', String(t.lateMarks), `${t.lateDeductionDays ? `${t.lateDeductionDays} day LOP` : `LOP every ${data.rules.lateMarksPerHalfDay}`}`, t.lateMarks ? 'text-amber-700' : 'text-slate-900'],
-            ['Days', `${t.present} present`, `${t.leave} leave · ${t.absent} absent`, 'text-slate-900'],
+            ['Days', `${t.present} present`, `${t.leave} leave · ${t.absent} absent${t.missedPunches ? ` · ${t.missedPunches} missed punch${t.missedPunches > 1 ? 'es' : ''}` : ''}`, t.missedPunches ? 'text-fuchsia-700' : 'text-slate-900'],
           ].map(([label, value, sub, tone]) => (
             <div key={label} className="p-3 rounded-lg bg-slate-50 border border-slate-200">
               <p className="text-[10px] uppercase font-semibold text-slate-500">{label}</p>
@@ -162,6 +165,10 @@ export const MyMonth: React.FC<{ employeeId?: string }> = ({ employeeId }) => {
                 {picked.leaveAt && <p className="text-primary font-semibold">Full day at {to12(picked.leaveAt.fullDayAt)}</p>}
                 {picked.leave && <p className="text-sky-700">{picked.leave.type}{picked.leave.half ? ' (half day)' : ''} · {picked.leave.status.toLowerCase()}</p>}
                 {picked.regularized && <p className="text-slate-500">Regularized</p>}
+                {picked.kind === 'MISSED_PUNCH' && (picked.regularizationRaised
+                  ? <p className="text-slate-600">A regularization request is raised for this day; nothing is deducted while it is pending or once it is approved.</p>
+                  : !data.rules.exempt && <p className="text-fuchsia-700 font-semibold">One punch is missing. Raise a regularization request (Attendance › My requests) before the month is finalised, otherwise {data.rules.missedPunchDeductionDays === 0.5 ? 'half a day' : 'a day'} of privilege leave is deducted, or loss of pay if you have none left.</p>)}
+                {picked.kind === 'WORKED_OFF_DAY' && <p className="text-indigo-700">You can claim comp-off for this day from Attendance › My requests.</p>}
               </div>
             ) : <p className="text-slate-400">Select a day to see its details.</p>}
           </div>

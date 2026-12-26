@@ -844,7 +844,7 @@ export interface Form16Data {
   };
 }
 
-export interface TdsChallan { id: string; date: string; bsrCode: string; challanNumber: string; tax: number; cess: number; interest: number; total: number; addedBy: string }
+export interface TdsChallan { id: string; monthlyId?: string; month?: string; date: string; bsrCode: string; challanNumber: string; tax: number; cess: number; interest: number; total: number; addedBy: string }
 
 /** One quarter of the salary TDS statement (Form 27A / 24Q). */
 export interface TdsStatement {

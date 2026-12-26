@@ -39,17 +39,20 @@ type Tab = 'mine' | 'approvals' | 'all' | 'limits';
 const ALL_ROLES = moduleRoles('expense_claims', ['FINANCE', 'ACCOUNTS', 'AUDITORS']);
 const CONFIG_ROLES = moduleRoles('accounting', ['ADMIN', 'SUPER_ADMIN', 'FINANCE'], 'write');
 
+/** The Expense Claims sub-pages a role sees (also used by the sidebar before the page is opened). */
+export const expenseTabs = (role: string, hasEmployee: boolean) => {
+  const t: { id: Tab; label: string }[] = [];
+  if (hasEmployee && !isReadOnlyRole(role)) t.push({ id: 'mine', label: 'My claims' }, { id: 'approvals', label: 'Approvals' });
+  if (ALL_ROLES.includes(role)) t.push({ id: 'all', label: 'All claims' });
+  t.push({ id: 'limits', label: 'Claim limits' });
+  return t;
+};
+
 export const ExpensesPage: React.FC = () => {
   const { user } = useAuth();
   const role = user?.role || '';
   const hasEmployee = !!(user?.employee || user?.employeeId);
-  const tabs = useMemo(() => {
-    const t: { id: Tab; label: string }[] = [];
-    if (hasEmployee && !isReadOnlyRole(role)) t.push({ id: 'mine', label: 'My claims' }, { id: 'approvals', label: 'Approvals' });
-    if (ALL_ROLES.includes(role)) t.push({ id: 'all', label: 'All claims' });
-    t.push({ id: 'limits', label: 'Claim limits' });
-    return t;
-  }, [hasEmployee, role]);
+  const tabs = useMemo(() => expenseTabs(role, hasEmployee), [hasEmployee, role]);
   // Shown as sub-items of Expense Claims in the sidebar
   const [tab, setTab] = usePageTabs<Tab>('expenses', tabs);
   const [claims, setClaims] = useState<Claim[]>([]);

@@ -199,6 +199,26 @@ const Footer: React.FC<{ onCancel: () => void; busy: boolean; label: string; dan
 
 // ------------------------------------------------------------------ page
 
+/** The Hiring sub-pages a role sees. Counts are shown when known (the sidebar has none until the page loads). */
+export const recruitmentTabs = (role: string | undefined,
+  counts: { requisitions?: number; candidates?: number; interviews?: number; approvals?: number; referrals?: number } = {}) => {
+  const isRecruiter = canWrite(role, 'recruitment');
+  const isManager = role === 'MANAGER';
+  const isApprover = moduleRoles('recruitment', ['FINANCE', 'SUPER_ADMIN', 'ADMIN'], 'write', false).includes(role || '');
+  const seesRequisitions = isRecruiter || isManager || isApprover || role === 'AUDITORS';
+  const seesCandidates = canRead(role, 'recruitment') || isManager;
+  const n = (label: string, c?: number) => (c === undefined ? label : `${label} (${c})`);
+  const rows: { id: Tab; label: string; show: boolean }[] = [
+    { id: 'requisitions', label: isManager ? 'Raise Requisition' : n('Requisitions', counts.requisitions), show: seesRequisitions },
+    { id: 'candidates', label: n('Candidates', counts.candidates), show: seesCandidates },
+    { id: 'jds', label: 'JD & Screening', show: seesCandidates },
+    { id: 'interviews', label: n('My Interviews', counts.interviews), show: isManager || isRecruiter || (counts.interviews || 0) > 0 },
+    { id: 'approvals', label: n('Offer Approvals', counts.approvals), show: isApprover },
+    { id: 'referrals', label: isRecruiter ? n('Referrals', counts.referrals) : 'Refer', show: true },
+  ];
+  return rows.filter((t) => t.show).map(({ id, label }) => ({ id, label }));
+};
+
 export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => void }> = ({ onSelectEmployee }) => {
   const { user } = useAuth();
   const role = user?.role;
@@ -271,18 +291,11 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
   }, [includeArchived]);
 
   const pendingOfferApprovals = candidates.filter((c) => c.offer?.status === 'PENDING_APPROVAL');
-  const tabs: { id: Tab; label: string; show: boolean }[] = [
-    { id: 'requisitions', label: isManager ? 'Raise Requisition' : `Requisitions (${requisitions.length})`, show: seesRequisitions },
-    { id: 'candidates', label: `Candidates (${candidates.length})`, show: seesCandidates },
-    { id: 'jds', label: 'JD & Screening', show: seesCandidates },
-    { id: 'interviews', label: `My Interviews (${myInterviews.length})`, show: isManager || isRecruiter || myInterviews.length > 0 },
-    { id: 'approvals', label: `Offer Approvals (${pendingOfferApprovals.length})`, show: isApprover },
-    { id: 'referrals', label: isRecruiter ? `Referrals (${referrals.length})` : 'Refer', show: true },
-  ];
   // Shown as sub-items of Hiring in the sidebar
   const [tab, setTab] = usePageTabs<Tab>(
     'recruitment',
-    tabs.filter((t) => t.show).map(({ id, label }) => ({ id, label })),
+    recruitmentTabs(role, { requisitions: requisitions.length, candidates: candidates.length, interviews: myInterviews.length,
+      approvals: pendingOfferApprovals.length, referrals: referrals.length }),
     seesRequisitions ? 'requisitions' : 'referrals',
   );
 

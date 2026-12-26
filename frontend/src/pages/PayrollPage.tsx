@@ -10,6 +10,7 @@ import { RevisionsPanel } from '../components/payroll/Revisions';
 import { SetupPanel } from '../components/payroll/Setup';
 import { HoldStopPanel } from '../components/payroll/HoldStop';
 import { SchedulesPanel } from '../components/payroll/Schedules';
+import { ChallansPanel } from '../components/payroll/Challans';
 import { moduleRoles } from '../utils/access';
 
 // HR and Finance share full payroll access: both can prepare (maker) and approve/lock (checker).
@@ -19,7 +20,7 @@ const CHECKER = moduleRoles('payroll', ['HR', 'FINANCE'], 'write', false);
 const READ_ALL = moduleRoles('payroll', ['HR', 'FINANCE', 'AUDITORS']);
 
 type Area = 'manage' | 'mine';
-export type Tab = 'payslips' | 'run' | 'inputs' | 'schedules' | 'hold' | 'revisions' | 'setup';
+export type Tab = 'payslips' | 'run' | 'inputs' | 'schedules' | 'hold' | 'revisions' | 'challans' | 'setup';
 
 const SUBTITLE = {
   full: 'Prepare, approve and release the monthly payroll.',
@@ -51,6 +52,7 @@ export const PayrollPage: React.FC = () => {
         { id: 'inputs', label: 'Pay inputs' }, { id: 'schedules', label: 'Scheduled deductions' }, { id: 'hold', label: 'Hold or stop salary' }, { id: 'revisions', label: 'Salary revisions' },
         { id: 'setup', label: 'Structures and settings' },
       ] as { id: Tab; label: string }[] : []),
+      { id: 'challans', label: 'Challan payments (Form 138)' },
     ];
   }, [area, hasEmployee, canManage, readAll]);
   const [month, setMonth] = useState(thisMonth()); // shared, so every tab stays on the same month
@@ -79,6 +81,7 @@ export const PayrollPage: React.FC = () => {
       {tab === 'schedules' && <SchedulesPanel employees={employees} isMaker={isMaker} />}
       {tab === 'hold' && <HoldStopPanel month={month} employees={employees} canEdit={isMaker} />}
       {tab === 'revisions' && <RevisionsPanel employees={employees} isMaker={isMaker} isChecker={isChecker} />}
+      {tab === 'challans' && <ChallansPanel />}
       {tab === 'setup' && <SetupPanel isMaker={isMaker} employees={employees} />}
     </div>
   );

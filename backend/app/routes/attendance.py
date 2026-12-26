@@ -12,7 +12,8 @@ from app.stores.db_store import db_store
 from app.auth.employee_access import MASTER_WRITE_ROLES
 from app.utils.geofence import OFFICE_RADIUS_KM, distance_from_office, is_valid_fix, is_within_office
 from app.utils.workflow import is_in_team, my_employee_id
-from app.utils.jsutil import clean_num, is_finite_number, js_round, js_str, now_ms, s, today_str, to_number, truthy
+from app.utils.jsutil import clean_num, is_finite_number, js_round, js_str, now_ms, office_today_str, s, today_str, to_number, truthy
+from app.stores.db_store import AttendanceConflict
 from app.auth.module_access import module_guard
 from app.auth.role_sets import module_roles
 
@@ -67,7 +68,7 @@ async def list_attendance(
     if status and status != "ALL":
         records = [r for r in records if r.get("status") == status]
     records.sort(key=lambda r: r.get("date") or "", reverse=True)
-    today = today_str()
+    today = office_today_str()
     today_records = [r for r in records if r.get("date") == today]
     stats = {
         "totalRecords": len(records),
@@ -92,7 +93,7 @@ async def check_in(request: Request, user: dict = Depends(require_auth)):
     location_text = _location_text(location)
     geo = location if is_valid_fix(location) else None
     from app.routes.attendance_mgmt import mark_timing, require_unlocked, settings as att_settings
-    require_unlocked(today_str())
+    require_unlocked(office_today_str())
     emp = db_store.employees.get(emp_id) or {}
     outside = None
     if geo:
@@ -101,6 +102,8 @@ async def check_in(request: Request, user: dict = Depends(require_auth)):
             raise ApiError(403, f"You are outside the office geo-fence ({js_str(OFFICE_RADIUS_KM * 1000)} m). Punch-in is blocked; raise a regularization if you were on duty.")
     try:
         record = db_store.check_in(emp_id, location_text, client_ip(request), geo, body.get("clientTime"))
+    except AttendanceConflict as err:
+        raise ApiError(409, str(err))
     except ValueError as err:
         raise ApiError(500, str(err))
     record["geoFlag"] = "OUTSIDE_GEOFENCE" if outside else ("NO_GPS" if not geo else None)
@@ -143,9 +146,11 @@ async def check_out(request: Request, user: dict = Depends(require_auth)):
     location_text = _location_text(location)
     geo = location if is_valid_fix(location) else None
     from app.routes.attendance_mgmt import mark_timing, require_unlocked
-    require_unlocked(today_str())
+    require_unlocked(office_today_str())
     try:
         record = db_store.check_out(emp_id, location_text, geo, body.get("clientTime"))
+    except AttendanceConflict as err:
+        raise ApiError(409, str(err))
     except ValueError as err:
         raise ApiError(500, str(err))
     mark_timing(record, db_store.employees.get(emp_id) or {})

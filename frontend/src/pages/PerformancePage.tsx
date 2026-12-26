@@ -4,6 +4,7 @@ import { Award, BarChart3, CalendarRange, ClipboardList, MessageSquareHeart, Sea
 import { NoteComposer, NotesList } from '../components/performance/FeedbackNotes';
 import { PmsReports } from '../components/performance/PmsReports';
 import { pmsService } from '../services/pmsService';
+import { canRead, canWrite } from '../utils/access';
 import { GoalSheet, GoalSheetStatus, GoalSheetSummary, KpiLibraryItem, Overview360Row, PmsContext } from '../types/pms';
 import { STATUS_STYLE, StatusBadge } from '../components/performance/GoalSheetView';
 import { PmsSetup } from '../components/performance/PmsSetup';
@@ -188,6 +189,26 @@ const SheetList: React.FC<{
 
 // ------------------------------------------------------------------- page
 
+/** The Performance sub-pages. With the server context they are exact; without it (sidebar before the page
+ *  loads) they are estimated from the role. */
+export const performanceTabs = (ctx: PmsContext | null, role?: string, hasEmployee?: boolean) => {
+  const c = ctx || {
+    employeeId: hasEmployee ? 'me' : undefined, pendingFeedback: 0, activeCycle: hasEmployee,
+    hasTeam: role === 'MANAGER', hasReviewees: role === 'MANAGER',
+    canViewAll: canRead(role, 'performance') && role !== 'MANAGER' && role !== 'EMPLOYEE', isHR: canWrite(role, 'performance'),
+  } as unknown as PmsContext;
+  return ([
+    ['mine', 'My Performance', !!c.employeeId],
+    ['feedback', c.pendingFeedback > 0 ? `Give Feedback (${c.pendingFeedback})` : 'Give Feedback', !!c.employeeId && !!c.activeCycle],
+    ['team', 'My Team', c.hasTeam],
+    ['review', 'For Review', c.hasReviewees],
+    ['all', 'All Employees', c.canViewAll],
+    ['yearend', 'Year-end', c.canViewAll],
+    ['reports', 'Reports', c.canViewAll || c.hasTeam || c.hasReviewees],
+    ['setup', 'Setup', c.isHR],
+  ] as [Tab, string, boolean][]).filter(([, , show]) => show).map(([id, label]) => ({ id, label }));
+};
+
 export const PerformancePage: React.FC = () => {
   const [ctx, setCtx] = useState<PmsContext | null>(null);
   const [library, setLibrary] = useState<KpiLibraryItem[]>([]);
@@ -257,16 +278,7 @@ export const PerformancePage: React.FC = () => {
   };
 
   // Shown as sub-items of Performance in the sidebar
-  const visibleTabs: { id: Tab; label: string }[] = !ctx ? [] : ([
-    ['mine', 'My Performance', !!ctx.employeeId],
-    ['feedback', ctx.pendingFeedback > 0 ? `Give Feedback (${ctx.pendingFeedback})` : 'Give Feedback', !!ctx.employeeId && !!ctx.activeCycle],
-    ['team', 'My Team', ctx.hasTeam],
-    ['review', 'For Review', ctx.hasReviewees],
-    ['all', 'All Employees', ctx.canViewAll],
-    ['yearend', 'Year-end', ctx.canViewAll],
-    ['reports', 'Reports', ctx.canViewAll || ctx.hasTeam || ctx.hasReviewees],
-    ['setup', 'Setup', ctx.isHR],
-  ] as [Tab, string, boolean][]).filter(([, , show]) => show).map(([id, label]) => ({ id, label }));
+  const visibleTabs: { id: Tab; label: string }[] = !ctx ? [] : performanceTabs(ctx);
   const firstTab: Tab = ctx?.employeeId ? 'mine' : ctx?.hasTeam ? 'team' : ctx?.canViewAll ? 'all' : ctx?.isHR ? 'setup' : 'mine';
   const [tab, setTab] = usePageTabs<Tab>('performance', visibleTabs, firstTab);
 

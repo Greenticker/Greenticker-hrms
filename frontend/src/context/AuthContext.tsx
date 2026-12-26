@@ -109,6 +109,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     fetchCurrentUser();
   }, []);
 
+  // Permission changes made in Admin > Roles reach open sessions: re-read them when the person comes back
+  // to the tab (at most once a minute), so menus and buttons follow without a manual reload.
+  const lastPermCheck = useRef(Date.now());
+  useEffect(() => {
+    if (!user?.id) return;
+    const recheck = async () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastPermCheck.current < 60_000 || !getAuthToken()) return;
+      lastPermCheck.current = Date.now();
+      try {
+        const data = await request<{ user: User }>('/auth/me');
+        setUser((prev) => (prev && JSON.stringify(prev.roleSettings || {}) === JSON.stringify(data.user.roleSettings || {}) && prev.role === data.user.role
+          ? prev : data.user));
+      } catch { /* the session timer handles expiry */ }
+    };
+    document.addEventListener('visibilitychange', recheck);
+    window.addEventListener('focus', recheck);
+    return () => { document.removeEventListener('visibilitychange', recheck); window.removeEventListener('focus', recheck); };
+  }, [user?.id]);
+
   const login = async (email: string, password: string): Promise<User | MfaChallenge> => {
     const data = await request<AuthResponse | MfaChallenge>('/auth/login', {
       method: 'POST',

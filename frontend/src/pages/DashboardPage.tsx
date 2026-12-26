@@ -1,3 +1,4 @@
+import { officeToday } from '../utils/officeDate';
 import React, { useState, useEffect } from 'react';
 
 import { useAuth } from '../context/AuthContext';
@@ -25,6 +26,7 @@ import {
   Lock,
   DollarSign,
   Receipt,
+  ReceiptIndianRupee,
   CreditCard,
   FileSpreadsheet,
   TrendingUp,
@@ -140,7 +142,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
   const loadToday = async () => {
     if (!myEmpId) return;
     try {
-      const today = new Date().toISOString().split('T')[0]; // same (UTC) date the server files punches under
+      const today = officeToday(); // the office (IST) day the server files punches under
       const res = await attendanceService.getAttendance({ date: today });
       setTodayRec(res.records.find((r) => r.employeeId === myEmpId && r.date === today) || null);
     } catch (err) {
@@ -1065,7 +1067,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
             >
               <div className="flex items-center justify-between text-slate-500">
                 <span className="text-xs font-semibold">Pending Expense Claims</span>
-                <Receipt className="w-4 h-4 text-amber-500" />
+                <ReceiptIndianRupee className="w-4 h-4 text-amber-500" />
               </div>
               <p className="text-2xl font-black text-slate-900 mt-2 font-mono tabular-nums">
                 ₹48,250
@@ -1133,7 +1135,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
                 className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-amber-600 hover:text-white hover:border-amber-600 transition-all text-left group cursor-pointer"
               >
                 <div className="flex items-center justify-between mb-2">
-                  <Receipt className="w-4 h-4 text-amber-500 group-hover:text-white" />
+                  <ReceiptIndianRupee className="w-4 h-4 text-amber-500 group-hover:text-white" />
                   <ArrowUpRight className="w-3.5 h-3.5 text-slate-400 group-hover:text-white" />
                 </div>
                 <p className="text-xs font-bold text-slate-900 group-hover:text-white">Review Expense Claims</p>

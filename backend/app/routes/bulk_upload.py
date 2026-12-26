@@ -232,6 +232,7 @@ def _employees_spec() -> Upload:
     from app.routes import employees as E
 
     columns = [
+        Column("employeeCode", "Employee code", type="id", hint="Optional. Leave blank for the next free code. Must not belong to anyone, past or present.", example="RHA-150"),
         Column("firstName", "First name", True, example="Asha"),
         Column("lastName", "Last name", True, example="Rao"),
         Column("workEmail", "Work email", hint="Optional; must not belong to anyone else.", example="asha.rao@company.com"),
@@ -283,9 +284,9 @@ def _employees_spec() -> Upload:
     return Upload(
         "employees", "Employees", "EMPLOYEE", columns, roles=MASTER_WRITE_ROLES, check=check, save=save, after=after, max_rows=500,
         label=lambda v: f"{v.get('firstName') or ''} {v.get('lastName') or ''}".strip(),
-        unique=lambda f: [(x, w) for x, w in ((f.get("workEmail"), "work email"), (f.get("panNumber"), "PAN"),
+        unique=lambda f: [(x, w) for x, w in ((f.get("employeeCode"), "employee code"), (f.get("workEmail"), "work email"), (f.get("panNumber"), "PAN"),
                                                (f.get("aadhaarNumber"), "Aadhaar")) if x],
-        notes=("Employee codes are given automatically (the next free RHA-number).",
+        notes=("Employee code is optional: blank rows get the next free RHA-number. A code already used by any employee (including former ones) is refused.",
                "Departments, locations and grades must already exist (see the Departments sheet)."),
         lists=lambda: {**_org_lists(), **_employee_list()},
         options=(("sendInvites", "E-mail each new employee their account setup link", True),),
@@ -773,6 +774,44 @@ def _attendance_spec() -> Upload:
     )
 
 
+def _policy_list_spec(list_id: str) -> Upload:
+    """Attendance exception / payroll on attendance: one Yes or No per employee."""
+    from app.routes import attendance_mgmt as AM
+    field, title = AM.POLICY_LISTS[list_id]
+    header, hint, note = {
+        "exempt": ("Exempted", "Yes: the employee does not follow the attendance policy (no late marks, no LOP or leave cut from attendance).",
+                   "Exempted employees keep punching in and out, but late marks, missed punches and absences are not deducted from their leave or pay."),
+        "payroll": ("Salary on attendance", "Yes: absent days, half days and late-mark deductions are loss of pay. No (the default): salary is not reduced for attendance.",
+                    "Everyone starts at No. Only people set to Yes have absent days, half days and late marks sent to payroll as loss of pay."),
+    }[list_id]
+
+    def check(user, v, ctx):
+        emp = _by_code(v["employeeCode"])
+        _active(emp)
+        _not_self(user, emp, f"change the {title.lower()} setting")
+        return {"employeeId": emp["_id"], "value": bool(v["value"])}
+
+    def save(user, f, ctx):
+        changed = AM.set_policy_flag(user, db_store.employees[f["employeeId"]], list_id, f["value"], "BULK_UPLOAD")
+        return ("Set to Yes" if f["value"] else "Set to No") if changed else "No change"
+
+    def employees():
+        return {"Employees": (["Employee code", "Name", "Department", "Designation", f"{header} now"],
+                              [[e.get("employeeCode"), _name(e), e.get("department"), e.get("designation"), "Yes" if e.get(field) else "No"]
+                               for e in _employees() if (e.get("status") or "").upper() not in INACTIVE])}
+
+    return Upload(
+        f"attendance-{list_id}", title, "ATTENDANCE", [
+            EMP_CODE,
+            Column("value", header, True, "yesno", hint, "Yes"),
+        ], roles=AM.ATT_HR, check=check, save=save, max_rows=5000,
+        label=_who, unique=lambda f: [(f["employeeId"], "employee")],
+        notes=("One row per employee. Employees not in the file keep their current setting.", note,
+               "You cannot change your own setting; another HR user has to."),
+        lists=employees,
+    )
+
+
 # ------------------------------------------------------------------ recruitment
 
 def _job_choices() -> dict:
@@ -910,7 +949,7 @@ def _manager_transfer_spec() -> Upload:
 
 
 for _spec_item in (_employees_spec(), _employee_ids_spec(), _bank_spec(), *_org_specs(), _holiday_spec(), _asset_spec(), _asset_allocation_spec(), _leave_spec(),
-                   _pay_input_spec(), _revision_spec(), _loan_spec(), _attendance_spec(), _candidate_spec(), *_pms_specs(), _manager_transfer_spec(), _pay_schedule_spec()):
+                   _pay_input_spec(), _revision_spec(), _loan_spec(), _attendance_spec(), _policy_list_spec("exempt"), _policy_list_spec("payroll"), _candidate_spec(), *_pms_specs(), _manager_transfer_spec(), _pay_schedule_spec()):
     register(_spec_item)
 
 

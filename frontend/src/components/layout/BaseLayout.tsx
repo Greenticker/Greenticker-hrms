@@ -5,6 +5,7 @@ import { ChatbotDrawer } from './ChatbotDrawer';
 import { NotificationDrawer } from './NotificationDrawer';
 import { useAuth } from '../../context/AuthContext';
 import { Lock } from 'lucide-react';
+import { useScrollRestore } from '../../utils/useScrollRestore';
 
 interface BaseLayoutProps {
   children: React.ReactNode;
@@ -19,6 +20,8 @@ export const BaseLayout: React.FC<BaseLayoutProps> = ({
   onSelectTab,
   sectionTitle,
 }) => {
+  // A refresh brings the user back to the same spot on the page
+  useScrollRestore();
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   // Below 1024px the sidebar is a drawer over the page, closed until the menu button opens it
