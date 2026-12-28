@@ -42,6 +42,7 @@ import {
   X,
   ChevronsLeft,
   ChevronsRight,
+  Workflow as WorkflowIcon,
 } from 'lucide-react';
 
 interface SidebarProps {
@@ -257,6 +258,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
           { target: 'resignation', label: 'My Resignation', roles: ALL_ENTERPRISE_ROLES },
         ],
       },
+      { id: 'workflow', page: 'workflow', label: 'Workflow', icon: WorkflowIcon, roles: ALL_ENTERPRISE_ROLES },
     ],
     []
   );

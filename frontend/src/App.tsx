@@ -48,6 +48,7 @@ import { InsurancePage } from './pages/InsurancePage';
 import { LetterTemplatesPage } from './pages/LetterTemplatesPage';
 import { ModulePlaceholder } from './pages/ModulePlaceholder';
 import { SystemSettingsPage, SETTINGS_ADMIN_ROLES } from './pages/SystemSettingsPage';
+import { WorkflowPage } from './pages/WorkflowPage';
 
 /**
  * Tab IDs are the ones emitted by Sidebar.tsx (and DashboardPage navigation).
@@ -97,6 +98,7 @@ const SECTION_TITLES: Record<string, string> = {
   profile: 'My Profile',
   settings: 'System Settings',
   roles_permissions: 'Roles & Permissions',
+  workflow: 'Workflow',
 };
 
 /** Pages that need no props from this component. */
@@ -128,6 +130,7 @@ const SIMPLE_PAGES: Record<string, React.ComponentType> = {
   reports: ReportsPage,
   analytics: AnalyticsPage,
   insurance: InsurancePage,
+  workflow: WorkflowPage,
 };
 
 function checkIsResetRoute(): boolean {

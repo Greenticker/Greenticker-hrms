@@ -543,7 +543,9 @@ CLAIM_READ_ALL = module_roles("expense_claims", ("FINANCE", "ACCOUNTS", "AUDITOR
 CLAIM_APPROVER = module_roles("expense_claims", ("FINANCE",), mode="write", grant=False)
 LOAN_READ = module_roles("employee_adv_loan", ("FINANCE", "ACCOUNTS", "AUDITORS", "HR"), mode="read")
 LOAN_SANCTION = module_roles("employee_adv_loan", ("FINANCE",), mode="write")
-STATUS_ALIASES = {"PENDING": "PENDING_MANAGER", "APPROVED": "VERIFIED", "REIMBURSED": "PAID"}
+# older records used SUBMITTED / MANAGER_APPROVED / HR_APPROVED for the two approval stages
+STATUS_ALIASES = {"PENDING": "PENDING_MANAGER", "SUBMITTED": "PENDING_MANAGER", "MANAGER_APPROVED": "PENDING_FINANCE",
+                  "HR_APPROVED": "PENDING_FINANCE", "APPROVED": "VERIFIED", "REIMBURSED": "PAID"}
 
 
 def _claim_status(c: dict) -> str:

@@ -5,6 +5,7 @@ import { leaveTabs } from '../pages/LeavePage';
 import { performanceTabs } from '../pages/PerformancePage';
 import { recruitmentTabs } from '../pages/RecruitmentPage';
 import { attendanceTabs } from '../components/attendance/AttendanceWorkflow';
+import { workflowTabs } from '../pages/WorkflowPage';
 
 /**
  * A page's sidebar sub-pages for a role, before the page itself has been opened (it then reports the exact
@@ -19,6 +20,7 @@ export const defaultPageTabs = (page: string, role: string, hasEmployee: boolean
     case 'expenses': return expenseTabs(role, hasEmployee);
     case 'assets': return assetTabs(role, hasEmployee);
     case 'insurance': return insuranceTabs(role, hasEmployee);
+    case 'workflow': return workflowTabs();
     default: return [];
   }
 };
