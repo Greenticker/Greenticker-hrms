@@ -119,3 +119,25 @@ def test_every_workflow_lists_without_errors(client, as_role):
     assert client.get("/api/workflow/items?view=other", headers=sa).status_code == 400
     assert client.get("/api/workflow/items?type=bogus", headers=sa).status_code == 404
     assert client.get("/api/workflow/items?view=review", headers=as_role("EMPLOYEE")).status_code == 200
+
+
+def test_workflow_reports_follow_what_each_user_may_see(client, as_role, people):
+    rid = _regularization(people["emp"], people["mgr"], day_offset=4)
+    period = f"from={date.today().replace(day=1) - timedelta(days=40)}&to={date.today()}"
+
+    keys = {r["key"] for r in client.get("/api/reports", headers=as_role("HR")).json()["reports"]}
+    assert {"workflow-summary", "workflow-register"} <= keys
+
+    reg = client.get(f"/api/reports/workflow-register?{period}&workflow=regularization", headers=people["h_mgr"])
+    assert reg.status_code == 200, reg.text
+    row = next(r for r in reg.json()["rows"] if r["employeeCode"] == "WF_EMP")
+    assert row["outcome"] == "Pending" and row["currentlyWith"]
+    assert row["days"] >= 3 and row["completedOn"] == ""
+
+    summ = client.get(f"/api/reports/workflow-summary?{period}", headers=as_role("ADMIN")).json()
+    assert summ["columns"][0] == "workflow" and any(r["pending"] >= 1 for r in summ["rows"])
+
+    # an employee without a team has no workflow reports
+    assert client.get(f"/api/reports/workflow-register?{period}", headers=people["h_other"]).status_code == 403
+    assert client.get(f"/api/reports/workflow-register?{period}&workflow=nope", headers=as_role("ADMIN")).status_code == 400
+    assert rid in modules_store.attendanceRequests

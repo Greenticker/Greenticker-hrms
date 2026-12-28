@@ -9,6 +9,7 @@ import { TabBar } from '../components/payroll/ui';
 import { CustomReports } from '../components/reports/CustomReports';
 import { CustomReportList } from '../components/reports/reportParts';
 import { exportPdf } from '../utils/reportFiles';
+import { workflowService, WfType } from '../services/workflowService';
 
 const FREQ_LABEL: Record<string, string> = { DAILY: 'Daily', WEEKLY: 'Weekly', MONTHLY: 'Monthly', QUARTERLY: 'Quarterly', YEARLY: 'Yearly' };
 const FREQ_HINT: Record<string, string> = {
@@ -18,7 +19,8 @@ const FREQ_HINT: Record<string, string> = {
   QUARTERLY: 'Sent on 1 January, April, July and October, covering the quarter just ended (April to June is Q1 of the financial year).',
   YEARLY: 'Sent once a year, covering the year just ended.',
 };
-const NEEDS_PERIOD = ['attrition', 'joiners-leavers', 'leave', 'leave-transaction'];
+const NEEDS_PERIOD = ['attrition', 'joiners-leavers', 'leave', 'leave-transaction', 'workflow-summary', 'workflow-register'];
+const WORKFLOW_REPORTS = ['workflow-summary', 'workflow-register'];
 const NEEDS_MONTH = ['attendance', 'payroll-register', 'payroll-cost', 'pf-monthly', 'professional-tax', 'income-tax-monthly'];
 
 export const ReportsPage: React.FC = () => {
@@ -32,6 +34,8 @@ export const ReportsPage: React.FC = () => {
   const [sched, setSched] = useState<any>(null);
   const [tab, setTab] = useState<'standard' | 'custom'>('standard');
   const [custom, setCustom] = useState<CustomReportList | null>(null);
+  const [flows, setFlows] = useState<WfType[]>([]);
+  useEffect(() => { if (WORKFLOW_REPORTS.includes(key) && !flows.length) workflowService.types().then((r) => setFlows(r.types)).catch(() => undefined); }, [key, flows.length]);
 
   useEffect(() => {
     api.get<any>('/reports').then((r) => { setCatalog(r.reports); if (r.reports[0]) setKey(r.reports[0].key); }).catch((e) => setMsg(errMsg(e)));
@@ -46,6 +50,7 @@ export const ReportsPage: React.FC = () => {
     const p = new URLSearchParams();
     if (NEEDS_PERIOD.includes(key)) { p.set('from', filters.from); p.set('to', filters.to); }
     if (NEEDS_MONTH.includes(key)) p.set('month', filters.month);
+    if (WORKFLOW_REPORTS.includes(key) && filters.workflow) p.set('workflow', filters.workflow);
     ['department', 'location', 'groupBy'].forEach((k) => filters[k] && p.set(k, filters[k]));
     return p.toString();
   };
@@ -78,6 +83,8 @@ export const ReportsPage: React.FC = () => {
           {NEEDS_PERIOD.includes(key) && <><label>From<input type="date" className={inputCls} value={filters.from} onChange={(e) => setFilters({ ...filters, from: e.target.value })} /></label>
             <label>To<input type="date" className={inputCls} value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} /></label></>}
           {NEEDS_MONTH.includes(key) && <label>Month<input type="month" className={inputCls} value={filters.month} onChange={(e) => setFilters({ ...filters, month: e.target.value })} /></label>}
+          {WORKFLOW_REPORTS.includes(key) && <label>Workflow<select className={inputCls + ' w-56'} value={filters.workflow || ''} onChange={(e) => setFilters({ ...filters, workflow: e.target.value })}>
+            <option value="">All workflows</option>{[...flows].sort((a, b) => a.label.localeCompare(b.label)).map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}</select></label>}
           {key === 'headcount' && <label>Group by<select className={inputCls} value={filters.groupBy || 'department'} onChange={(e) => setFilters({ ...filters, groupBy: e.target.value })}><option value="department">Department</option><option value="location">Location</option><option value="designation">Designation</option></select></label>}
           {key !== 'my-statement' && <label>Department<input className={inputCls} placeholder="All" value={filters.department || ''} onChange={(e) => setFilters({ ...filters, department: e.target.value })} /></label>}
           <button className={btn(PRIMARY)} onClick={run}>Run</button>

@@ -54,8 +54,11 @@ REPORTS = {
     "income-tax-monthly": {"title": "Income tax - monthly statement", "roles": ("HR", "FINANCE", "AUDITORS")},
     "income-tax-declaration": {"title": "Income tax declaration report", "roles": ("HR", "FINANCE", "AUDITORS")},
     "employee-master": {"title": "Employee master (PII)", "roles": ALL_SCOPE + ("ADMIN_1", "ADMIN_2", "FINANCE")},
+    "workflow-summary": {"title": "Workflow summary", "roles": ALL_SCOPE + ("ADMIN_1", "ADMIN_2", "FINANCE", "ACCOUNTS", "IT", "TEAM")},
+    "workflow-register": {"title": "Workflow request register", "roles": ALL_SCOPE + ("ADMIN_1", "ADMIN_2", "FINANCE", "ACCOUNTS", "IT", "TEAM")},
     "my-statement": {"title": "My statement", "roles": ("*",)},
 }
+WORKFLOW_REPORTS = ("workflow-summary", "workflow-register")
 BULK_SENSITIVE_EXPORT = module_roles("core_hr", ("HR", "FINANCE"), mode="read", grant=False)  # may export unmasked salary / PII in bulk
 LOG_READERS = module_roles("audit_log", ("SUPER_ADMIN", "AUDITORS", "ADMIN", "ADMIN_1", "ADMIN_2"), mode="read")
 # Each report follows the settings of its module: salary reports Payroll, the rest Reports & Analytics
@@ -144,6 +147,68 @@ def _period(filters: dict) -> tuple:
     frm = filters.get("from") or f"{today_str()[:4]}-01-01"
     to = filters.get("to") or today_str()
     return frm, to
+
+
+def _day(v) -> Optional[date]:
+    try:
+        return date.fromisoformat(str(v)[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def _outcome(it: dict) -> str:
+    if it["state"] == "PENDING":
+        return "Pending"
+    s = (it.get("status") or "").upper()
+    if "REJECT" in s or "SEND_BACK" in s or "SENT_BACK" in s or "CHANGES" in s or "DECLIN" in s:
+        return "Rejected"
+    if "CANCEL" in s or "WITHDRAW" in s or "REVOKED" in s:
+        return "Cancelled"
+    return "Approved"
+
+
+def _workflow_report(user: dict, key: str, frm: str, to: str, filters: dict) -> tuple:
+    """Requests the user may see in Workflow > Monitor, submitted in the period."""
+    from app.routes.workflow import FLOWS, _all
+    wanted = filters.get("workflow") or "ALL"
+    if wanted != "ALL" and wanted not in FLOWS:
+        raise ApiError(400, "Unknown workflow.")
+    today = date.fromisoformat(today_str())
+    items = []
+    for it in _all(user, wanted):
+        sub = _day(it.get("submittedAt") or it.get("completedAt"))
+        if filters.get("department") and it.get("department") != filters["department"]:
+            continue
+        if sub and frm[:10] <= sub.isoformat() <= to[:10]:
+            it["_sub"], it["_done"] = sub, _day(it.get("completedAt"))
+            items.append(it)
+    if key == "workflow-register":
+        cols = ["workflow", "employeeCode", "name", "department", "request", "outcome", "status", "currentlyWith",
+                "submittedOn", "completedOn", "days"]
+        rows = [{"workflow": i["typeLabel"], "employeeCode": i["employeeCode"], "name": i["employeeName"], "department": i["department"],
+                 "request": " - ".join(x for x in (i["title"], i["summary"]) if x), "outcome": _outcome(i), "status": i["statusLabel"],
+                 "currentlyWith": i.get("currentlyWith") or "", "submittedOn": i["_sub"].isoformat(),
+                 "completedOn": i["_done"].isoformat() if i["_done"] and i["state"] == "COMPLETED" else "",
+                 # days taken to close, or days waiting so far
+                 "days": max(0, ((i["_done"] if i["state"] == "COMPLETED" and i["_done"] else today) - i["_sub"]).days)}
+                for i in items]
+        rows.sort(key=lambda r: (r["submittedOn"], r["workflow"]), reverse=True)
+        return cols, rows
+    cols = ["workflow", "total", "pending", "approved", "rejected", "cancelled", "pendingOver7Days", "oldestPendingDays", "avgDaysToClose"]
+    rows = []
+    for f in FLOWS.values():
+        mine = [i for i in items if i["type"] == f.id]
+        if not mine:
+            continue
+        waiting = [(today - i["_sub"]).days for i in mine if i["state"] == "PENDING"]
+        closed = [(i["_done"] - i["_sub"]).days for i in mine if i["state"] == "COMPLETED" and i["_done"]]
+        count = lambda o: sum(1 for i in mine if _outcome(i) == o)  # noqa: E731
+        rows.append({"workflow": f.label, "total": len(mine), "pending": len(waiting), "approved": count("Approved"),
+                     "rejected": count("Rejected"), "cancelled": count("Cancelled"), "pendingOver7Days": sum(1 for d in waiting if d > 7),
+                     "oldestPendingDays": max(waiting) if waiting else 0,
+                     "avgDaysToClose": round(sum(max(0, d) for d in closed) / len(closed), 1) if closed else ""})
+    rows.sort(key=lambda r: (-r["pending"], r["workflow"]))
+    return cols, rows
 
 
 def build(user: dict, key: str, filters: dict) -> dict:
@@ -317,6 +382,8 @@ def build(user: dict, key: str, filters: dict) -> dict:
         rows = [{"item": f"Leave balance {b['code']}", "detail": f"{b.get('available')} available of {b.get('total')}"} for b in (balance_view(me) if me else [])]
         rows += [{"item": f"Payslip {p['monthName']}", "detail": f"Net ₹{p['netSalary']:,.2f}"} for p in modules_store.payslips.values()
                  if p.get("employeeId") == me and p.get("status") in ("APPROVED", "PAID")]
+    elif key in WORKFLOW_REPORTS:
+        cols, rows = _workflow_report(user, key, frm, to, filters)
     else:
         raise ApiError(404, "Unknown report.")
     # masking by role

@@ -31,6 +31,7 @@ import {
   Clock,
   CalendarDays,
   ReceiptIndianRupee,
+  Receipt,
   Package,
   HeartPulse,
   Landmark,
@@ -169,6 +170,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
             label: 'Salary Arrears',
             icon: CalendarClock,
             roles: ['SUPER_ADMIN', 'ADMIN_1', 'FINANCE', 'HR', 'ACCOUNTS', 'ADMIN'],
+            module: 'payroll',
+          },
+          {
+            id: 'challans',
+            label: 'Challan Payments (Form 138)',
+            icon: Receipt,
+            roles: ['HR', 'FINANCE', 'AUDITORS', 'ACCOUNTS'], // same as the payroll figures behind it
             module: 'payroll',
           },
           { id: 'full_final', label: 'F&F Settlement', icon: Wallet, roles: REPORTING_ROLES, module: 'exit_mgmt' },

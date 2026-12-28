@@ -49,6 +49,7 @@ import { LetterTemplatesPage } from './pages/LetterTemplatesPage';
 import { ModulePlaceholder } from './pages/ModulePlaceholder';
 import { SystemSettingsPage, SETTINGS_ADMIN_ROLES } from './pages/SystemSettingsPage';
 import { WorkflowPage } from './pages/WorkflowPage';
+import { ChallanPage } from './pages/ChallanPage';
 
 /**
  * Tab IDs are the ones emitted by Sidebar.tsx (and DashboardPage navigation).
@@ -91,6 +92,7 @@ const SECTION_TITLES: Record<string, string> = {
   exit_management: 'Exit Management',
   resignation: 'My Resignation',
   salary_arrears: 'Salary Arrears',
+  challans: 'Challan Payments',
   reports: 'Structured HR Reports',
   analytics: 'Workforce Analytics & Insights',
   audit_logs: 'Security & Audit Logs',
@@ -131,6 +133,7 @@ const SIMPLE_PAGES: Record<string, React.ComponentType> = {
   analytics: AnalyticsPage,
   insurance: InsurancePage,
   workflow: WorkflowPage,
+  challans: ChallanPage,
 };
 
 function checkIsResetRoute(): boolean {
