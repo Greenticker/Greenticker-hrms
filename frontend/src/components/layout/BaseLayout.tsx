@@ -41,6 +41,27 @@ export const BaseLayout: React.FC<BaseLayoutProps> = ({
     return () => mq.removeEventListener('change', onChange);
   }, []);
   const drawerOpen = !isDesktop && isSidebarOpen;
+  // Escape closes the top-most pop-up, through its own Close / Cancel button so its normal close logic runs.
+  // Pop-ups that handle Escape themselves call preventDefault, and are left alone.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setTimeout(() => {
+        if (e.defaultPrevented) return;
+        const overlays = [...document.querySelectorAll<HTMLElement>('div.fixed.inset-0')].filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && !el.closest('aside') && el.querySelector('button');
+        });
+        const top = overlays[overlays.length - 1];
+        if (!top) return;
+        const close = top.querySelector<HTMLButtonElement>('button[aria-label="Close"], button[aria-label^="Close "], button[aria-label="Close preview"]')
+          || [...top.querySelectorAll<HTMLButtonElement>('button')].find((b) => /^(cancel|close)$/i.test((b.innerText || '').trim()));
+        close?.click();
+      }, 0);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
   useEffect(() => {
     if (!drawerOpen) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setIsSidebarOpen(false); };

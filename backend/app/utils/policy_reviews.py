@@ -8,10 +8,10 @@ Reminders run from the background loop on a long-running server and from Vercel 
 (/api/policies/review-reminders/cron, see vercel.json) in production.
 """
 import os
-from datetime import date
+from datetime import date, datetime
 from typing import Optional
 
-from app.utils.jsutil import now_iso
+from app.utils.jsutil import OFFICE_TZ, now_iso
 
 REVIEW_EVERY_MONTHS = 12
 REMINDERS = (("WEEK", 7), ("DAY", 1))   # kind, days before the due date
@@ -19,10 +19,20 @@ DUE_SOON_DAYS = 30
 
 
 def _date(value) -> Optional[date]:
+    """A date, or the office-time day of a UTC timestamp (a review marked at 01:00 IST is that day, not the day before)."""
+    text = str(value or "")
     try:
-        return date.fromisoformat(str(value or "")[:10])
+        if len(text) > 10 and "T" in text:
+            stamp = datetime.fromisoformat(text.replace("Z", "+00:00"))
+            if stamp.tzinfo:
+                return stamp.astimezone(OFFICE_TZ).date()
+        return date.fromisoformat(text[:10])
     except ValueError:
         return None
+
+
+def _office_today() -> date:
+    return datetime.now(OFFICE_TZ).date()
 
 
 def add_months(d: date, months: int) -> date:
@@ -52,7 +62,7 @@ def review_info(p: dict, today: Optional[date] = None) -> Optional[dict]:
     due = next_review(p)
     if not due:
         return None
-    left = (due - (today or date.today())).days
+    left = (due - (today or _office_today())).days
     return {"nextReviewDate": due.isoformat(), "lastReviewedAt": (last_reviewed(p) or due).isoformat(), "daysLeft": left,
             "reviewState": "OVERDUE" if left < 0 else "DUE_SOON" if left <= DUE_SOON_DAYS else "OK",
             "reviewEveryMonths": int(p.get("reviewEveryMonths") or REVIEW_EVERY_MONTHS)}

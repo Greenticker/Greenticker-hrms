@@ -11,7 +11,7 @@ from app.errors import ApiError
 from app.routes.common import DOCUMENTS, MAX_UPLOAD_BYTES, audit, client_ip, format_bytes, read_body, read_fields_and_files, save_upload
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
-from app.utils.jsutil import js_str, now_iso, now_ms, rand_int, today_str, truthy
+from app.utils.jsutil import js_str, now_iso, now_ms, rand_int, today_str, truthy, office_today_str
 from app.utils.policy_reviews import REVIEW_EVERY_MONTHS, review_info, run_review_reminders
 from app.auth.module_access import module_guard
 from app.auth.role_sets import module_roles
@@ -164,7 +164,7 @@ async def mark_reviewed(policy_id: str, request: Request, user: dict = Depends(r
         raise ApiError(400, "Only a published policy can be marked reviewed.")
     notes = js_str((await read_body(request)).get("notes") or "").strip()[:500]
     by = f"{user.get('firstName') or ''} {user.get('lastName') or ''}".strip()
-    p["lastReviewedAt"] = today_str()
+    p["lastReviewedAt"] = office_today_str()  # the office day, not the UTC one
     p.setdefault("reviewHistory", []).append({"at": now_iso(), "by": by, "byUserId": user["_id"], "notes": notes or None})
     info = review_info(p)
     audit(user, "POLICY_REVIEWED", "POLICIES", "Policy", policy_id, {"version": p.get("version"), "nextReviewDate": info["nextReviewDate"]})

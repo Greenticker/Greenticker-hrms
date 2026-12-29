@@ -48,6 +48,7 @@ SEPARATION_TYPES = ("RESIGNATION", "TERMINATION", "RETIREMENT", "MUTUAL_SEPARATI
 CLEARANCE_KEYS = ("department", "itAssets", "finance", "admin")
 CLEARANCE_LABELS = {"department": "Department", "itAssets": "IT assets", "finance": "Finance", "admin": "Admin"}
 APPROVED = ("HR_APPROVED", "DISBURSED")
+IT_CLEARER = ("IT",)  # the IT team signs off the IT-assets clearance (asset returns)
 INACTIVE = ("INACTIVE", "TERMINATED", "EXITED", "ABSCONDED")
 
 
@@ -132,10 +133,32 @@ def _derive_status(sep: dict) -> str:
     return "INITIATED"
 
 
+def own_clearances(sep: dict, user: dict) -> list:
+    """Clearances a user signs off outside Exit Management: the leaver's reporting manager gives the
+    Department clearance and IT gives the IT-assets clearance. Nobody clears their own exit."""
+    me = user.get("employeeId")
+    if me and me == sep.get("employeeId"):
+        return []
+    keys = []
+    emp = db_store.employees.get(sep.get("employeeId") or "") or {}
+    if me and emp.get("reportingManagerId") == me:
+        keys.append("department")
+    if user.get("role") in IT_CLEARER:
+        keys.append("itAssets")
+    return keys
+
+
+def clearance_owners(sep: dict) -> dict:
+    """Who each clearance is waiting for, for 'currently with' labels."""
+    emp = db_store.employees.get(sep.get("employeeId") or "") or {}
+    manager = _name(db_store.employees.get(emp.get("reportingManagerId") or ""))
+    return {"department": f"manager {manager}" if manager else "HR", "itAssets": "IT", "finance": "Finance", "admin": "Admin"}
+
+
 def _permissions(sep: dict, user: dict) -> dict:
     role = user.get("role")
     open_ = sep.get("status") not in APPROVED
-    keys = list(CLEARANCE_KEYS) if role in EXIT_MANAGE_ROLES else []
+    keys = list(CLEARANCE_KEYS) if role in EXIT_MANAGE_ROLES else own_clearances(sep, user)
     all_cleared = all((sep.get("clearances") or {}).get(k, {}).get("cleared") for k in CLEARANCE_KEYS)
     settling = sep.get("status") == "HR_APPROVED"
     from app.routes.assets import pending_assets
@@ -478,6 +501,19 @@ async def initiate_exit(request: Request, user: dict = Depends(require_role(EXIT
     emp_user = _user_for_employee(emp["_id"])
     _notify([(emp_user or {}).get("_id")], "Exit process started",
             f"HR has started your exit. Last working day: {separation['lastWorkingDay']}.")
+    # The manager and IT sign off their own clearances (Workflow > Review)
+    manager = db_store.employees.get(emp.get("reportingManagerId") or "")
+    clearers = [(_recipient(_user_for_employee(manager["_id"]), manager), "Department")] if manager else []
+    clearers += [(_recipient(u), "IT assets") for u in _users_with_roles(*IT_CLEARER) if u.get("employeeId") != emp["_id"]]
+    for who, label in clearers:
+        if not who:
+            continue
+        _notify([who.get("userId")], f"{label} clearance needed",
+                f"{separation['employeeName']} leaves on {separation['lastWorkingDay']}. Give the {label} clearance in Workflow > Review.")
+        await _email([who], f"{label} clearance needed: {separation['employeeName']}",
+                     f"{separation['employeeName']} is leaving. Please give the {label} clearance in Workflow > Review.",
+                     [("Employee", f"{separation['employeeName']} ({separation['employeeCode']})"), ("Department", separation["department"]),
+                      ("Last working day", separation["lastWorkingDay"])])
     _lifecycle(separation, separation["resignationDate"], "Resignation submitted" if resignation else "Active",
                f"Exit initiated: {separation_type.replace('_', ' ').title()}, last day {separation['lastWorkingDay']}",
                reason or "Exit initiated by HR", user, sep_id)
@@ -489,7 +525,8 @@ async def initiate_exit(request: Request, user: dict = Depends(require_role(EXIT
 
 
 @router.put("/full-final/{sep_id}/clearances/{key}")
-async def set_clearance(sep_id: str, key: str, request: Request, user: dict = Depends(require_role(EXIT_VIEW_ROLES))):
+async def set_clearance(sep_id: str, key: str, request: Request, user: dict = Depends(require_auth)):
+    # Exit Management roles clear anything; a manager or IT only their own clearance (see own_clearances)
     sep = modules_store.fullFinalSettlements.get(sep_id)
     if not sep:
         raise ApiError(404, "Exit record not found.")

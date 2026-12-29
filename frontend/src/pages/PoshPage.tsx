@@ -20,6 +20,7 @@ import {
   Scale,
 } from 'lucide-react';
 
+import { officeToday } from '../utils/officeDate';
 export const PoshPage: React.FC = () => {
   const { user } = useAuth();
   const [cases, setCases] = useState<PoshCase[]>([]);
@@ -37,7 +38,7 @@ export const PoshPage: React.FC = () => {
     description: '',
     committeeAssigned: 'Internal Complaints Committee Panel 1',
     isAnonymous: true,
-    incidentDate: new Date().toISOString().split('T')[0],
+    incidentDate: officeToday(),
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
 

@@ -14,6 +14,7 @@ import json
 import os
 import smtplib
 import ssl
+from contextvars import ContextVar
 from email.message import EmailMessage
 from email.utils import make_msgid
 from typing import Optional
@@ -24,6 +25,8 @@ from app.utils.jsutil import format_en_in, ist_medium_short, js_str, now_iso, no
 from app.utils.salary_structure import compute_salary_structure
 
 outbox: list = []
+# Addresses emailed during the current API change (app/services/intimations.py skips them, so nobody is told twice)
+sent_in_request: ContextVar[Optional[set]] = ContextVar("sent_in_request", default=None)
 
 DEFAULT_FROM = "vetan.ai HR <noreply@mantriaiprojects.com>"
 
@@ -92,6 +95,9 @@ async def send_mail(mail: dict) -> dict:
     result = {"delivered": False, "simulated": True, "error": "Email simulated in outbox"}
 
     to = mail.get("to")
+    told = sent_in_request.get()
+    if told is not None and isinstance(to, str):
+        told.update(a for a in (to, mail.get("cc")) if isinstance(a, str) and a)
     if not to or not isinstance(to, str) or "@" not in to or "." not in to:
         return {"delivered": False, "simulated": True, "error": "Invalid recipient email address provided."}
 

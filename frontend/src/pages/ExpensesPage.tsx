@@ -8,6 +8,7 @@ import {
 } from '../components/common/ui';
 import { Plus } from 'lucide-react';
 
+import { officeToday } from '../utils/officeDate';
 interface Claim {
   _id: string;
   employeeId: string;
@@ -158,7 +159,7 @@ export const ExpensesPage: React.FC = () => {
 const ClaimForm: React.FC<{ limits: Record<string, number>; claim?: Claim; onClose: () => void; onDone: (warning?: string, claimNumber?: string) => void }> = ({ limits, claim, onClose, onDone }) => {
   const [f, setF] = useState(claim
     ? { title: claim.title, category: claim.category, amount: String(claim.amount), expenseDate: claim.expenseDate, billNumber: claim.billNumber || '', description: claim.description || '', note: '' }
-    : { title: '', category: Object.keys(limits)[0] || 'TRAVEL', amount: '', expenseDate: new Date().toISOString().slice(0, 10), billNumber: '', description: '', note: '' });
+    : { title: '', category: Object.keys(limits)[0] || 'TRAVEL', amount: '', expenseDate: officeToday(), billNumber: '', description: '', note: '' });
   const reason = claim ? [...(claim.history || [])].reverse().find((h) => h.action.endsWith('REJECTED')) : undefined;
   const [file, setFile] = useState<File | null>(null);
   const [msg, setMsg] = useState<MsgState>(null);

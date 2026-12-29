@@ -8,6 +8,7 @@ import { Employee } from '../types/employee';
 import { apiErrorMessages, canWriteMaster, isReadOnlyRole, moduleRoles } from '../utils/access';
 import { ChevronLeft, ChevronRight, Lock, Plus, Settings2, Users, X } from 'lucide-react';
 
+import { officeToday, officeMonth } from '../utils/officeDate';
 type Tab = 'mine' | 'approvals' | 'calendar' | 'all' | 'settings';
 
 const STATUS_STYLE: Record<string, string> = {
@@ -18,7 +19,7 @@ const STATUS_STYLE: Record<string, string> = {
 };
 const inputCls = 'w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary/25';
 const btn = (tone: string) => `px-3 py-1.5 rounded-lg font-semibold text-xs cursor-pointer disabled:opacity-50 ${tone}`;
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => officeToday();
 const LEAVE_HR = moduleRoles('leave', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'], 'write');
 const LEAVE_READ_ALL = moduleRoles('leave', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'AUDITORS']);
 
@@ -439,7 +440,7 @@ export const LeavePage: React.FC = () => {
 // ==================================================================== team calendar
 
 const TeamCalendar: React.FC = () => {
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [month, setMonth] = useState(officeMonth());
   const [data, setData] = useState<Awaited<ReturnType<typeof leaveService.getCalendar>> | null>(null);
   useEffect(() => {
     leaveService.getCalendar(month).then(setData).catch(() => setData(null));
@@ -508,7 +509,7 @@ const LeaveSettingsPanel: React.FC<{
   const [errors, setErrors] = useState<string[]>([]);
   const [adjust, setAdjust] = useState({ employeeId: '', leaveType: 'CL', days: '', reason: '' });
   const [yearEnd, setYearEnd] = useState<{ rows: YearEndRow[]; totals: Record<string, number>; dryRun: boolean } | null>(null);
-  const [payoutMonth, setPayoutMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [payoutMonth, setPayoutMonth] = useState(officeMonth());
   const [sla, setSla] = useState(String(settings?.slaDays ?? 3));
 
   const saveType = async (e: React.FormEvent) => {

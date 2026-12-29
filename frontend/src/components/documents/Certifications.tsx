@@ -7,6 +7,7 @@ import { MAX_UPLOAD_BYTES } from '../../utils/uploadLimits';
 import { errMsg, MsgState, okMsg } from '../common/ui';
 import { Btn, DataTable, Dialog, Field, field, Message, Panel, Pill, SearchBox, Segmented, StatRow, useAsk } from '../payroll/ui';
 
+import { officeToday } from '../../utils/officeDate';
 type Filter = 'ALL' | 'VALID' | 'EXPIRING' | 'EXPIRED' | 'PENDING';
 const STATE: Record<string, [string, 'green' | 'amber' | 'red']> = { VALID: ['Valid', 'green'], EXPIRING: ['Expiring soon', 'amber'], EXPIRED: ['Expired', 'red'] };
 const fmt = (d?: string | null) => (d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
@@ -27,7 +28,7 @@ const CertificationForm: React.FC<{ editing?: DocumentItem; employees: Employee[
   const [error, setError] = useState<MsgState>(null);
   const [busy, setBusy] = useState(false);
   const set = (p: Partial<Form>) => setF((x) => ({ ...x, ...p }));
-  const today = new Date().toISOString().slice(0, 10);
+  const today = officeToday();
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();

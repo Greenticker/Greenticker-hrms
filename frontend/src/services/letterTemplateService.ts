@@ -16,6 +16,12 @@ export const letterTemplateService = {
     });
   },
 
+  createTemplate: async (
+    data: Pick<LetterTemplate, 'title' | 'category' | 'subject' | 'content'>
+  ): Promise<{ success: boolean; template: LetterTemplate }> => {
+    return request<{ success: boolean; template: LetterTemplate }>('/letter-templates', { method: 'POST', body: JSON.stringify(data) });
+  },
+
   deleteTemplate: async (id: string): Promise<{ success: boolean }> => {
     return request<{ success: boolean }>(`/letter-templates/${id}`, { method: 'DELETE' });
   },

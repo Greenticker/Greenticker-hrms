@@ -30,6 +30,7 @@ import {
 import { canRead, canWrite } from '../utils/access';
 import { ManagerTransferForm } from '../components/lifecycle/ManagerTransferForm';
 
+import { officeToday } from '../utils/officeDate';
 interface LifecyclePageProps {
   onNavigateTab?: (tabId: string) => void;
 }
@@ -51,7 +52,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
   const [formData, setFormData] = useState({
     employeeId: '',
     eventType: 'PROMOTION' as LifecycleEventType,
-    effectiveDate: new Date().toISOString().split('T')[0],
+    effectiveDate: officeToday(),
     previousValue: '',
     newValue: '',
     reason: '',
@@ -70,7 +71,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
   const [bulkDesignation, setBulkDesignation] = useState('');
   const [bulkIncrementType, setBulkIncrementType] = useState<'PERCENT' | 'FIXED'>('PERCENT');
   const [bulkIncrementVal, setBulkIncrementVal] = useState<number>(10);
-  const [bulkEffectiveDate, setBulkEffectiveDate] = useState(new Date().toISOString().split('T')[0]);
+  const [bulkEffectiveDate, setBulkEffectiveDate] = useState(officeToday());
   const [bulkReason, setBulkReason] = useState('');
   const [bulkNotes, setBulkNotes] = useState('');
   const [isBulkSubmitting, setIsBulkSubmitting] = useState(false);
@@ -258,7 +259,7 @@ export const LifecyclePage: React.FC<LifecyclePageProps> = ({ onNavigateTab }) =
         setFormData({
           employeeId: employees[0]?._id || '',
           eventType: 'PROMOTION',
-          effectiveDate: new Date().toISOString().split('T')[0],
+          effectiveDate: officeToday(),
           previousValue: '',
           newValue: '',
           reason: '',

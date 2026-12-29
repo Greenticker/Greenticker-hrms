@@ -1,5 +1,6 @@
 import { Employee } from '../types/employee';
 
+import { officeToday } from './officeDate';
 export interface ProbationInfo {
   months: number;
   startDate: string;
@@ -11,7 +12,7 @@ export interface ProbationInfo {
 
 export function getProbationDetails(emp: Employee): ProbationInfo {
   const months = emp.probationMonths ?? 6;
-  const startDate = emp.joiningDate || new Date().toISOString().split('T')[0];
+  const startDate = emp.joiningDate || officeToday();
 
   let endDateStr = emp.probationEndDate;
   if (!endDateStr) {

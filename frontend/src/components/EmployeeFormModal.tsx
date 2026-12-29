@@ -10,6 +10,7 @@ import { Shift } from '../types/attendance';
 import { InviteInfo } from '../types/onboardingQueue';
 import { apiErrorMessages } from '../utils/access';
 
+import { officeToday } from '../utils/officeDate';
 const INACTIVE = ['TERMINATED', 'EXITED', 'INACTIVE'];
 
 const blankForm = (): EmployeeFormValues => ({
@@ -25,7 +26,7 @@ const blankForm = (): EmployeeFormValues => ({
   subdepartment: '',
   designation: '',
   reportingManagerId: '',
-  joiningDate: new Date().toISOString().split('T')[0],
+  joiningDate: officeToday(),
   employmentType: 'FULL_TIME',
   status: 'PROBATION',
   probationMonths: 6,

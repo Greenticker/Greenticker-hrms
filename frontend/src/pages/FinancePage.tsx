@@ -12,8 +12,9 @@ import {
 } from '../components/payroll/ui';
 import { moduleRoles } from '../utils/access';
 
+import { officeMonth } from '../utils/officeDate';
 type Tab = 'journals' | 'gl' | 'payments' | 'loans' | 'recon' | 'periods';
-const thisMonth = () => new Date().toISOString().slice(0, 7);
+const thisMonth = () => officeMonth();
 const strong = 'font-medium text-slate-900';
 
 export const FinancePage: React.FC = () => {

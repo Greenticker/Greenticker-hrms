@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { letterTemplateService } from '../services/letterTemplateService';
 import { employeeService } from '../services/employeeService';
 import { Employee } from '../types/employee';
 import { GalleryLetterTemplate, LetterTemplate, LetterTemplateCategory } from '../types/letterTemplates';
-import { Mail, Eye, Printer, Save, Trash2, Loader2, CopyPlus, FileText, X } from 'lucide-react';
+import { Mail, Eye, Printer, Save, Trash2, Loader2, CopyPlus, FileText, X, Plus } from 'lucide-react';
+import { LetterEditor, LETTER_FIELDS, fieldLabel } from '../components/letters/LetterEditor';
 import { canWrite } from '../utils/access';
 
 type TabId = 'templates' | 'gallery';
@@ -24,23 +25,6 @@ const CATEGORIES: LetterTemplateCategory[] = [
   'RELIEVING',
   'TERMINATION',
   'OTHER',
-];
-
-const MERGE_TOKENS = [
-  '{{employee_name}}',
-  '{{employee_first_name}}',
-  '{{employee_code}}',
-  '{{department}}',
-  '{{designation}}',
-  '{{joining_date}}',
-  '{{location}}',
-  '{{reporting_manager}}',
-  '{{probation_end_date}}',
-  '{{employee_address}}',
-  '{{salary}}',
-  '{{letter_date}}',
-  '{{company_name}}',
-  '{{company_address}}',
 ];
 
 const categoryLabel = (c: string) =>
@@ -82,6 +66,12 @@ export const LetterTemplatesPage: React.FC = () => {
   const [notice, setNotice] = useState('');
 
   const [active, setActive] = useState<LetterTemplate | null>(null);
+  // the saved copy of the open template, to tell whether there are unsaved changes
+  const [savedCopy, setSavedCopy] = useState<LetterTemplate | null>(null);
+  const subjectRef = useRef<HTMLInputElement>(null);
+  const dirty = !!active && !!savedCopy && (['title', 'category', 'subject', 'content'] as const).some((k) => active[k] !== savedCopy[k]);
+  const open = (t: LetterTemplate | null) => { setActive(t ? { ...t } : null); setSavedCopy(t ? { ...t } : null); };
+  const leaveOk = () => !dirty || window.confirm('You have unsaved changes to this letter. Discard them?');
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [previewEmployeeId, setPreviewEmployeeId] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -95,7 +85,7 @@ export const LetterTemplatesPage: React.FC = () => {
     const res = await letterTemplateService.getTemplates();
     setTemplates(res.templates);
     const next = res.templates.find((t) => t._id === (selectId ?? active?._id)) ?? res.templates[0] ?? null;
-    setActive(next ? { ...next } : null);
+    open(next);
   };
 
   useEffect(() => {
@@ -155,8 +145,8 @@ export const LetterTemplatesPage: React.FC = () => {
     }
   };
 
-  const handleSave = async () => {
-    if (!active) return;
+  const handleSave = async (): Promise<boolean> => {
+    if (!active) return false;
     setSaving(true);
     setError('');
     try {
@@ -164,8 +154,10 @@ export const LetterTemplatesPage: React.FC = () => {
       await letterTemplateService.updateTemplate(active._id, { title, category, subject, content });
       await loadTemplates(active._id);
       flash('Letter template saved.');
+      return true;
     } catch (err: any) {
       setError(err.message || 'Failed to save template.');
+      return false;
     } finally {
       setSaving(false);
     }
@@ -177,7 +169,7 @@ export const LetterTemplatesPage: React.FC = () => {
     setError('');
     try {
       await letterTemplateService.deleteTemplate(active._id);
-      setActive(null);
+      open(null);
       await loadTemplates('');
       flash('Letter template deleted.');
     } catch (err: any) {
@@ -187,9 +179,31 @@ export const LetterTemplatesPage: React.FC = () => {
     }
   };
 
-  const insertToken = (token: string) => {
-    if (!active) return;
-    setActive({ ...active, content: `${active.content}${token}` });
+  const handleNew = async () => {
+    if (!leaveOk()) return;
+    setSaving(true);
+    setError('');
+    try {
+      const res = await letterTemplateService.createTemplate({
+        title: 'New letter', category: 'OTHER', subject: 'Letter for {{employee_name}}',
+        content: '<p>{{letter_date}}</p><p>Dear {{employee_first_name}},</p><p>Write your letter here.</p><p>Sincerely,</p><p><strong>[Authorised Signatory]</strong><br>Human Resources<br>{{company_name}}</p>',
+      });
+      await loadTemplates(res.template._id);
+      flash('New letter created. Give it a name, write it, and save.');
+    } catch (err: any) {
+      setError(err.message || 'Failed to create the letter.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** Puts an employee detail into the subject where the cursor is. */
+  const insertSubjectField = (token: string) => {
+    if (!active || !token) return;
+    const el = subjectRef.current;
+    const at = el?.selectionStart ?? active.subject.length;
+    const end = el?.selectionEnd ?? at;
+    setActive({ ...active, subject: `${active.subject.slice(0, at)}{{${token}}}${active.subject.slice(end)}` });
   };
 
   return (
@@ -210,7 +224,7 @@ export const LetterTemplatesPage: React.FC = () => {
         ] as { id: TabId; label: string }[]).map((t) => (
           <button
             key={t.id}
-            onClick={() => setTab(t.id)}
+            onClick={() => { if (t.id === tab || leaveOk()) { if (dirty && savedCopy) setActive({ ...savedCopy }); setTab(t.id); } }}
             className={`py-3 text-xs font-semibold border-b-2 transition-all cursor-pointer ${
               tab === t.id ? 'border-accent text-primary' : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
@@ -252,7 +266,15 @@ export const LetterTemplatesPage: React.FC = () => {
         /* Organisation letter templates */
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="space-y-2">
-            <h4 className="text-xs font-bold text-slate-700">Your Templates ({templates.length})</h4>
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-xs font-bold text-slate-700">Your Templates ({templates.length})</h4>
+              {isAdmin && (
+                <button type="button" onClick={handleNew} disabled={saving}
+                  className="px-2.5 py-1 text-xs font-semibold text-primary bg-white border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-1 cursor-pointer">
+                  <Plus className="w-3.5 h-3.5" /> New letter
+                </button>
+              )}
+            </div>
             {templates.length === 0 && (
               <div className="p-4 text-xs text-slate-500 bg-white rounded-xl border border-slate-200">
                 No letter templates yet.{' '}
@@ -265,7 +287,7 @@ export const LetterTemplatesPage: React.FC = () => {
             {templates.map((t) => (
               <button
                 key={t._id}
-                onClick={() => setActive({ ...t })}
+                onClick={() => { if (active?._id !== t._id && leaveOk()) open(t); }}
                 className={`w-full text-left p-3 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
                   active?._id === t._id ? 'bg-primary text-white border-primary' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                 }`}
@@ -308,55 +330,67 @@ export const LetterTemplatesPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">E-mail Subject</label>
-                  <input
-                    type="text"
-                    value={active.subject}
-                    disabled={!isAdmin}
-                    onChange={(e) => setActive({ ...active, subject: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white disabled:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-accent"
-                  />
+                  <label htmlFor="lt-subject" className="block text-xs font-semibold text-slate-700 mb-1">E-mail Subject</label>
+                  <div className="flex gap-2">
+                    <input
+                      id="lt-subject"
+                      ref={subjectRef}
+                      type="text"
+                      value={active.subject}
+                      disabled={!isAdmin}
+                      onChange={(e) => setActive({ ...active, subject: e.target.value })}
+                      className="flex-1 min-w-0 px-3 py-2 text-xs border border-slate-200 rounded-xl bg-white disabled:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-accent"
+                    />
+                    {isAdmin && (
+                      <select value="" onChange={(e) => insertSubjectField(e.target.value)} aria-label="Add an employee detail to the subject"
+                        className="w-44 px-2 py-2 text-xs border border-slate-200 rounded-xl bg-white cursor-pointer">
+                        <option value="">+ Employee detail</option>
+                        {LETTER_FIELDS.map((f) => <option key={f.token} value={f.token}>{f.label}</option>)}
+                      </select>
+                    )}
+                  </div>
+                  {/\{\{/.test(active.subject) && (
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Reads as:{' '}
+                      {active.subject.split(/(\{\{\s*[a-z0-9_]+\s*\}\})/i).map((part, i) => {
+                        const m = part.match(/^\{\{\s*([a-z0-9_]+)\s*\}\}$/i);
+                        return m ? <span key={i} className="lt-field">{fieldLabel(m[1].toLowerCase())}</span> : <span key={i}>{part}</span>;
+                      })}
+                    </p>
+                  )}
                 </div>
 
-                {isAdmin && (
-                  <div className="flex flex-wrap gap-1.5 py-1">
-                    <span className="text-[10px] font-bold text-slate-500 self-center mr-1">Insert Token:</span>
-                    {MERGE_TOKENS.map((token) => (
-                      <button
-                        key={token}
-                        type="button"
-                        onClick={() => insertToken(token)}
-                        className="px-2 py-1 bg-white border border-slate-200 rounded-lg text-[10px] font-mono font-semibold text-primary hover:bg-slate-100 cursor-pointer shadow-xs"
-                      >
-                        {token}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Letter Content (HTML) <span className="font-normal text-slate-400">— text in [brackets] is filled in manually</span>
-                  </label>
-                  <textarea
-                    value={active.content}
-                    readOnly={!isAdmin}
-                    onChange={(e) => setActive({ ...active, content: e.target.value })}
-                    rows={16}
-                    className="w-full px-3 py-2 text-[11px] font-mono border border-slate-200 rounded-xl bg-white read-only:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-accent"
-                  />
+                  <div className="flex flex-wrap items-baseline justify-between gap-2 mb-1">
+                    <span className="block text-xs font-semibold text-slate-700">Letter</span>
+                    <span className="text-[11px] text-slate-500">
+                      <span className="lt-field">Blue fields</span> are filled in from the employee's record. Text in <b>[square brackets]</b> is filled in by hand.
+                    </span>
+                  </div>
+                  <LetterEditor docKey={active._id} value={active.content} readOnly={!isAdmin} onChange={(content) => setActive((a) => (a ? { ...a, content } : a))}
+                    onLoad={(content) => {
+                      setActive((a) => (a ? { ...a, content } : a));
+                      setSavedCopy((s) => (s ? { ...s, content } : s));
+                    }} />
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                   <button
                     type="button"
-                    onClick={() => openPreview({ kind: 'template', id: active._id })}
+                    onClick={async () => { if (dirty && isAdmin && !(await handleSave())) return; openPreview({ kind: 'template', id: active._id }); }}
                     className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Eye className="w-3.5 h-3.5" /> Preview & Test Merge
+                    <Eye className="w-3.5 h-3.5" /> {dirty ? 'Save and preview' : 'Preview with an employee'}
                   </button>
                   {isAdmin && (
                     <div className="flex items-center gap-2">
+                      {dirty && <span className="text-[11px] font-semibold text-amber-700">Unsaved changes</span>}
+                      {dirty && (
+                        <button type="button" onClick={() => savedCopy && setActive({ ...savedCopy })}
+                          className="px-3 py-1.5 text-slate-600 hover:bg-slate-100 text-xs font-semibold rounded-xl cursor-pointer">
+                          Discard
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={handleDelete}
@@ -419,7 +453,7 @@ export const LetterTemplatesPage: React.FC = () => {
 
             {employees.length > 0 && (
               <div className="flex items-center gap-2">
-                <label className="text-xs font-semibold text-slate-600">Merge data for:</label>
+                <label className="text-xs font-semibold text-slate-600">Fill in details of:</label>
                 <select
                   value={previewEmployeeId}
                   onChange={(e) => {
@@ -439,7 +473,7 @@ export const LetterTemplatesPage: React.FC = () => {
               </div>
             )}
 
-            <div className="p-6 bg-slate-50 border border-slate-200 rounded-xl" dangerouslySetInnerHTML={{ __html: preview.content }} />
+            <div className="letter-page p-6 bg-white border border-slate-200 rounded-xl" dangerouslySetInnerHTML={{ __html: preview.content }} />
           </div>
         </div>
       )}

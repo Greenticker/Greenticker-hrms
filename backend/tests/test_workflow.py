@@ -141,3 +141,108 @@ def test_workflow_reports_follow_what_each_user_may_see(client, as_role, people)
     assert client.get(f"/api/reports/workflow-register?{period}", headers=people["h_other"]).status_code == 403
     assert client.get(f"/api/reports/workflow-register?{period}&workflow=nope", headers=as_role("ADMIN")).status_code == 400
     assert rid in modules_store.attendanceRequests
+
+
+def test_finance_verifies_claims_and_requests_show_their_date(client, as_role, people):
+    from app.stores.modules_store import modules_store as ms
+    cid = "exp_wf_verify"
+    ms.expenseClaims[cid] = {"_id": cid, "employeeId": people["emp"]["_id"], "employeeName": "Member Wf", "title": "Taxi", "category": "TRAVEL",
+                             "amount": 450, "status": "PENDING_FINANCE", "submittedAt": "2026-12-20T10:00:00.000Z", "history": []}
+    try:
+        res = client.get("/api/workflow/items/expense/" + cid, headers=as_role("FINANCE"))
+        assert res.status_code == 200, res.text
+        assert [a["label"] for a in res.json()["item"]["actions"]] == ["Verify", "Reject"]
+    finally:
+        ms.expenseClaims.pop(cid, None)
+    rid = _regularization(people["emp"], people["mgr"], 6)
+    it = client.get(f"/api/workflow/items/regularization/{rid}", headers=people["h_mgr"]).json()["item"]
+    assert it["summary"].startswith(modules_store.attendanceRequests[rid]["date"]) and "Forgot to punch" in it["summary"]
+
+
+def test_manager_and_it_give_their_own_exit_clearances(client, as_role, people):
+    pending = {"cleared": False, "remarks": "", "clearedBy": ""}
+    sid = "fnf_wf_clear"
+    modules_store.fullFinalSettlements[sid] = {
+        "_id": sid, "employeeId": people["emp"]["_id"], "employeeName": "Member Wf", "employeeCode": "WF_EMP", "department": "QA",
+        "separationType": "RESIGNATION", "resignationDate": "2026-12-01", "lastWorkingDay": "2027-01-15", "noticePeriodDays": 45,
+        "noticeServedDays": 45, "status": "INITIATED", "clearances": {k: dict(pending) for k in ("department", "itAssets", "finance", "admin")},
+        "settlementComponents": {}, "initiatedOn": "2026-12-01T10:00:00.000Z"}
+    rid = f"exit~{sid}"
+    h_it = _login("u_wf_it", "IT")
+    try:
+        # The manager sees it waiting for them, with only the department clearance, and no link to Exit Management
+        it = client.get(f"/api/workflow/items/resignation/{rid}", headers=people["h_mgr"]).json()["item"]
+        assert it["canAct"] and [a["id"] for a in it["actions"]] == ["CLEAR_DEPARTMENT"] and it["link"] is None
+        assert "manager Manager Wf" in it["currentlyWith"]
+        # IT may not give the department clearance, and an unrelated employee may not act at all
+        bad = client.post(f"/api/workflow/items/resignation/{rid}/act", json={"action": "CLEAR_DEPARTMENT", "comment": "x"}, headers=h_it)
+        assert bad.status_code == 400
+        assert client.get(f"/api/workflow/items/resignation/{rid}", headers=people["h_other"]).status_code == 403
+        assert client.put(f"/api/full-final/{sid}/clearances/department", json={"remarks": "x"}, headers=people["h_other"]).status_code == 403
+        # A comment is required, then the clearance is given in the manager's name
+        assert client.post(f"/api/workflow/items/resignation/{rid}/act", json={"action": "CLEAR_DEPARTMENT"}, headers=people["h_mgr"]).status_code == 400
+        res = client.post(f"/api/workflow/items/resignation/{rid}/act", json={"action": "CLEAR_DEPARTMENT", "comment": "Handover done"}, headers=people["h_mgr"])
+        assert res.status_code == 200, res.text
+        c = modules_store.fullFinalSettlements[sid]["clearances"]["department"]
+        assert c["cleared"] and c["remarks"] == "Handover done"
+        assert not client.get(f"/api/workflow/items/resignation/{rid}", headers=people["h_mgr"]).json()["item"]["canAct"]
+        # IT gives the IT-assets clearance (no assets with the employee)
+        res = client.post(f"/api/workflow/items/resignation/{rid}/act", json={"action": "CLEAR_IT", "comment": "Laptop returned"}, headers=h_it)
+        assert res.status_code == 200, res.text
+        assert modules_store.fullFinalSettlements[sid]["clearances"]["itAssets"]["cleared"]
+        # IT can't touch Finance's clearance directly
+        assert client.put(f"/api/full-final/{sid}/clearances/finance", json={"remarks": "x"}, headers=h_it).status_code == 403
+    finally:
+        modules_store.fullFinalSettlements.pop(sid, None)
+        db_store.users.pop("u_wf_it", None)
+
+
+def test_intimation_emails_go_to_approvers_then_the_employee(client, as_role, people):
+    from app.services import intimations
+    from app.services.mailer import outbox
+    before = intimations.begin()
+    rid = _regularization(people["emp"], people["mgr"], 7)
+    actor = db_store.users["u_wf_emp"]
+    mails = intimations.collect(before, actor)
+    mine = [m for m in mails if m["_meta"]["id"] == rid]
+    # The manager is asked to act; the employee raised it themselves, so gets nothing
+    assert [(m["to"], m["_meta"]["audience"]) for m in mine] == [("u_wf_mgr@example.com", "approvers")]
+    assert "Action needed: Regularization" in mine[0]["subject"] and "Forgot to punch" in mine[0]["html"]
+    # Nothing new on a second look
+    assert not [m for m in intimations.collect(intimations.begin(), actor) if m["_meta"]["id"] == rid]
+
+    # The manager approves through the API: the employee is told, the manager (who acted) is not
+    sent = len(outbox)
+    res = client.post(f"/api/workflow/items/regularization/{rid}/act", json={"action": "APPROVE"}, headers=people["h_mgr"])
+    assert res.status_code == 200, res.text
+    told = [e for e in intimations.sent_log if e["id"] == rid]
+    assert told and told[0]["to"] == "u_wf_emp@example.com" and told[0]["audience"] == "requester" and told[0]["status"] == "APPROVED"
+    assert all(e["to"] != "u_wf_mgr@example.com" for e in told if e["audience"] == "requester")
+    import time
+    for _ in range(50):  # the email itself is sent in the background
+        if any(m.get("to") == "u_wf_emp@example.com" and "Regularization" in (m.get("subject") or "") for m in outbox[:len(outbox) - sent + 1]):
+            break
+        time.sleep(0.05)
+    assert any(m.get("to") == "u_wf_emp@example.com" and "Regularization" in (m.get("subject") or "") for m in outbox)
+
+
+def test_modules_that_email_themselves_are_not_emailed_twice():
+    from app.services import intimations
+    from app.routes.workflow import FLOWS
+    assert set(intimations.ALREADY_EMAILED) <= set(FLOWS)
+
+
+def test_notifications_are_emailed_once_per_person(client, people):
+    import asyncio
+    from app.services import intimations
+    from app.services.mailer import send_mail
+    from app.utils.workflow import notify_user
+    before = intimations.begin()
+    notify_user("u_wf_emp", "Salary credited", "Your salary for December 2026 has been released.", "PAYROLL")
+    notify_user("u_wf_emp", "Leave balance adjusted", "CL: +1 day(s).", "LEAVE")
+    notify_user("u_wf_mgr", "Asset request to approve", "Member Wf requested a laptop.", "ASSETS")
+    asyncio.run(send_mail({"to": "u_wf_mgr@example.com", "subject": "Module's own email", "html": "<p>x</p>", "text": "x"}))
+    mails = [m for m in intimations.collect(before, None) if m["_meta"]["audience"] == "notification"]
+    # The employee gets one email listing both updates; the manager already had the module's own email
+    assert [m["to"] for m in mails] == ["u_wf_emp@example.com"]
+    assert "2 updates" in mails[0]["subject"] and "Salary credited" in mails[0]["html"] and "Leave balance adjusted" in mails[0]["html"]

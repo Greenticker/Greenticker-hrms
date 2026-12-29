@@ -39,6 +39,7 @@ import {
   emptyPfEsi,
 } from '../types/onboardingForm';
 
+import { officeToday } from '../utils/officeDate';
 interface OnboardingPageProps {
   onComplete: () => void;
 }
@@ -144,7 +145,7 @@ const PAN_RE = /^[A-Z]{3}P[A-Z][0-9]{4}[A-Z]$/;
 const IFSC_RE = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
 const digitsOnly = (v: string) => v.replace(/\D/g, '');
-const todayStr = () => new Date().toISOString().split('T')[0];
+const todayStr = () => officeToday();
 const isValidPhone = (v: string) => {
   const d = digitsOnly(v);
   return d.length >= 10 && d.length <= 15;

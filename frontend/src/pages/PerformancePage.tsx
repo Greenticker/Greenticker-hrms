@@ -12,6 +12,7 @@ import { EmployeeWorkspace } from '../components/performance/EmployeeWorkspace';
 import { GiveFeedback } from '../components/performance/GiveFeedback';
 import { YearEndAdmin } from '../components/performance/YearEndAdmin';
 
+import { officeToday } from '../utils/officeDate';
 type Tab = 'mine' | 'feedback' | 'team' | 'review' | 'all' | 'yearend' | 'reports' | 'setup';
 
 const NOM_LABEL: Record<Overview360Row['nominationStatus'], string> = {
@@ -291,7 +292,7 @@ export const PerformancePage: React.FC = () => {
   }
 
   const cycle = ctx.activeCycle;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = officeToday();
   const currentPhase = cycle?.phases.find((p) => p.start <= today && today <= p.end);
   const nextPhase = cycle?.phases.find((p) => p.start > today);
 

@@ -11,6 +11,7 @@ import { CustomReportList } from '../components/reports/reportParts';
 import { exportPdf } from '../utils/reportFiles';
 import { workflowService, WfType } from '../services/workflowService';
 
+import { officeToday, officeMonth } from '../utils/officeDate';
 const FREQ_LABEL: Record<string, string> = { DAILY: 'Daily', WEEKLY: 'Weekly', MONTHLY: 'Monthly', QUARTERLY: 'Quarterly', YEARLY: 'Yearly' };
 const FREQ_HINT: Record<string, string> = {
   DAILY: 'Sent every morning, covering the day before.',
@@ -27,7 +28,7 @@ export const ReportsPage: React.FC = () => {
   const { user } = useAuth();
   const [catalog, setCatalog] = useState<any[]>([]);
   const [key, setKey] = useState('');
-  const [filters, setFilters] = useState<Record<string, string>>({ month: new Date().toISOString().slice(0, 7), from: `${new Date().getFullYear()}-01-01`, to: new Date().toISOString().slice(0, 10) });
+  const [filters, setFilters] = useState<Record<string, string>>({ month: officeMonth(), from: `${new Date().getFullYear()}-01-01`, to: officeToday() });
   const [data, setData] = useState<any>(null);
   const [msg, setMsg] = useState<MsgState>(null);
   const [schedules, setSchedules] = useState<any[]>([]);
@@ -54,7 +55,7 @@ export const ReportsPage: React.FC = () => {
     ['department', 'location', 'groupBy'].forEach((k) => filters[k] && p.set(k, filters[k]));
     return p.toString();
   };
-  const run = () => api.get<any>(`/reports/${key}?${qs()}`).then(setData).catch((e) => { setData(null); setMsg(errMsg(e)); });
+  const run = () => !key ? Promise.resolve() : api.get<any>(`/reports/${key}?${qs()}`).then(setData).catch((e) => { setData(null); setMsg(errMsg(e)); });
   useEffect(() => { if (key) run(); }, [key]);
 
   const pdf = () => exportPdf(data, `${user?.firstName} ${user?.lastName}`, key, `/reports/${key}/export?${qs()}`).catch((e) => setMsg(errMsg(e)));
@@ -87,7 +88,7 @@ export const ReportsPage: React.FC = () => {
             <option value="">All workflows</option>{[...flows].sort((a, b) => a.label.localeCompare(b.label)).map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}</select></label>}
           {key === 'headcount' && <label>Group by<select className={inputCls} value={filters.groupBy || 'department'} onChange={(e) => setFilters({ ...filters, groupBy: e.target.value })}><option value="department">Department</option><option value="location">Location</option><option value="designation">Designation</option></select></label>}
           {key !== 'my-statement' && <label>Department<input className={inputCls} placeholder="All" value={filters.department || ''} onChange={(e) => setFilters({ ...filters, department: e.target.value })} /></label>}
-          <button className={btn(PRIMARY)} onClick={run}>Run</button>
+          <button className={btn(PRIMARY)} onClick={run} disabled={!key}>Run</button>
           {data && <button className={btn(SECONDARY)} onClick={() => downloadApiFile(`/reports/${key}/export?${qs()}`, `${key}.csv`).catch((e) => setMsg(errMsg(e)))}>Export CSV</button>}
           {data && <button className={btn(SECONDARY)} onClick={pdf}>Export PDF</button>}
           {!isReadOnlyRole(user?.role) && key !== 'my-statement' && <button className={btn(SECONDARY)} onClick={() => schedule(key)}>Schedule by email</button>}

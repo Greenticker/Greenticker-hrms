@@ -66,6 +66,8 @@ class Flow:
     read_all: tuple = ()                        # roles that see every request of this type
     actions: list = field(default_factory=lambda: list(APPROVE_REJECT))
     visible: Optional[Callable[[dict, dict], bool]] = None  # own rule instead of the default
+    actions_by: Optional[dict] = None           # capacity -> actions, where a stage names its buttons differently
+    link_roles: tuple = ()                      # if set, only these roles get the "open in module" link
 
 
 FLOWS: dict = {}
@@ -116,13 +118,15 @@ def _att_flow(kind: str, fid: str, label: str) -> None:
             prev = r.get("previous") or {}
             det = [("Date", r["date"]), ("Requested punches", f"{r.get('checkInTime')} - {r.get('checkOutTime')}"),
                    ("Recorded punches", f"{prev.get('checkInTime') or '--'} - {prev.get('checkOutTime') or '--'}"), ("Reason", r.get("reason"))]
-            summary = f"{r.get('checkInTime')} - {r.get('checkOutTime')}"
+            summary = f"{r['date']} · {r.get('checkInTime')} - {r.get('checkOutTime')}"
         elif kind == "OVERTIME":
             det = [("Date", r["date"]), ("Hours", r.get("hours")), ("Amount", r.get("amount")), ("Reason", r.get("reason"))]
-            summary = f"{r.get('hours')} hrs"
+            summary = f"{r['date']} · {r.get('hours')} hrs"
         else:
             det = [("Worked on", r["date"]), ("Comp-off days", r.get("days")), ("Expires on", r.get("expiresOn")), ("Reason", r.get("reason"))]
-            summary = f"{r.get('days')} day(s)"
+            summary = f"{r['date']} · {r.get('days')} day(s)"
+        if r.get("reason"):
+            summary += f" · {r['reason']}"
         return item(emp_id=r["employeeId"], name=r.get("employeeName"), code=r.get("employeeCode"), title=label, summary=summary, details=det,
                     status=r["status"], pending=r["status"] == "PENDING", with_=employee_name(r.get("approverId")) or "HR",
                     submitted=r.get("raisedAt"), completed=r.get("decidedAt"),
@@ -212,7 +216,7 @@ def _expense():
                                                           "acceptDuplicate": bool((extra or {}).get("acceptDuplicate"))}), user)
 
     flow(Flow("expense", "Reimbursement Claim", "Finance", "/expenses", lambda: list(modules_store.expenseClaims.items()), view, can_act, act,
-              read_all=fin.CLAIM_APPROVER + ("ACCOUNTS", "AUDITORS")))
+              read_all=fin.CLAIM_APPROVER + ("ACCOUNTS", "AUDITORS"), actions_by={"Finance": [A_VERIFY, A_REJECT]}))
 
 
 _expense()
@@ -643,7 +647,9 @@ def _exits():
         else:
             todo = [ex.CLEARANCE_LABELS[k] for k in ex.CLEARANCE_KEYS if not (sep.get("clearances") or {}).get(k, {}).get("cleared")]
             st, pending = "CLEARANCES" if todo else "FINAL_APPROVAL", True
-            with_ = f"{', '.join(todo)} clearance" if todo else "HR (final exit approval)"
+            owners = ex.clearance_owners(sep)
+            with_ = ", ".join(f"{ex.CLEARANCE_LABELS[k]} clearance ({owners[k]})" for k in ex.CLEARANCE_KEYS
+                              if not (sep.get("clearances") or {}).get(k, {}).get("cleared")) or "HR (final exit approval)"
         clear = [(f"{ex.CLEARANCE_LABELS[k]} clearance", "Done" if (sep.get("clearances") or {}).get(k, {}).get("cleared") else "Pending")
                  for k in ex.CLEARANCE_KEYS] if sep else []
         return item(emp_id=base.get("employeeId"), name=base.get("employeeName"), code=base.get("employeeCode"), title="Resignation",
@@ -659,23 +665,47 @@ def _exits():
                               tl((sep or {}).get("exitApprovedBy"), "Approved the exit", (sep or {}).get("exitApprovedOn"), (sep or {}).get("exitApprovalComment")),
                               tl(base.get("employeeName"), "Withdrew the resignation", (r or {}).get("withdrawnOn"))])
 
+    def todo_for(user, sep):
+        """The leaver's manager and IT give their own clearances here (Exit Management roles use that page)."""
+        if role_in(user, ex.EXIT_MANAGE_ROLES):
+            return []
+        return [k for k in ex.own_clearances(sep, user) if not (sep.get("clearances") or {}).get(k, {}).get("cleared")]
+
     def can(user, raw):
         r, sep = raw
-        if not sep or sep.get("status") in ex.APPROVED or (r and r.get("status") == "WITHDRAWN") or not role_in(user, ex.EXIT_MANAGE_ROLES):
+        if not sep or sep.get("status") in ex.APPROVED or (r and r.get("status") == "WITHDRAWN"):
             return None
         if sep.get("employeeId") == my_employee_id(user):
+            return None
+        todo = todo_for(user, sep)
+        if todo:
+            return " & ".join(CLEAR_BY[k] for k in todo)
+        if not role_in(user, ex.EXIT_MANAGE_ROLES):
             return None
         if any(not (sep.get("clearances") or {}).get(k, {}).get("cleared") for k in ex.CLEARANCE_KEYS):
             return None
         return "HR"
 
     async def act(user, rid, raw, action, comment, extra):
+        key = CLEAR_ACTIONS.get(action)
+        if key:
+            if key not in todo_for(user, raw[1]):
+                raise ApiError(403, "This clearance is not waiting for you.")
+            await ex.set_clearance(raw[1]["_id"], key, fake_request({"cleared": True, "remarks": comment}), user)
+            return
         if action != "APPROVE":
             raise ApiError(400, "An exit can only be approved here.")
         await ex.approve_exit(raw[1]["_id"], fake_request({"comment": comment}), user)
 
+    CLEAR_BY = {"department": "Manager", "itAssets": "IT"}
+    CLEAR_ACTIONS = {"CLEAR_DEPARTMENT": "department", "CLEAR_IT": "itAssets"}
+    a_dept = {"id": "CLEAR_DEPARTMENT", "label": "Give department clearance", "tone": "primary", "comment": "required"}
+    a_it = {"id": "CLEAR_IT", "label": "Give IT clearance", "tone": "primary", "comment": "required"}
+    clear_actions = {"Manager": [a_dept], "IT": [a_it], "Manager & IT": [a_dept, a_it]}
+
     flow(Flow("resignation", "Resignation", "Exit Management", "/exit_management", records, view, can, act,
-              actions=[{"id": "APPROVE", "label": "Approve exit", "tone": "primary", "comment": "optional"}], read_all=ex.EXIT_VIEW_ROLES))
+              actions=[{"id": "APPROVE", "label": "Approve exit", "tone": "primary", "comment": "optional"}], read_all=ex.EXIT_VIEW_ROLES,
+              actions_by=clear_actions, link_roles=ex.EXIT_VIEW_ROLES))
 
 
 _exits()
@@ -928,8 +958,8 @@ def _build(f: Flow, user: dict, rid: str, raw) -> Optional[dict]:
     capacity = _can_act(f, user, rid, raw) if it["state"] == "PENDING" else None
     if not _visible(f, user, raw, it, capacity):
         return None
-    it.update({"type": f.id, "typeLabel": f.label, "group": f.group, "id": rid, "link": f.link,
-               "canAct": bool(capacity), "capacity": capacity, "actions": f.actions if capacity else [],
+    it.update({"type": f.id, "typeLabel": f.label, "group": f.group, "id": rid, "link": f.link if not f.link_roles or role_in(user, f.link_roles) else None,
+               "canAct": bool(capacity), "capacity": capacity, "actions": ((f.actions_by or {}).get(capacity) or f.actions) if capacity else [],
                "mine": bool(it.get("employeeId")) and it["employeeId"] == my_employee_id(user)})
     it.pop("requestedByUserId", None)
     return it
@@ -1009,9 +1039,10 @@ async def workflow_item(type_: str, rid: str, user: dict = Depends(require_auth)
 async def _act(user: dict, type_: str, rid: str, action: str, comment: str, extra: dict) -> dict:
     f = _flow(type_)
     raw = _record(f, rid)
-    if not _can_act(f, user, rid, raw):
+    capacity = _can_act(f, user, rid, raw)
+    if not capacity:
         raise ApiError(403, "This request is not waiting for you.")
-    spec = next((a for a in f.actions if a["id"] == action), None)
+    spec = next((a for a in ((f.actions_by or {}).get(capacity) or f.actions) if a["id"] == action), None)
     if not spec:
         raise ApiError(400, f"{f.label} has no action {action}.")
     if spec["comment"] == "required" and not comment:

@@ -1,6 +1,7 @@
 from app import config  # noqa: F401  - loads .env before anything reads os.environ
 
 import asyncio
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -11,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import FRONTEND_DIST, IS_VERCEL, PORT, is_production
 from app.database import persistence
+from app.services import intimations
 from app.errors import ApiError
 from app.integrations import worker as job_portal_worker
 from app.request_context import ip_of, reset_client_ip, set_client_ip
@@ -121,6 +123,28 @@ async def unhandled_error_handler(_: Request, exc: Exception):
 
 # ------------------------------------------------------------- persistence
 
+def _safe_begin():
+    if (os.environ.get("INTIMATION_EMAILS") or "on").strip().lower() in ("off", "false", "0"):
+        return None  # intimation emails switched off for this deployment
+    try:
+        return intimations.begin()
+    except Exception as err:  # noqa: BLE001 - never block the change itself
+        print("[intimations] snapshot failed:", err)
+        return None
+
+
+async def _send_intimations(request: Request, before: dict) -> None:
+    """Email approvers and employees about the approvals this request moved (app/services/intimations.py)."""
+    from app.auth.security import require_auth
+    from app.routes.common import get_app_base_url
+    try:
+        actor = require_auth(request)
+    except Exception:  # noqa: BLE001 - e.g. a candidate's public form: no signed-in actor
+        actor = None
+    # Serverless functions may stop once they reply, so send before replying there
+    await intimations.after_change(before, actor, get_app_base_url(request), wait=IS_VERCEL)
+
+
 @app.middleware("http")
 async def sync_data(request: Request, call_next):
     """Load other instances' changes before each API request and save this one's before replying."""
@@ -131,8 +155,13 @@ async def sync_data(request: Request, call_next):
     try:
         if job_portals.unscoped(request.url.path):
             return await call_next(request)
-        async with persistence.request_scope(writes=request.method not in ("GET", "HEAD", "OPTIONS")):
-            return await call_next(request)
+        writes = request.method not in ("GET", "HEAD", "OPTIONS")
+        async with persistence.request_scope(writes=writes):
+            before = _safe_begin() if writes else None
+            response = await call_next(request)
+            if before is not None and response.status_code < 400:
+                await _send_intimations(request, before)
+            return response
     finally:
         reset_request_method(method_token)
         reset_client_ip(ip_token)

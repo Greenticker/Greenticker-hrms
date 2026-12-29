@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { RotateCcw, X } from 'lucide-react';
 
+import { officeToday } from '../../utils/officeDate';
 /**
  * HR re-opens a submitted form: reason (required, kept in the audit log), an optional new
  * deadline when the phase deadline has passed and, for appraisals, the stage to go back to.
@@ -17,7 +18,7 @@ export const ReopenDialog: React.FC<{
   const [stage, setStage] = useState(stages?.[0]?.value || '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = officeToday();
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4" role="dialog" aria-modal="true">

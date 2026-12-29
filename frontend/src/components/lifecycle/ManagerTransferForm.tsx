@@ -5,6 +5,7 @@ import { lifecycleService } from '../../services/lifecycleService';
 import { apiErrorMessages } from '../../utils/access';
 import { BulkUploadButton } from '../common/BulkUpload';
 
+import { officeToday } from '../../utils/officeDate';
 const NO_MANAGER = 'NONE';
 const INACTIVE = ['TERMINATED', 'EXITED', 'INACTIVE'];
 
@@ -42,7 +43,7 @@ export const ManagerTransferForm: React.FC<{
   const [fromId, setFromId] = useState('');
   const [toId, setToId] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
-  const [effectiveDate, setEffectiveDate] = useState(new Date().toISOString().split('T')[0]);
+  const [effectiveDate, setEffectiveDate] = useState(officeToday());
   const [reason, setReason] = useState('');
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);

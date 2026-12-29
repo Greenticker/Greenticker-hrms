@@ -1,4 +1,5 @@
 import { officeToday } from '../utils/officeDate';
+import { canRead } from '../utils/access';
 import React, { useState, useEffect } from 'react';
 
 import { useAuth } from '../context/AuthContext';
@@ -183,7 +184,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
       .getHolidays()
       .then((res) => {
         if (cancelled || !res.holidays || res.holidays.length === 0) return;
-        const today = new Date().toISOString().split('T')[0];
+        const today = officeToday();
         const next = res.holidays.find((h) => h.date >= today) || res.holidays[0];
         if (next) {
           setUpcomingHoliday(next);
@@ -236,7 +237,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
       setIsQueueLoading(true);
       try {
         const [onbRes, docRes, leaveRes, expRes] = await Promise.allSettled([
-          onboardingQueueService.getQueue(),
+          // only roles that may see the onboarding queue ask for it
+          canRead(role, 'self_onboarding') ? onboardingQueueService.getQueue() : Promise.reject(new Error('no access')),
           documentService.getDocuments({ status: 'PENDING' }),
           modulesService.getLeaveRequests({ status: 'PENDING' }),
           modulesService.getExpenses({ status: 'PENDING' }),

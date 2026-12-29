@@ -267,7 +267,7 @@ const Detail: React.FC<{ type: string; id: string; onBack: () => void; onDone: (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" onClick={onBack} className="flex items-center gap-1.5 text-sm text-primary font-semibold cursor-pointer hover:underline"><ArrowLeft className="w-4 h-4" /> Back to the list</button>
-        <button type="button" onClick={go} className="ml-auto flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer hover:text-primary">Open in {it.group} <ExternalLink className="w-3.5 h-3.5" /></button>
+        {it.link && <button type="button" onClick={go} className="ml-auto flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer hover:text-primary">Open in {it.group} <ExternalLink className="w-3.5 h-3.5" /></button>}
       </div>
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px] items-start">
         <div className="space-y-4 min-w-0">

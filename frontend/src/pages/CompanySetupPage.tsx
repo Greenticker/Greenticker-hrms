@@ -4,6 +4,7 @@ import { Building2, Image, FileText, FileCode, CheckCircle2, ArrowRight, ArrowLe
 import { api } from '../services/api';
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from '../utils/uploadLimits';
 
+import { officeToday } from '../utils/officeDate';
 interface CompanySetupPageProps {
   onComplete: () => void;
 }
@@ -44,7 +45,7 @@ export const CompanySetupPage: React.FC<CompanySetupPageProps> = ({ onComplete }
     category: 'GENERAL',
     version: 'v1.0',
     summary: '',
-    effectiveDate: new Date().toISOString().split('T')[0],
+    effectiveDate: officeToday(),
     mandatory: true,
   });
   const [policyFile, setPolicyFile] = useState<File | null>(null);
@@ -167,7 +168,7 @@ export const CompanySetupPage: React.FC<CompanySetupPageProps> = ({ onComplete }
       if (res.policy) {
         setPolicies(prev => [res.policy, ...prev]);
         setPolicyFile(null);
-        setPolicyForm({ title: '', category: 'GENERAL', version: 'v1.0', summary: '', effectiveDate: new Date().toISOString().split('T')[0], mandatory: true });
+        setPolicyForm({ title: '', category: 'GENERAL', version: 'v1.0', summary: '', effectiveDate: officeToday(), mandatory: true });
         setSuccessMsg('Policy uploaded successfully.');
         setTimeout(() => setSuccessMsg(''), 3000);
       }

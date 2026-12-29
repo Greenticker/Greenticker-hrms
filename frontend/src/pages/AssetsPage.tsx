@@ -10,6 +10,7 @@ import {
   Badge, BAD, btn, card, errMsg, fmtDate, fmtMoney, GOOD, inputCls, Modal, Msg, MsgState, okMsg, PageHeader, PRIMARY, saveCsv, SECONDARY, Table, Tabs,
 } from '../components/common/ui';
 
+import { officeToday } from '../utils/officeDate';
 type Tab = 'mine' | 'requests' | 'all' | 'register';
 // Asset admins (mirrors ASSET_ADMIN in the API): the IT head and the admins record, allocate, transfer and take back assets.
 const ADMINS = moduleRoles('asset', ['ADMIN', 'ADMIN_1', 'ADMIN_2', 'SUPER_ADMIN', 'IT'], 'write');
@@ -259,7 +260,7 @@ const Requests: React.FC<SetMsg & { readOnly: boolean; onAllocate: (r: any) => v
 
 const Register: React.FC<SetMsg & { isAccounts: boolean }> = ({ setMsg, isAccounts }) => {
   const [data, setData] = useState<any>(null);
-  const [asOf, setAsOf] = useState(new Date().toISOString().slice(0, 10));
+  const [asOf, setAsOf] = useState(officeToday());
   const load = () => api.get<any>('/assets/register').then(setData).catch((e) => setMsg(errMsg(e)));
   useEffect(() => { load(); }, []);
   const run = async () => {

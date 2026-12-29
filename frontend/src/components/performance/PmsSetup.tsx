@@ -21,6 +21,7 @@ const DEFAULT_ELIGIBILITY: CycleEligibility = {
 };
 import { ReasonDialog } from './GoalSheetView';
 
+import { officeToday } from '../../utils/officeDate';
 /** Used only until grades are set up in Departments & Org. */
 const FALLBACK_GRADES = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8'].map((code) => ({ code, name: '' }));
 
@@ -306,7 +307,7 @@ const CyclesPanel: React.FC<{ onChanged: () => void }> = ({ onChanged }) => {
       setError(err?.message || 'Action failed.');
     }
   };
-  const today = new Date().toISOString().slice(0, 10);
+  const today = officeToday();
 
   return (
     <div className="space-y-4">

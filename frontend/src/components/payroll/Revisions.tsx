@@ -7,6 +7,7 @@ import { errMsg, fmtMoney, MsgState, okMsg } from '../common/ui';
 import { BulkUploadButton } from '../common/BulkUpload';
 import { Btn, Column, DataTable, Dialog, Empty, EmployeeSelect, Field, field, Message, Panel, Person, Pill, useAsk } from './ui';
 
+import { officeToday } from '../../utils/officeDate';
 interface PendingIncrement {
   appraisalId: string;
   employeeName: string;
@@ -24,7 +25,7 @@ const change = (from?: number, to?: number) => (from && to ? `${to >= from ? '+'
 export const RevisionsPanel: React.FC<{ employees: Employee[]; isMaker: boolean; isChecker: boolean }> = ({ employees, isMaker, isChecker }) => {
   const [rows, setRows] = useState<SalaryRevision[]>([]);
   const [increments, setIncrements] = useState<PendingIncrement[]>([]);
-  const [form, setForm] = useState({ employeeId: '', newAnnualSalary: '', effectiveFrom: new Date().toISOString().slice(0, 10), reason: '' });
+  const [form, setForm] = useState({ employeeId: '', newAnnualSalary: '', effectiveFrom: officeToday(), reason: '' });
   const [adding, setAdding] = useState(false);
   const [formError, setFormError] = useState<MsgState>(null);
   const [msg, setMsg] = useState<MsgState>(null);

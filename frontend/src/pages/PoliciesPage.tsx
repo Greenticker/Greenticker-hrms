@@ -7,6 +7,7 @@ import {
 import { getAuthToken, API_BASE } from '../services/api';
 import { moduleRoles } from '../utils/access';
 
+import { officeToday } from '../utils/officeDate';
 const AUTHORS = moduleRoles('policies', ['HR', 'ADMIN', 'SUPER_ADMIN', 'ADMIN_1'], 'write');
 const READ_ALL = moduleRoles('policies', [...AUTHORS, 'AUDITORS']);
 
@@ -80,7 +81,7 @@ export const PoliciesPage: React.FC<{ gateMode?: boolean; onAcknowledged?: () =>
               {['ALL', 'DRAFT', 'PENDING_APPROVAL', 'PUBLISHED', 'ARCHIVED', 'REJECTED'].map((s) => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
             </select>
           )}
-          {canAuthor && <button className={btn(PRIMARY)} onClick={() => setEdit({ title: '', category: 'HR', content: '', effectiveDate: new Date().toISOString().slice(0, 10), applicableLocations: [], viewOnly: false, mandatory: true })}>New policy</button>}
+          {canAuthor && <button className={btn(PRIMARY)} onClick={() => setEdit({ title: '', category: 'HR', content: '', effectiveDate: officeToday(), applicableLocations: [], viewOnly: false, mandatory: true })}>New policy</button>}
         </div>
       </PageHeader>
       <Msg msg={msg} />

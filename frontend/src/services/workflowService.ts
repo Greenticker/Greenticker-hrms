@@ -3,7 +3,7 @@ import { api } from './api';
 export interface WfAction { id: 'APPROVE' | 'REJECT'; label: string; tone: 'primary' | 'danger'; comment: 'required' | 'optional' }
 export interface WfStep { by: string; action: string; at: string; comment: string | null }
 export interface WfItem {
-  type: string; typeLabel: string; group: string; id: string; link: string;
+  type: string; typeLabel: string; group: string; id: string; link: string | null;
   employeeId: string | null; employeeName: string; employeeCode: string; department: string;
   title: string; summary: string; details: { label: string; value: string }[]; amount: number | null;
   status: string; statusLabel: string; state: 'PENDING' | 'COMPLETED'; currentlyWith: string | null;

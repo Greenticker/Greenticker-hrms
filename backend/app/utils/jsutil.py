@@ -45,12 +45,13 @@ def iso_from_ms(ms: float) -> str:
     return iso(datetime.fromtimestamp(ms / 1000, tz=timezone.utc))
 
 
-def today_str() -> str:
-    """new Date().toISOString().split('T')[0] (UTC date)"""
-    return now_iso()[:10]
-
-
 OFFICE_TZ = timezone(timedelta(hours=5, minutes=30))
+
+
+def today_str() -> str:
+    """Today's date at the office (IST). Business dates (leave, resignations, payments, issue dates ...) follow the
+    office calendar: between midnight and 05:30 IST the UTC date would still be yesterday."""
+    return datetime.now(OFFICE_TZ).date().isoformat()
 
 
 def office_today_str() -> str:

@@ -46,6 +46,7 @@ import {
   XCircle,
 } from 'lucide-react';
 
+import { officeToday } from '../utils/officeDate';
 // ------------------------------------------------------------------ constants
 
 type Tab = 'requisitions' | 'candidates' | 'jds' | 'interviews' | 'approvals' | 'referrals';
@@ -611,7 +612,7 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
       department: job?.department || '',
       designation: c.offer?.designation || c.jobTitle || '',
       reportingManagerId: job?.hiringManagerId || '',
-      joiningDate: c.offer?.joiningDate || new Date().toISOString().split('T')[0],
+      joiningDate: c.offer?.joiningDate || officeToday(),
       ...(job?.type ? { employmentType: job.type } : {}),
       location: c.offer?.location || '',
       annualSalary: c.offer?.annualCtc || 0,
