@@ -595,8 +595,10 @@ async def approve_exit(sep_id: str, request: Request, user: dict = Depends(requi
     _lifecycle(sep, today_str(), "Clearances complete", "Exit approved, F&F initiated", comment or "Final approval", user, sep_id)
     audit(user, "EXIT_APPROVED_FNF_INITIATED", "EXIT", "Separation", sep_id,
           {"field": "status", "old": "FINANCE_CLEARANCE", "new": "HR_APPROVED", "reason": comment, "notified": len(mail)})
+    from app.services.automation import on_exit_approved
+    kit = await on_exit_approved(sep, user)
     deactivate_due_exits()  # last working day may already be past
-    return {"success": True, "settlement": _with_permissions(sep, user), "emails": mail}
+    return {"success": True, "settlement": _with_permissions(sep, user), "emails": mail, "autopilot": kit}
 
 
 # ------------------------------------------------------------- F&F settlement

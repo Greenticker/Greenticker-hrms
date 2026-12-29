@@ -5,6 +5,7 @@ import type { EsicRow, PfRow } from '../../utils/statutoryExcel';
 import { apiErrorMessages } from '../../utils/access';
 import { errMsg, fmtMoney, MsgState, okMsg } from '../common/ui';
 import { PayslipDialog, slipStatus } from './MyPay';
+import { PayrollCheck } from '../ai/PayrollCheck';
 import { Btn, DataTable, Empty, Message, MonthPicker, monthName, Note, Panel, Person, Pill, SearchBox, StatRow, useAsk } from './ui';
 
 export const thisMonth = () => {
@@ -251,6 +252,7 @@ export const RunsPanel: React.FC<{ month: string; setMonth: (m: string) => void;
             {locked && <span className="inline-flex items-center gap-1 text-xs text-slate-600"><Lock className="w-3.5 h-3.5" /> Locked</span>}
           </div>
           <Steps run={run} />
+          {(isMaker || isChecker) && (pending || status === 'APPROVED') && <PayrollCheck month={month} />}
           <div className="flex flex-wrap sm:justify-end gap-2 empty:hidden">
             {(isMaker || isChecker) && status !== 'PAID' && <Btn icon={Eye} disabled={busy} onClick={doPreview}>Preview</Btn>}
             {canPrepare && (

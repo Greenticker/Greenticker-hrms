@@ -4,6 +4,8 @@ import { payrollService, PayslipFull } from '../../services/payrollService';
 import { deductionsOf, earningsOf, fyPeriodOf, payslipPdf, periodPayslipPdf } from '../../utils/payslipPdf';
 import { errMsg, fmtMoney, MsgState, okMsg } from '../common/ui';
 import { Btn, DataTable, Dialog, Empty, field, Message, Panel, Pill } from './ui';
+import { AiExplain } from '../ai/AiExplain';
+import { aiService } from '../../services/aiService';
 
 // ------------------------------------------------------------------ payslip
 
@@ -25,7 +27,7 @@ const Lines: React.FC<{ title: string; rows: { code: string; name: string; amoun
 /** An approved payslip whose payment is on hold is shown as "On hold". */
 export const slipStatus = (p: PayslipFull) => (p.onHold && p.status !== 'PAID' ? 'ON_HOLD' : p.unpaidReason && p.status !== 'PAID' ? 'NOT_PAID' : p.status);
 
-export const PayslipView: React.FC<{ p: PayslipFull }> = ({ p }) => {
+export const PayslipView: React.FC<{ p: PayslipFull; explain?: boolean }> = ({ p, explain }) => {
   const facts: [string, React.ReactNode][] = [
     ['Employee', `${p.employeeName} (${p.employeeCode})`],
     ['Month', p.monthName],
@@ -49,12 +51,13 @@ export const PayslipView: React.FC<{ p: PayslipFull }> = ({ p }) => {
           Paid by the employer on top of this: {p.employerContributions.map((c) => `${c.name} ₹${fmtMoney(c.amount)}`).join(', ')}
         </p>
       )}
+      {explain && p._id && <AiExplain key={p._id} label="Explain this payslip" load={() => aiService.explainPayslip(p._id)} />}
     </>
   );
 };
 
 export const PayslipDialog: React.FC<{ p: PayslipFull; title?: string; onClose: () => void }> = ({ p, title, onClose }) => (
-  <Dialog title={title || `${p.employeeName}, ${p.monthName}`} onClose={onClose} wide><PayslipView p={p} /></Dialog>
+  <Dialog title={title || `${p.employeeName}, ${p.monthName}`} onClose={onClose} wide><PayslipView p={p} explain={['APPROVED', 'PAID'].includes(p.status || '')} /></Dialog>
 );
 
 export const MyPayslips: React.FC = () => {

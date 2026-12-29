@@ -4,6 +4,7 @@ import { pmsService } from '../../services/pmsService';
 import { Appraisal, AppraisalStatus, Pip, PipProgress } from '../../types/pms';
 import { ReasonDialog } from './GoalSheetView';
 import { ReopenDialog } from './ReopenDialog';
+import { WritingHelp } from '../ai/WritingHelp';
 
 export const APPRAISAL_STATUS: Record<AppraisalStatus, { label: string; cls: string }> = {
   SELF: { label: 'Self appraisal', cls: 'bg-amber-50 text-amber-800 border-amber-200' },
@@ -482,7 +483,7 @@ export const AppraisalPanel: React.FC<{ employeeId: string }> = ({ employeeId })
           ))}
         </div>
         {p.canEditSelf ? (
-          <textarea rows={4} aria-label="Self appraisal comments" value={selfForm.comments} onChange={(e) => setSelfForm((f) => ({ ...f, comments: e.target.value }))} placeholder="Achievements, challenges, what you learned..." className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+          <><textarea rows={4} aria-label="Self appraisal comments" value={selfForm.comments} onChange={(e) => setSelfForm((f) => ({ ...f, comments: e.target.value }))} placeholder="Achievements, challenges, what you learned..." className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" /> <WritingHelp kind="self" text={selfForm.comments} onUse={(t) => setSelfForm((f) => ({ ...f, comments: t }))} /></>
         ) : (
           <p className="text-xs text-slate-600 bg-slate-50 rounded-lg p-3 whitespace-pre-wrap">{ap.self.comments || <span className="text-slate-400">Not submitted yet.</span>}</p>
         )}
@@ -578,7 +579,7 @@ export const AppraisalPanel: React.FC<{ employeeId: string }> = ({ employeeId })
             ))}
           </div>
           {p.canEditManager ? (
-            <textarea rows={4} aria-label="Manager comments" value={mgrForm.comments} onChange={(e) => setMgrForm((f) => ({ ...f, comments: e.target.value }))} placeholder="Overall assessment, strengths, development areas..." className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+            <><textarea rows={4} aria-label="Manager comments" value={mgrForm.comments} onChange={(e) => setMgrForm((f) => ({ ...f, comments: e.target.value }))} placeholder="Overall assessment, strengths, development areas..." className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" /> <WritingHelp kind="manager" text={mgrForm.comments} onUse={(t) => setMgrForm((f) => ({ ...f, comments: t }))} /></>
           ) : (
             <p className="text-xs text-slate-600 bg-slate-50 rounded-lg p-3 whitespace-pre-wrap">{ap.manager?.comments || <span className="text-slate-400">Not submitted yet.</span>}</p>
           )}

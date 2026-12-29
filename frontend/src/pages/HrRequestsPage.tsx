@@ -5,7 +5,8 @@ import { isReadOnlyRole, moduleRoles } from '../utils/access';
 import {
   Badge, btn, card, errMsg, fmtDate, GOOD, inputCls, Modal, Msg, MsgState, okMsg, openApiFile, PageHeader, PRIMARY, SECONDARY, Table, Tabs,
 } from '../components/common/ui';
-import { Lock, Plus } from 'lucide-react';
+import { Lock, Plus, Sparkles } from 'lucide-react';
+import { aiService, TicketAssist, TicketTriage } from '../services/aiService';
 
 const CATEGORIES: [string, string][] = [
   ['HR', 'HR general'], ['LEAVE', 'Leave'], ['DOCUMENTS', 'Letters & documents'], ['BENEFITS', 'Benefits'], ['POLICY', 'Policy'],
@@ -30,6 +31,12 @@ export const HrRequestsPage: React.FC = () => {
   const [msg, setMsg] = useState<MsgState>(null);
   const [open, setOpen] = useState<any>(null);
   const [form, setForm] = useState<any>(null);
+  const [triage, setTriage] = useState<TicketTriage | null>(null);
+  const [triaging, setTriaging] = useState(false);
+  const suggest = async () => {
+    setTriaging(true);
+    try { setTriage(await aiService.triageTicket(form.subject, form.description)); } catch (e) { setMsg(errMsg(e)); } finally { setTriaging(false); }
+  };
 
   const load = () => {
     if (tab === 'settings') return;
@@ -53,7 +60,7 @@ export const HrRequestsPage: React.FC = () => {
   return (
     <div className="space-y-5">
       <PageHeader title="Help desk" subtitle="Tickets go to the right team automatically. POSH and grievance tickets are seen only by the Internal Complaints Committee.">
-        {!isReadOnlyRole(role) && <button className={btn(PRIMARY)} onClick={() => setForm({ category: 'HR', subject: '', description: '', priority: 'MEDIUM', file: null })}><Plus className="w-3 h-3 inline" /> Raise ticket</button>}
+        {!isReadOnlyRole(role) && <button className={btn(PRIMARY)} onClick={() => { setTriage(null); setForm({ category: 'HR', subject: '', description: '', priority: 'MEDIUM', file: null }); }}><Plus className="w-3 h-3 inline" /> Raise ticket</button>}
       </PageHeader>
       <Tabs tabs={tabs} value={tab} onChange={(t) => { setTab(t); setMsg(null); }} />
       <Msg msg={msg} />
@@ -77,6 +84,18 @@ export const HrRequestsPage: React.FC = () => {
             <label className="col-span-2">Subject<input className={inputCls} value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} /></label>
             <label className="col-span-2">Description<textarea rows={5} className={inputCls} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
             <label className="col-span-2">Attachment<input type="file" onChange={(e) => setForm({ ...form, file: e.target.files?.[0] || null })} /></label>
+            <div className="col-span-2 flex flex-wrap items-center gap-2">
+              <button type="button" className={btn(SECONDARY)} disabled={triaging || (form.subject + form.description).trim().length < 8} onClick={suggest}>
+                <Sparkles className="w-3 h-3 inline -mt-0.5 mr-1 text-violet-600" aria-hidden="true" />{triaging ? 'Thinking…' : 'Suggest category & priority'}
+              </button>
+              {triage && (triage.category !== form.category || triage.priority !== form.priority) && (
+                <span className="text-slate-700">
+                  Suggested: <b>{(CATEGORIES.find(([k]) => k === triage.category) || [triage.category, triage.category])[1]}</b>, <b>{triage.priority}</b> priority. {triage.reason}{' '}
+                  <button type="button" className="underline text-indigo-700 cursor-pointer" onClick={() => setForm({ ...form, category: triage.category, priority: triage.priority })}>Use this</button>
+                </span>
+              )}
+              {triage && triage.category === form.category && triage.priority === form.priority && <span className="text-emerald-700">Category and priority look right.</span>}
+            </div>
           </div>
           {['POSH', 'GRIEVANCE'].includes(form.category) && <p className="text-xs text-rose-700">This ticket will be visible only to the Internal Complaints Committee.</p>}
           <div className="flex justify-end"><button className={btn(PRIMARY)} onClick={raise}>Submit</button></div>
@@ -90,6 +109,14 @@ export const HrRequestsPage: React.FC = () => {
 const TicketView: React.FC<{ t: any; onChange: (t: any) => void; onClose: () => void; setMsg: (m: MsgState) => void }> = ({ t, onChange, onClose, setMsg }) => {
   const [text, setText] = useState('');
   const [internal, setInternal] = useState(false);
+  const [aiOn, setAiOn] = useState(false);
+  const [help, setHelp] = useState<TicketAssist | null>(null);
+  const [helping, setHelping] = useState(false);
+  useEffect(() => { aiService.available().then(setAiOn); setHelp(null); }, [t._id]);
+  const assist = async () => {
+    setHelping(true);
+    try { setHelp(await aiService.assistTicket(t._id)); } catch (e) { setMsg(errMsg(e)); } finally { setHelping(false); }
+  };
   const post = async (path: string, body: any, ok?: string) => {
     try { const r = await api.post<any>(`/helpdesk/tickets/${t._id}/${path}`, body); onChange(r.ticket); setText(''); if (ok) setMsg(okMsg(ok)); } catch (e) { setMsg(errMsg(e)); }
   };
@@ -107,6 +134,26 @@ const TicketView: React.FC<{ t: any; onChange: (t: any) => void; onClose: () => 
           </div>
         ))}
       </div>
+      {t.isAgent && aiOn && !t.confidential && t.status !== 'CLOSED' && (
+        <div className="text-xs rounded-xl border border-violet-200 bg-violet-50/60 p-3 space-y-2">
+          {!help ? (
+            <button type="button" className={btn(SECONDARY)} disabled={helping} onClick={assist}>
+              <Sparkles className="w-3 h-3 inline -mt-0.5 mr-1 text-violet-600" aria-hidden="true" />{helping ? 'Reading the ticket…' : 'Summarise & suggest a reply'}
+            </button>
+          ) : (
+            <>
+              <p><b className="text-violet-800">Summary:</b> {help.summary}</p>
+              <div className="bg-white border border-violet-100 rounded-lg p-2 whitespace-pre-wrap">{help.suggestedReply}</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" className={btn(PRIMARY)} onClick={() => { setText(help.suggestedReply); setInternal(false); }}>Use this reply</button>
+                {help.policiesUsed.length > 0 && <span className="text-slate-600">Based on: {help.policiesUsed.join(', ')}</span>}
+              </div>
+              {help.nextStep && <p className="text-slate-600"><b>Next step:</b> {help.nextStep}</p>}
+              <p className="text-[11px] text-slate-500">Written by AI. Check it and edit before sending; nothing is sent until you click a button below.</p>
+            </>
+          )}
+        </div>
+      )}
       {t.status !== 'CLOSED' && (t.isAgent || t.canClose || t.canReopen || !t.isAgent) && (
         <div className="space-y-2">
           <textarea className={inputCls} rows={3} placeholder="Write a reply…" value={text} onChange={(e) => setText(e.target.value)} />

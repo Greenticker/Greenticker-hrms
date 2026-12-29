@@ -203,7 +203,19 @@ def _flow_mails(before_states: dict, actor: Optional[dict], base_url: str) -> li
                     continue  # one email per person per request change, never about their own action
                 seen.add(addr)
                 link = f"{base_url}/#/workflow" if audience == "approvers" else f"{base_url}/#{f.link}"
-                mails.append({**_email(p, subject, intro, _item_rows(now[2]), link if base_url else ""),
+                buttons = []
+                if audience == "approvers":
+                    from app.services.automation import approval_buttons_for
+                    try:
+                        buttons = approval_buttons_for(p.get("userId"), f, key[1])
+                    except Exception:  # noqa: BLE001 - a link problem never stops the email
+                        buttons = []
+                if buttons:
+                    from app.services.automation import mail as auto_mail
+                    built = auto_mail(p, subject, intro, _item_rows(now[2]), link if base_url else "", buttons)
+                else:
+                    built = _email(p, subject, intro, _item_rows(now[2]), link if base_url else "")
+                mails.append({**built,
                               "_meta": {"type": f.id, "id": key[1], "audience": audience, "status": now[1]}})
     return mails
 

@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { request } from '../../services/api';
 import { Bot, X, Send, Sparkles, AlertCircle, Ticket, CheckCircle2 } from 'lucide-react';
+import { AssistantAction, AssistantActionCard } from '../ai/AssistantActionCard';
 
 interface ChatMessage {
   id: string;
@@ -14,6 +15,8 @@ interface ChatMessage {
   pendingQuery?: string;
   ticketCreated?: boolean;
   ticketNumber?: string;
+  action?: AssistantAction | null;
+  actionDone?: boolean;
 }
 
 interface ChatbotDrawerProps {
@@ -28,7 +31,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({ isOpen, onToggle, 
     {
       id: 'welcome',
       sender: 'assistant',
-      text: `Hello ${user?.firstName || 'there'}! I am your vetan.ai HR Assistant. I can help answer questions regarding company policies, leave guidelines, working hours, benefits, and HR procedures.`,
+      text: `Hello ${user?.firstName || 'there'}! I am your vetan.ai HR Assistant. I can answer questions about company policies and your own leave, pay and attendance, and do simple things for you, like applying leave or raising a ticket, after you confirm.`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     },
   ]);
@@ -144,6 +147,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({ isOpen, onToggle, 
         blocked?: boolean;
         noPolicyFound?: boolean;
         pendingQuery?: string;
+        action?: AssistantAction | null;
       }>('/ai/chat', {
         method: 'POST',
         body: JSON.stringify({ prompt: userMsg.text }),
@@ -157,6 +161,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({ isOpen, onToggle, 
         isBlocked: res.blocked,
         noPolicyFound: res.noPolicyFound,
         pendingQuery: res.pendingQuery,
+        action: res.action || null,
       };
 
       setMessages((prev) => [...prev, botMsg]);
@@ -190,10 +195,10 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({ isOpen, onToggle, 
   };
 
   const sampleQuestions = [
-    'What is the company casual leave policy?',
-    'How is overtime calculated?',
-    'What are the standard working hours?',
-    'Can I apply for sabbatical for higher studies?',
+    'How many casual leaves do I have left?',
+    'Apply casual leave next Friday',
+    'Email my payslip for last month',
+    'Raise a ticket: my laptop is not working',
   ];
 
   return (
@@ -271,6 +276,15 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({ isOpen, onToggle, 
                   )}
 
                   <p className="whitespace-pre-line">{m.text}</p>
+
+                  {m.action && !m.actionDone && (
+                    <AssistantActionCard action={m.action} onDone={(text, ok) => {
+                      setMessages((prev) => [...prev.map((x) => (x.id === m.id ? { ...x, actionDone: true } : x)), {
+                        id: `bot_${Date.now()}`, sender: 'assistant', text, ticketCreated: ok && m.action?.kind === 'RAISE_TICKET',
+                        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                      }]);
+                    }} />
+                  )}
 
                   {/* Interactive Action Buttons for Ticket Confirmation */}
                   {m.noPolicyFound && m.pendingQuery && activePendingQuery === m.pendingQuery && !isLoading && (

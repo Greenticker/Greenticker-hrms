@@ -339,6 +339,27 @@ async def close(tid: str, request: Request, user: dict = Depends(require_auth)):
     return {"ticket": _view(t, user)}
 
 
+def system_ticket(category: str, subject: str, description: str, priority: str = "MEDIUM", about_employee_id: Optional[str] = None) -> dict:
+    """A ticket raised by the Autopilot (new joiner accounts, access removal on exit), routed like any other."""
+    _migrate()
+    queue = CATEGORY_QUEUE[category]
+    seq = len(modules_store.tickets) + 1001
+    tid = f"tkt_{now_ms()}_{rand_base36(4)}"
+    created = datetime.now(timezone.utc)
+    t = {"_id": tid, "ticketNumber": f"{queue[:2]}-TKT-{seq}", "employeeId": None, "employeeName": "Autopilot", "raisedByUserId": "system",
+         "aboutEmployeeId": about_employee_id, "category": category, "queue": queue, "confidential": False, "subject": subject,
+         "description": description, "priority": priority, "attachment": None, "status": "OPEN", "createdAt": now_iso(),
+         "dueAt": (created + timedelta(hours=settings()["slaHours"][priority])).isoformat().replace("+00:00", "Z"),
+         "escalationLevel": 0, "slaBreached": False, "comments": [], "history": [{"action": "CREATED", "at": now_iso(), "by": "Autopilot"}]}
+    modules_store.tickets[tid] = t
+    for u in db_store.users.values():
+        if u.get("role") in QUEUES[queue] and u.get("isActive", True):
+            notify_user(u["_id"], "New ticket", f"{t['ticketNumber']}: {subject}", "HELPDESK")
+    audit({"_id": "system", "email": "system", "role": "SYSTEM", "firstName": "Autopilot"}, "TICKET_RAISED", "HELPDESK", "Ticket", tid,
+          {"ticketNumber": t["ticketNumber"], "category": category, "queue": queue, "autopilot": True})
+    return t
+
+
 @router.post("/helpdesk/escalations/run")
 async def run_escalations(user: dict = Depends(require_role(CONFIG_ROLES, "ADMIN", "ADMIN_1"))):
     _migrate()

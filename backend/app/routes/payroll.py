@@ -599,7 +599,11 @@ async def preview(request: Request, user: dict = Depends(require_role(MAKER, CHE
 @router.post("/payroll/run")
 async def run_payroll(request: Request, user: dict = Depends(require_role(MAKER))):
     """Maker step: saves the month's payslips as drafts waiting for Finance approval."""
-    month = _month((await read_body(request)).get("month"))
+    return prepare_run(_month((await read_body(request)).get("month")), user)
+
+
+def prepare_run(month: str, user: dict, by_label: Optional[str] = None) -> dict:
+    """Saves the month's payslips as drafts waiting for approval. Used by the Prepare button and by the payroll autopilot."""
     if payroll_month_locked(month):
         raise ApiError(423, f"Payroll for {month} is approved and locked. Request an unlock first.")
     run = _run(month)
@@ -612,11 +616,11 @@ async def run_payroll(request: Request, user: dict = Depends(require_role(MAKER)
     for key in [k for k, p in modules_store.payslips.items() if p.get("month") == month and p.get("status") in ("PENDING_APPROVAL", "REJECTED", "DRAFT")]:
         modules_store.payslips.pop(key)
     for slip in rows:
-        slip.update({"status": "PENDING_APPROVAL", "processedBy": actor_name(user), "processedByUserId": user["_id"], "processedAt": now_iso()})
+        slip.update({"status": "PENDING_APPROVAL", "processedBy": (by_label or actor_name(user)), "processedByUserId": user["_id"], "processedAt": now_iso()})
         modules_store.payslips[slip["_id"]] = slip
     modules_store.payrollRuns[month] = {"_id": month, "monthName": _month_name(month), "status": "PENDING_APPROVAL", "totals": totals,
-                                        "exceptions": len(exceptions), "preparedBy": actor_name(user), "preparedByUserId": user["_id"],
-                                        "preparedAt": now_iso(), "stopped": stopped_ids(month), "history": run.get("history", []) + [{"action": "PREPARED", "by": actor_name(user), "at": now_iso()}]}
+                                        "exceptions": len(exceptions), "preparedBy": (by_label or actor_name(user)), "preparedByUserId": user["_id"],
+                                        "preparedAt": now_iso(), "stopped": stopped_ids(month), "history": run.get("history", []) + [{"action": "PREPARED", "by": (by_label or actor_name(user)), "at": now_iso()}]}
     notify_roles(CHECKER, "Payroll waiting for approval", f"{_month_name(month)} payroll ({len(rows)} employees, net ₹{totals['netSalary']:,.0f}) is ready.", "PAYROLL")
     audit(user, "PAYROLL_RUN_PREPARED", "PAYROLL", "PayrollRun", month, {"payslips": len(rows), "net": totals["netSalary"], "exceptions": len(exceptions)})
     return {"success": True, "generatedCount": len(rows), "totals": totals, "exceptions": exceptions,

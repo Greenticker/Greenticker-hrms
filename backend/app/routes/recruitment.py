@@ -1130,7 +1130,12 @@ async def offer_response(cand_id: str, request: Request, user: dict = Depends(re
         offer["responseComment"] = _opt_trim(b.get("comment"))
     await _notify_hiring_manager(cand, modules_store.jobOpenings.get(cand.get("jobId")), response, _name(user), _opt_trim(b.get("comment")))
     audit(user, f"OFFER_{response}", "RECRUITMENT", "Candidate", cand_id, {"candidate": cand.get("fullName"), "version": offer.get("version")})
-    return {"success": True, "candidate": _present_candidate(user, cand)}
+    auto = None
+    if response == "ACCEPTED":
+        from app.services.automation import on_offer_accepted
+        auto = await on_offer_accepted(cand, request, user)
+    return {"success": True, "candidate": _present_candidate(user, cand), "autopilot": auto,
+            **({"message": auto["message"]} if auto and auto.get("message") else {})}
 
 
 @router.post("/recruitment/candidates/{cand_id}/offer/withdraw")
@@ -1233,10 +1238,13 @@ async def convert_to_employee(cand_id: str, request: Request, user: dict = Depen
         "candidate": cand.get("fullName"), "employeeCode": new_emp["employeeCode"], "employeeId": new_emp["_id"],
     })
     invite = await issue_invite(request, new_user, new_emp, user, False)
-    return {"success": True, "candidate": _present_candidate(user, cand), "employee": new_emp, "invite": invite,
+    from app.services.automation import on_employee_hired
+    kit = on_employee_hired(new_emp, user)
+    return {"success": True, "candidate": _present_candidate(user, cand), "employee": new_emp, "invite": invite, "joinerKit": kit,
             "message": f"{cand.get('fullName')} is now employee {new_emp['employeeCode']}. "
                        + (f"Onboarding invite sent to {invite.get('sentTo')}." if invite.get("emailStatus") == "SENT"
-                          else f"The onboarding invite could not be e-mailed to {invite.get('sentTo')}.")}
+                          else f"The onboarding invite could not be e-mailed to {invite.get('sentTo')}.")
+                       + (f" Autopilot: {', '.join(kit)}." if kit else "")}
 
 
 # ------------------------------------------------------------ reject / archive

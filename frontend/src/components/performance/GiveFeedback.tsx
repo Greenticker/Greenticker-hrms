@@ -3,6 +3,7 @@ import { CheckCircle2, ShieldCheck } from 'lucide-react';
 import { pmsService } from '../../services/pmsService';
 import { Assignment360, Group360 } from '../../types/pms';
 import { GROUP_LABEL } from './Feedback360Panel';
+import { WritingHelp } from '../ai/WritingHelp';
 
 const SCALE = [
   [1, 'Poor'],
@@ -65,6 +66,7 @@ const FeedbackForm: React.FC<{ form: Form; onDone: () => void; onCancel: () => v
         <div className="p-5">
           <label htmlFor="fb-comment" className="block text-xs font-semibold text-slate-700">Comments (optional)</label>
           <textarea id="fb-comment" rows={4} maxLength={2000} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="What should they keep doing? What could they do better?" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-xs" />
+          <WritingHelp kind="feedback" text={comment} onUse={setComment} />
           <p className="text-[10px] text-slate-400 mt-1">Avoid details that would reveal who you are.</p>
         </div>
       </div>

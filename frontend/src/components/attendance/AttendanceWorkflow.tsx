@@ -8,6 +8,7 @@ import { BulkUploadButton } from '../common/BulkUpload';
 import { MyMonth } from './MyMonth';
 import { PolicyList } from './PolicyList';
 import { officeMonth, officeToday } from '../../utils/officeDate';
+import { MissedPunchBanner } from '../ai/MissedPunchBanner';
 
 /**
  * Attendance requests (regularization / overtime / comp-off), manager approvals, the month
@@ -166,7 +167,7 @@ export const AttendanceWorkflow: React.FC<{ today: React.ReactNode }> = ({ today
   const shownTabs = attendanceTabs(role, !!(user?.employee || user?.employeeId), approvals.length);
   const shown = shownTabs.map(({ id, label }) => [id, label] as [AttTab, string]);
   const [tab] = usePageTabs<AttTab>('attendance', shownTabs, 'today');
-  if (tab === 'today') return <>{today}</>;
+  if (tab === 'today') return <>{!readOnly && <MissedPunchBanner onSent={load} />}{today}</>;
 
   return (
     <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">

@@ -5,6 +5,7 @@
     { "path": "/api/exits/cron", "schedule": "45 18 * * *" },
     { "path": "/api/policies/review-reminders/cron", "schedule": "0 4 * * *" },
     { "path": "/api/reports-schedules/cron", "schedule": "30 1 * * *" },
-    { "path": "/api/job-portals/cron", "schedule": "* * * * *" }
+    { "path": "/api/job-portals/cron", "schedule": "* * * * *" },
+    { "path": "/api/automation/cron", "schedule": "5 * * * *" }
   ]
 }

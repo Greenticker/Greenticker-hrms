@@ -4,9 +4,11 @@ import { letterTemplateService } from '../services/letterTemplateService';
 import { employeeService } from '../services/employeeService';
 import { Employee } from '../types/employee';
 import { GalleryLetterTemplate, LetterTemplate, LetterTemplateCategory } from '../types/letterTemplates';
-import { Mail, Eye, Printer, Save, Trash2, Loader2, CopyPlus, FileText, X, Plus } from 'lucide-react';
+import { Mail, Eye, Printer, Save, Trash2, Loader2, CopyPlus, FileText, X, Plus, Sparkles } from 'lucide-react';
 import { LetterEditor, LETTER_FIELDS, fieldLabel } from '../components/letters/LetterEditor';
 import { canWrite } from '../utils/access';
+import { LetterDraftDialog } from '../components/ai/LetterDraftDialog';
+import { aiService } from '../services/aiService';
 
 type TabId = 'templates' | 'gallery';
 
@@ -75,6 +77,9 @@ export const LetterTemplatesPage: React.FC = () => {
   const [preview, setPreview] = useState<PreviewState | null>(null);
   const [previewEmployeeId, setPreviewEmployeeId] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [aiOn, setAiOn] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  useEffect(() => { aiService.available().then(setAiOn); }, []);
 
   const flash = (msg: string) => {
     setNotice(msg);
@@ -362,11 +367,26 @@ export const LetterTemplatesPage: React.FC = () => {
 
                 <div>
                   <div className="flex flex-wrap items-baseline justify-between gap-2 mb-1">
-                    <span className="block text-xs font-semibold text-slate-700">Letter</span>
+                    <span className="flex items-center gap-2 text-xs font-semibold text-slate-700">Letter
+                      {isAdmin && aiOn && (
+                        <button type="button" onClick={() => setDrafting(true)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-violet-600 hover:bg-violet-700 text-white text-[11px] font-semibold cursor-pointer">
+                          <Sparkles className="w-3 h-3" aria-hidden="true" /> Draft with AI
+                        </button>
+                      )}
+                    </span>
                     <span className="text-[11px] text-slate-500">
                       <span className="lt-field">Blue fields</span> are filled in from the employee's record. Text in <b>[square brackets]</b> is filled in by hand.
                     </span>
                   </div>
+                  {drafting && (
+                    <LetterDraftDialog replacing={!!active.content.trim()} onClose={() => setDrafting(false)}
+                      onDraft={(d) => {
+                        setActive((a) => (a ? { ...a, content: d.html, title: !a.title || a.title === 'New letter' ? d.title || a.title : a.title } : a));
+                        setDrafting(false);
+                        flash(`Draft ready. Read it through, fill any [blanks], and save.${d.unknownFields.length ? ` Unknown fields were turned into blanks: ${d.unknownFields.join(', ')}.` : ''}`);
+                      }} />
+                  )}
                   <LetterEditor docKey={active._id} value={active.content} readOnly={!isAdmin} onChange={(content) => setActive((a) => (a ? { ...a, content } : a))}
                     onLoad={(content) => {
                       setActive((a) => (a ? { ...a, content } : a));

@@ -6,7 +6,8 @@ import { isReadOnlyRole, moduleRoles } from '../utils/access';
 import {
   Badge, BAD, btn, card, errMsg, fmtMoney, GOOD, inputCls, Modal, Msg, MsgState, okMsg, openApiFile, PageHeader, PRIMARY, SECONDARY, Table, Tabs,
 } from '../components/common/ui';
-import { Plus } from 'lucide-react';
+import { Plus, Sparkles } from 'lucide-react';
+import { aiService } from '../services/aiService';
 
 import { officeToday } from '../utils/officeDate';
 interface Claim {
@@ -162,6 +163,33 @@ const ClaimForm: React.FC<{ limits: Record<string, number>; claim?: Claim; onClo
     : { title: '', category: Object.keys(limits)[0] || 'TRAVEL', amount: '', expenseDate: officeToday(), billNumber: '', description: '', note: '' });
   const reason = claim ? [...(claim.history || [])].reverse().find((h) => h.action.endsWith('REJECTED')) : undefined;
   const [file, setFile] = useState<File | null>(null);
+  const [aiOn, setAiOn] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [readNote, setReadNote] = useState<{ warnings: string[]; filled: string[] } | null>(null);
+  useEffect(() => { aiService.available().then(setAiOn); }, []);
+  const readBill = async () => {
+    if (!file) return;
+    setReading(true);
+    setMsg(null);
+    try {
+      const r = await aiService.readReceipt(file);
+      const x = r.fields;
+      const next = { ...f };
+      const filled: string[] = [];
+      if (x.amount) { next.amount = String(x.amount); filled.push('amount'); }
+      if (x.expenseDate) { next.expenseDate = x.expenseDate; filled.push('date'); }
+      if (x.category && x.category in limits) { next.category = x.category; filled.push('category'); }
+      if (x.billNumber) { next.billNumber = x.billNumber; filled.push('bill no.'); }
+      if (x.title && !f.title.trim()) { next.title = x.title; filled.push('title'); }
+      if (x.merchant && !f.description.trim()) next.description = `Paid to ${x.merchant}`;
+      setF(next);
+      setReadNote({ warnings: r.warnings, filled });
+    } catch (e) {
+      setMsg(errMsg(e));
+    } finally {
+      setReading(false);
+    }
+  };
   const [msg, setMsg] = useState<MsgState>(null);
   const over = Number(f.amount) > (limits[f.category] ?? Infinity);
   const submit = async () => {
@@ -192,7 +220,18 @@ const ClaimForm: React.FC<{ limits: Record<string, number>; claim?: Claim; onClo
         <label>Expense date<input className={inputCls} type="date" value={f.expenseDate} onChange={(e) => setF({ ...f, expenseDate: e.target.value })} /></label>
         <label>Bill / invoice no.<input className={inputCls} value={f.billNumber} onChange={(e) => setF({ ...f, billNumber: e.target.value })} /></label>
         <label className="col-span-2">Description<textarea className={inputCls} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></label>
-        <label className="col-span-2">{claim?.receiptName ? `Bill (PDF / image) · leave empty to keep ${claim.receiptName}` : 'Bill / invoice (PDF / image) · required'}<input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => setFile(e.target.files?.[0] || null)} /></label>
+        <label className="col-span-2">{claim?.receiptName ? `Bill (PDF / image) · leave empty to keep ${claim.receiptName}` : 'Bill / invoice (PDF / image) · required'}<input type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={(e) => { setFile(e.target.files?.[0] || null); setReadNote(null); }} /></label>
+        {aiOn && file && (
+          <div className="col-span-2 flex flex-wrap items-center gap-2">
+            <button type="button" className={btn('bg-violet-600 hover:bg-violet-700 text-white')} disabled={reading} onClick={readBill}>
+              <Sparkles className="w-3.5 h-3.5 inline -mt-0.5 mr-1" aria-hidden="true" />{reading ? 'Reading the bill…' : 'Fill from bill with AI'}
+            </button>
+            {readNote && <span className="text-slate-600">{readNote.filled.length ? `Filled ${readNote.filled.join(', ')} from the bill. Check them before submitting.` : 'Nothing could be read from the bill.'}</span>}
+          </div>
+        )}
+        {readNote && readNote.warnings.length > 0 && (
+          <ul className="col-span-2 list-disc pl-5 text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1">{readNote.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+        )}
         {claim && <label className="col-span-2">What did you change? (optional)<textarea className={inputCls} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></label>}
       </div>
       {over && <p className="text-xs text-rose-700">The amount is above the {f.category.toLowerCase()} limit.</p>}

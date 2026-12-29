@@ -8,6 +8,8 @@ import { getAuthToken, API_BASE } from '../services/api';
 import { moduleRoles } from '../utils/access';
 
 import { officeToday } from '../utils/officeDate';
+import { PolicyAiTools } from '../components/ai/PolicyAiTools';
+import { aiService } from '../services/aiService';
 const AUTHORS = moduleRoles('policies', ['HR', 'ADMIN', 'SUPER_ADMIN', 'ADMIN_1'], 'write');
 const READ_ALL = moduleRoles('policies', [...AUTHORS, 'AUDITORS']);
 
@@ -34,6 +36,8 @@ export const PoliciesPage: React.FC<{ gateMode?: boolean; onAcknowledged?: () =>
   const [open, setOpen] = useState<any>(null);
   const [edit, setEdit] = useState<any>(null);
   const [report, setReport] = useState<any>(null);
+  const [aiOn, setAiOn] = useState(false);
+  useEffect(() => { aiService.available().then(setAiOn).catch(() => setAiOn(false)); }, []);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const seesReviews = READ_ALL.includes(role);
   const [reviews, setReviews] = useState<{ reviews: any[]; dueSoon: number; overdue: number } | null>(null);
@@ -154,6 +158,8 @@ export const PoliciesPage: React.FC<{ gateMode?: boolean; onAcknowledged?: () =>
                 <label key={l} className="flex gap-1 items-center"><input type="checkbox" checked={(edit.applicableLocations || []).includes(l)} onChange={(e) => setEdit({ ...edit, applicableLocations: e.target.checked ? [...(edit.applicableLocations || []), l] : edit.applicableLocations.filter((x: string) => x !== l) })} />{l}</label>
               ))}</div>
             </fieldset>
+            {aiOn && canAuthor && <PolicyAiTools title={edit.title || ''} content={edit.content || ''} policyId={edit._id} policyGroupId={edit.policyGroupId}
+              onDraft={(content, summary) => setEdit((e: any) => ({ ...e, content, summary: summary || e.summary }))} />}
             <label className="md:col-span-2">Policy text<textarea rows={8} className={inputCls} value={edit.content} onChange={(e) => setEdit({ ...edit, content: e.target.value })} /></label>
             {edit.mode === 'version' && <label className="md:col-span-2">What changed<input className={inputCls} value={edit.changeNote} onChange={(e) => setEdit({ ...edit, changeNote: e.target.value })} /></label>}
             {!edit._id || edit.mode === 'version' ? <label>PDF (optional)<input type="file" accept=".pdf" onChange={(e) => setEdit({ ...edit, file: e.target.files?.[0] })} /></label> : <span />}

@@ -3,6 +3,8 @@ import { ChevronDown, Upload } from 'lucide-react';
 import { payrollService, DeclarationView, RegimeComparison, RegimeTax } from '../../services/payrollService';
 import { errMsg, fmtMoney, MsgState, okMsg } from '../common/ui';
 import { Btn, Column, DataTable, Dialog, Empty, Field, field, Message, Note, Panel, Pill } from './ui';
+import { AiExplain } from '../ai/AiExplain';
+import { aiService } from '../../services/aiService';
 
 const fmt = (n: number) => Math.round(n || 0).toLocaleString('en-IN');
 
@@ -124,6 +126,9 @@ export const MyDeclaration: React.FC = () => {
               <RegimeCard title="Old regime" gross={priced.gross} t={priced.regimes.OLD} />
             </div>
           </details>
+        ) : null}
+        {priced ? (
+          <AiExplain className="mt-4" label="Explain my tax in plain words" load={aiService.explainTax} />
         ) : tax && <p className="text-xs text-slate-500 mt-4">No salary is set on your profile yet, so the tax can't be estimated.</p>}
       </Panel>
       <Panel

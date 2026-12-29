@@ -6,6 +6,11 @@ import { WfAction, WfItem, WfType, workflowService } from '../services/workflowS
 import { errMsg, fmtMoney, MsgState, okMsg } from '../components/common/ui';
 import { Btn, Empty, field, Message, Note, Pill, SearchBox, Segmented } from '../components/payroll/ui';
 import { officeMonth } from '../utils/officeDate';
+import { AiExplain } from '../components/ai/AiExplain';
+import { DocumentCheckPanel } from '../components/ai/DocumentCheckPanel';
+import { aiService } from '../services/aiService';
+import { useAuth } from '../context/AuthContext';
+import { canWrite } from '../utils/access';
 
 type Tab = 'review' | 'monitor';
 export const workflowTabs = (): { id: Tab; label: string }[] => [{ id: 'review', label: 'Review' }, { id: 'monitor', label: 'Monitor' }];
@@ -237,6 +242,7 @@ const TypeButton: React.FC<{ active: boolean; label: string; count: number; dim?
 // ------------------------------------------------------------------ one request
 
 const Detail: React.FC<{ type: string; id: string; onBack: () => void; onDone: (text: string) => void }> = ({ type, id, onBack, onDone }) => {
+  const { user } = useAuth();
   const [it, setIt] = useState<WfItem | null>(null);
   const [error, setError] = useState<MsgState>(null);
   const [comment, setComment] = useState('');
@@ -292,6 +298,16 @@ const Detail: React.FC<{ type: string; id: string; onBack: () => void; onDone: (
               {!it.details.length && <div className="px-5 py-4 text-slate-500">No more details.</div>}
             </dl>
           </div>
+          {it.canAct && (
+            <AiExplain key={`${it.type}/${it.id}`} label="Get a second look" heading="Worth knowing before you decide" className="bg-white border border-slate-200 rounded-xl px-5 py-4"
+              aiNote="Written by AI from the records. It does not decide for you." rulesNote="Worked out from the records."
+              load={() => aiService.approvalInsight(it.type, it.id)} />
+          )}
+          {it.type === 'document' && it.state === 'PENDING' && canWrite(user?.role, 'core_hr') && <DocumentCheckPanel key={it.id} docId={it.id} />}
+          {it.type === 'tax_proof' && it.canAct && (
+            <DocumentCheckPanel key={it.id} docId={it.id} label="Check proof against the claim"
+              load={() => aiService.checkTaxProof(it.id.split('~')[0], it.id.split('~').slice(1).join('~'))} />
+          )}
         </div>
 
         {/* timeline */}

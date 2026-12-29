@@ -9,6 +9,7 @@ import { apiErrorMessages, canWriteMaster, isReadOnlyRole, moduleRoles } from '.
 import { ChevronLeft, ChevronRight, Lock, Plus, Settings2, Users, X } from 'lucide-react';
 
 import { officeToday, officeMonth } from '../utils/officeDate';
+import { TeamClash } from '../components/ai/TeamClash';
 type Tab = 'mine' | 'approvals' | 'calendar' | 'all' | 'settings';
 
 const STATUS_STYLE: Record<string, string> = {
@@ -346,6 +347,7 @@ export const LeavePage: React.FC = () => {
                 </label>
               )}
             </div>
+            <TeamClash start={form.startDate} end={form.isHalfDay ? form.startDate : form.endDate} />
             <label className="block">
               <span className="font-semibold text-slate-700">Reason *</span>
               <textarea required rows={2} value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} className={inputCls} />

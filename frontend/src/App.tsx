@@ -42,6 +42,8 @@ import { ResignationPage } from './pages/ResignationPage';
 import { SalaryArrearPage } from './pages/SalaryArrearPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
+import { AiInsightsPage } from './pages/AiInsightsPage';
+import { AutopilotPage } from './pages/AutopilotPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { AssetsPage } from './pages/AssetsPage';
 import { InsurancePage } from './pages/InsurancePage';
@@ -95,6 +97,8 @@ const SECTION_TITLES: Record<string, string> = {
   challans: 'Challan Payments',
   reports: 'Structured HR Reports',
   analytics: 'Workforce Analytics & Insights',
+  ai_insights: 'AI Insights',
+  autopilot: 'Autopilot',
   audit_logs: 'Security & Audit Logs',
   insurance: 'Insurance & Benefits',
   profile: 'My Profile',
@@ -131,6 +135,8 @@ const SIMPLE_PAGES: Record<string, React.ComponentType> = {
   salary_arrears: SalaryArrearPage,
   reports: ReportsPage,
   analytics: AnalyticsPage,
+  ai_insights: AiInsightsPage,
+  autopilot: AutopilotPage,
   insurance: InsurancePage,
   workflow: WorkflowPage,
   challans: ChallanPage,

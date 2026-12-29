@@ -24,6 +24,7 @@ import {
   UserMinus,
   LogOut,
   BarChart3,
+  Sparkles,
   TrendingUp,
   ScrollText,
   Scale,
@@ -37,6 +38,7 @@ import {
   Landmark,
   ChevronDown,
   Mail,
+  Bot,
   Wallet,
   CalendarClock,
   Search,
@@ -207,6 +209,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
         items: [
           { id: 'reports', label: isEmployee ? 'My Statements' : 'Reports', icon: BarChart3, roles: ALL_ENTERPRISE_ROLES },
           { id: 'analytics', label: 'Workforce Analytics', icon: TrendingUp, roles: REPORTING_ROLES, module: 'report_analytics' },
+          { id: 'ai_insights', label: 'AI Insights', icon: Sparkles, roles: REPORTING_ROLES },
           {
             id: 'audit_logs',
             label: 'Audit Logs',
@@ -227,6 +230,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
             icon: Mail,
             roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'HR', 'ADMIN'],
             module: 'core_hr',
+          },
+          {
+            id: 'autopilot',
+            label: ['SUPER_ADMIN', 'ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'FINANCE', 'AUDITORS'].includes(role || '') ? 'Autopilot' : 'My Tasks',
+            icon: Bot,
+            roles: ALL_ENTERPRISE_ROLES.filter((r) => r !== 'EMPLOYEE'),
           },
           { id: 'settings', label: 'System Settings', icon: Settings, roles: ['SUPER_ADMIN', 'ADMIN', 'ADMIN_1', 'ADMIN_2', 'AUDITORS'] },
           {

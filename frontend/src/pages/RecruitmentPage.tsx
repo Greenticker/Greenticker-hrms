@@ -19,6 +19,9 @@ import { EmployeeFormModal } from '../components/EmployeeFormModal';
 import { EmployeeFormValues } from '../components/EmployeeFormFields';
 import { DistributionBadges } from '../components/recruitment/DistributionBadges';
 import { JdStudio } from '../components/recruitment/JdStudio';
+import { JobRanking } from '../components/ai/JobRanking';
+import { AiExplain } from '../components/ai/AiExplain';
+import { aiService } from '../services/aiService';
 import { JobDescription } from '../services/jdService';
 import { canRead, canWrite, canWriteMaster, apiErrorMessages, isReadOnlyRole, moduleRoles } from '../utils/access';
 import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from '../utils/uploadLimits';
@@ -252,6 +255,8 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
 
   // Candidate filters
   const [jobFilter, setJobFilter] = useState('ALL');
+  const [aiOn, setAiOn] = useState(false);
+  useEffect(() => { aiService.available().then(setAiOn).catch(() => setAiOn(false)); }, []);
   const [stageFilter, setStageFilter] = useState<'ALL' | JobCandidate['stage']>('ALL');
   const [search, setSearch] = useState('');
 
@@ -781,6 +786,11 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
             </div>
           );
         })}
+        {aiOn && (c.interviewRounds || []).some((r) => Object.keys(r.panelFeedback || {}).length > 0) && (
+          <AiExplain label="Summarise feedback" heading="Panel feedback in short" className="text-[11px]"
+            aiNote="Written by AI from the panel's feedback; read the feedback itself before deciding." rulesNote="Counted from the panel's feedback."
+            load={() => aiService.feedbackSummary(c._id)} />
+        )}
       </div>
     );
 
@@ -1137,6 +1147,7 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
               </label>
             </div>
           </div>
+          {isRecruiter && aiOn && jobFilter !== 'ALL' && <JobRanking jobId={jobFilter} />}
           {isManager && !canSeePipeline && (
             <p className="text-[11px] text-slate-500 flex items-center gap-1.5">
               <Lock className="w-3.5 h-3.5" /> You see candidates for your own requisitions and interviews you are on.

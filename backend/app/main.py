@@ -20,6 +20,8 @@ from app.auth.role_sets import reset_request_method, set_request_method
 from app.request_path import RequestPathMiddleware
 from app.routes import (
     admin,
+    ai_assist,
+    automation,
     assets,
     attendance,
     attendance_mgmt,
@@ -73,6 +75,20 @@ async def policy_review_loop() -> None:
         await asyncio.sleep(6 * 3600 - 90)
 
 
+async def autopilot_loop() -> None:
+    """Long-running servers only, every hour: the Autopilot jobs that are switched on (each does a day's work once).
+    On Vercel, Vercel Cron calls /api/automation/cron instead."""
+    from app.services.automation import run_daily
+    while True:
+        await asyncio.sleep(120)
+        try:
+            async with persistence.request_scope():
+                await run_daily()
+        except Exception as err:  # noqa: BLE001 - never kill the loop
+            print("[autopilot] run failed:", err)
+        await asyncio.sleep(3600 - 120)
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     # On Vercel this may not run at all; persistence also connects lazily on the first request.
@@ -83,9 +99,10 @@ async def lifespan(_: FastAPI):
     portal_work = None if IS_VERCEL else asyncio.get_running_loop().create_task(job_portal_worker.loop())
     # Yearly policy review reminders to HR (a week and a day before); Vercel Cron on Vercel.
     policy_reviews = None if IS_VERCEL else asyncio.get_running_loop().create_task(policy_review_loop())
+    autopilot = None if IS_VERCEL or os.environ.get("AUTOPILOT_LOOP") == "off" else asyncio.get_running_loop().create_task(autopilot_loop())
     print(f"[RHYA HRMS] Server running on http://0.0.0.0:{PORT}")
     yield
-    for task in (reminders, portal_work, policy_reviews):
+    for task in (reminders, portal_work, policy_reviews, autopilot):
         if task:
             task.cancel()
     print("[RHYA HRMS] Shutting down, saving data...")
@@ -141,6 +158,8 @@ async def _send_intimations(request: Request, before: dict) -> None:
         actor = require_auth(request)
     except Exception:  # noqa: BLE001 - e.g. a candidate's public form: no signed-in actor
         actor = None
+    from app.services.automation import remember_request
+    remember_request(request)
     # Serverless functions may stop once they reply, so send before replying there
     await intimations.after_change(before, actor, get_app_base_url(request), wait=IS_VERCEL)
 
@@ -173,8 +192,8 @@ app.add_middleware(RequestPathMiddleware)
 
 # ------------------------------------------------------------------ routes
 
-for module in (auth, employees, exits, organization, onboarding, documents, attendance_mgmt, attendance, leave, finance, benefits, assets, helpdesk, reports, admin,
-               payroll, payroll_calculators, salary_controls, bulk_upload, manager_transfer, pay_schedules, performance, performance_feedback, performance_appraisal, performance_ops, policies, rbac, recruitment, recruitment_ai, tds_challans, workflow, job_portals, operations, tax_declarations, feeds):
+for module in (automation, auth, employees, exits, organization, onboarding, documents, attendance_mgmt, attendance, leave, finance, benefits, assets, helpdesk, reports, admin,
+               payroll, payroll_calculators, salary_controls, bulk_upload, manager_transfer, pay_schedules, performance, performance_feedback, performance_appraisal, performance_ops, policies, rbac, recruitment, recruitment_ai, tds_challans, workflow, job_portals, operations, tax_declarations, feeds, ai_assist):
     app.include_router(module.router, prefix="/api")
 
 

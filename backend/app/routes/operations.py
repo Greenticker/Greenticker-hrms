@@ -111,47 +111,53 @@ NO_POLICY_TOKEN = "[NO_POLICY_FOUND]"
 
 
 @router.post("/ai/chat")
-async def ai_chat(request: Request, _: dict = Depends(require_auth)):
+async def ai_chat(request: Request, user: dict = Depends(require_auth)):
+    """HR assistant: answers from the published policies that apply to this person (full text) and their own records only."""
+    from app.routes.ai_assist import my_records, visible_policies
+    from app.services import ai
     body = await read_body(request)
-    prompt = s(body.get("prompt") or body.get("message") or "").strip()
+    prompt = s(body.get("prompt") or body.get("message") or "").strip()[:2000]
     if not prompt:
         raise ApiError(400, "Prompt is required.")
+    from app.routes.ai_assist import detect_action
+    action = await detect_action(user, prompt)
+    if action:
+        # A proposal only: the person confirms it in the chat, and the normal screen's endpoint then does it
+        return {"reply": action["summary"], "noPolicyFound": False, "action": action if action["kind"] != "NONE" else None}
+    ai.require_available()
 
-    policy_context = "\n".join(
-        f"Title: {p.get('title')}\nCategory: {p.get('category')}\nSummary: {p.get('summary')}\n"
-        f"Content/Details: {p.get('summary') or p.get('title')}\n---"
-        for p in modules_store.get_policies()
-    )
+    budget, parts = 60000, []
+    for p in visible_policies(user):
+        text = f"## {p.get('title')} ({p.get('category')}, effective {p.get('effectiveDate') or '-'})\n{p.get('content') or p.get('summary') or ''}"[:6000]
+        if budget - len(text) < 0:
+            break
+        budget -= len(text)
+        parts.append(text)
+    policy_context = "\n\n".join(parts) or "No company policies are published yet."
 
-    api_key = os.environ.get("GEMINI_API_KEY")
-    if not api_key:
-        raise ApiError(500, "GEMINI_API_KEY is not configured on the server.")
+    full_prompt = f"""You are the HR Assistant in this company's HRMS, talking to one employee.
+You have two sources:
+1. The company's published policies that apply to this employee (full text).
+2. This employee's own HR records (leave balance, payslips, attendance, claims, assets, tickets).
 
-    full_prompt = f"""You are the vetan.ai HR Assistant for vetan.ai HRMS.
-Here is the complete list of official company policies currently registered in the organization:
-{policy_context or 'No company policies uploaded yet.'}
+Answer the employee's question accurately from these sources only.
+- For questions about their own leave, pay, attendance or requests, use their records and give the actual numbers.
+- For rules and entitlements, use the policies, and name the policy you used, e.g. "(Leave Policy)".
+- Never guess numbers or rules. If neither source answers a policy question, start your reply with the exact token "{NO_POLICY_TOKEN}",
+  say politely that no official policy was found, and ask whether they would like you to raise an HR Support Ticket.
+- If they ask about another employee's data, say you can only help with their own.
+- Be professional, warm and concise (use short bullet points for several facts). Amounts in rupees with the ₹ sign.
 
-Employee Query: "{prompt}"
+{ai.data("company policies", policy_context)}
 
-Instructions:
-1. Answer the employee's query accurately using the company policies provided above.
-2. Carefully evaluate whether the policies cover this query. If there are NO company policies regarding this specific query, you MUST start your response with the exact token "{NO_POLICY_TOKEN}" and state politely that no official company policy was found for this query, then ask the employee if they would like you to raise an HR Support Ticket to the People Operations team for this query.
-3. Be professional, helpful, and concise."""
+{ai.data("my HR records", my_records(user))}
 
-    try:
-        from google import genai
+{ai.data("employee question", prompt)}"""
 
-        client = genai.Client(api_key=api_key)
-        try:
-            response = await client.aio.models.generate_content(model=AI_MODELS[0], contents=full_prompt)
-        except Exception as model_err:  # noqa: BLE001
-            print(f"Retrying with {AI_MODELS[1]} after error:", model_err)
-            response = await client.aio.models.generate_content(model=AI_MODELS[1], contents=full_prompt)
-    except Exception as err:  # noqa: BLE001
-        print("Error in AI Assistant Chat:", err)
-        raise ApiError(500, str(err) or "Error processing AI chat request.")
-
-    raw_reply = response.text or ""
+    raw_reply = await ai.ask_text(full_prompt, system="You are a careful, friendly HR assistant.")
+    if not raw_reply:
+        raise ApiError(502, "The HR assistant couldn't answer right now. Please try again in a moment.")
+    ai.log_use(user, "ASSISTANT_ANSWERED", "Assistant", None, "AI")
     payload = {"reply": raw_reply, "noPolicyFound": False}
     if NO_POLICY_TOKEN in raw_reply:
         reply = raw_reply.replace(NO_POLICY_TOKEN, "").strip()
