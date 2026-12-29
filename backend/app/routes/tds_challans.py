@@ -8,6 +8,9 @@ PUT    /api/payroll/challans/{id}                                   edit it
 DELETE /api/payroll/challans/{id}                                   delete it (entered by mistake)
 POST   /api/payroll/challans/{id}/allocate     {keys: [...]}        put employees' tax on this challan
 POST   /api/payroll/challans/{id}/unallocate   {keys: [...]}        take them off
+POST   /api/payroll/challans/{id}/receipt      (file)               attach the bank's challan receipt (PDF / JPG / PNG)
+GET    /api/payroll/challans/{id}/receipt                           download it
+DELETE /api/payroll/challans/{id}/receipt                           remove it
 
 The employee rows come from the approved / paid payslips and the paid full-and-final settlements of the month (the
 same rows Form 24Q uses). Each row's tax can sit on one challan only. A new challan takes every row of the month
@@ -20,15 +23,16 @@ from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.responses import Response
 
 from app.auth.module_access import module_guard
 from app.errors import ApiError
-from app.routes.common import audit, read_body
+from app.routes.common import DOCUMENTS, audit, read_body, read_fields_and_files, save_upload, stored_file_response
 from app.routes.payroll import MAKER, READ_ALL
 from app.stores.db_store import db_store
 from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, now_iso, now_ms, office_today_str, rand_base36
-from app.utils.tds_statement import filing, payments
+from app.utils.tds_statement import company_identity, filing, payments
 from app.utils.workflow import actor_name
 
 router = APIRouter()
@@ -38,6 +42,8 @@ VIEWERS = READ_ALL + ("ACCOUNTS",)
 QUARTERS = {"Q1": (4, 5, 6), "Q2": (7, 8, 9), "Q3": (10, 11, 12), "Q4": (1, 2, 3)}
 QUARTER_LABEL = {"Q1": "1st Quarter", "Q2": "2nd Quarter", "Q3": "3rd Quarter", "Q4": "4th Quarter"}
 MINOR_HEADS = {"200": "TDS payable by taxpayer (200)", "400": "TDS regular assessment (400)"}
+PAYMENT_MODES = ("Net Banking", "Debit Card", "RTGS/NEFT", "Over the Counter", "Payment Gateway")
+RECEIPT_TYPES = (".pdf", ".jpg", ".jpeg", ".png")
 AMOUNTS = (("tds", "TDS"), ("surcharge", "Surcharge"), ("educationCess", "Education cess"), ("interest", "Interest"),
            ("others", "Others"), ("lateFee", "Late pay fee"))
 _MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
@@ -179,6 +185,12 @@ def _clean(b: dict, month: str, exclude_id: Optional[str] = None) -> dict:
     ack = js_str(b.get("ackNumber") or "").strip()
     if ack and not re.fullmatch(r"[A-Za-z0-9/-]{4,30}", ack):
         errors.append("Ack no. may only have letters, digits, / and - (4 to 30 characters).")
+    mode = js_str(b.get("paymentMode") or "Net Banking").strip()
+    if mode not in PAYMENT_MODES:
+        errors.append("Mode of payment must be one of: " + ", ".join(PAYMENT_MODES) + ".")
+    bank_ref = js_str(b.get("bankReference") or "").strip()
+    if bank_ref and not re.fullmatch(r"[A-Za-z0-9/-]{4,30}", bank_ref):
+        errors.append("Bank reference no. may only have letters, digits, / and - (4 to 30 characters).")
     amounts = {k: _num(b.get(k), label, errors) for k, label in AMOUNTS}
     if not amounts["tds"]:
         errors.append("TDS is required.")
@@ -196,6 +208,7 @@ def _clean(b: dict, month: str, exclude_id: Optional[str] = None) -> dict:
         "month": month, "fy": fy_of(month), "quarter": quarter_of(month), "dueDate": due_date(month),
         "challanSerialNo": serial.zfill(5), "bsrCode": bsr, "bankName": bank, "voucherDate": voucher, "paymentDate": paid,
         "deductionDate": deducted, "minorHead": minor, "chequeDdNumber": cheque or None, "ackNumber": ack or None,
+        "paymentMode": mode, "bankReference": bank_ref or None,
         **amounts, "totalAmount": parts, "lateByDays": max(0, (date.fromisoformat(paid) - date.fromisoformat(due_date(month))).days),
     }
 
@@ -204,8 +217,15 @@ def _summary(ch: dict, rows_by_key: Optional[dict] = None) -> dict:
     """The challan as the API returns it, with the tax of the employees on it worked out from current payroll."""
     rows_by_key = rows_by_key if rows_by_key is not None else {r["key"]: r for r in month_rows(ch["month"])}
     allocated_tax = round(sum(rows_by_key[k]["tds"] for k in ch.get("allocated") or [] if k in rows_by_key), 2)
-    return {**ch, "allocatedCount": len(ch.get("allocated") or []), "allocatedTax": allocated_tax,
-            "challanTax": round(ch["tds"] + ch["surcharge"] + ch["educationCess"], 2), "minorHeadLabel": MINOR_HEADS.get(ch.get("minorHead"), "")}
+    paid = ch.get("paymentDate") or ""
+    # Challan Identification Number: BSR code + date of deposit (DDMMYY) + challan serial no.
+    cin = f"{ch['bsrCode']}{paid[8:10]}{paid[5:7]}{paid[2:4]}{ch['challanSerialNo']}" if len(paid) == 10 else ""
+    receipt = ch.get("receiptFile") or None
+    return {**{k: v for k, v in ch.items() if k != "receiptFile"}, "allocatedCount": len(ch.get("allocated") or []), "allocatedTax": allocated_tax,
+            "challanTax": round(ch["tds"] + ch["surcharge"] + ch["educationCess"], 2), "minorHeadLabel": MINOR_HEADS.get(ch.get("minorHead"), ""),
+            "paymentMode": ch.get("paymentMode") or "Net Banking", "bankReference": ch.get("bankReference"), "cin": cin,
+            "receipt": {"fileName": receipt.get("fileName"), "size": receipt.get("size"), "uploadedAt": receipt.get("uploadedAt"),
+                        "uploadedBy": receipt.get("uploadedBy")} if receipt else None}
 
 
 def _month_row(month: str) -> dict:
@@ -325,7 +345,7 @@ async def list_challans(fy: Optional[str] = None, quarter: Optional[str] = None,
                       "tdsAllocated": r["tdsAllocated"], "challans": [{"_id": c["_id"], "challanSerialNo": c["challanSerialNo"], "totalAmount": c["totalAmount"]} for c in r["challans"]]}
                      for r in all_rows],
             "months": months, "employees": employees, "totals": totals, "canEdit": user.get("role") in MAKER,
-            "minorHeads": [{"id": k, "label": v} for k, v in MINOR_HEADS.items()]}
+            "minorHeads": [{"id": k, "label": v} for k, v in MINOR_HEADS.items()], "paymentModes": list(PAYMENT_MODES)}
 
 
 def _get(cid: str) -> dict:
@@ -341,7 +361,8 @@ def _detail(ch: dict, user: dict) -> dict:
     for r in rows:
         on = alloc.get(r["key"])
         r["allocatedTo"] = {"_id": on["_id"], "challanSerialNo": on["challanSerialNo"]} if on else None
-    return {"challan": _summary(ch, {r["key"]: r for r in rows}), "rows": rows, "canEdit": user.get("role") in MAKER}
+    return {"challan": _summary(ch, {r["key"]: r for r in rows}), "rows": rows, "canEdit": user.get("role") in MAKER,
+            "deductor": company_identity(user)}
 
 
 @router.get("/payroll/challans/{challan_id}")
@@ -437,4 +458,44 @@ async def unallocate(challan_id: str, request: Request, user: dict = Depends(req
         rows = {r["key"]: r for r in month_rows(ch["month"])}
         audit(user, "TDS_CHALLAN_UNALLOCATED", "PAYROLL", "TdsChallan", challan_id, {
             "challanSerialNo": ch["challanSerialNo"], "employees": [(rows.get(k) or {}).get("employeeCode") or k for k in removed]})
+    return _detail(ch, user)
+
+
+# ------------------------------------------------------------------ the bank's challan receipt
+
+@router.post("/payroll/challans/{challan_id}/receipt")
+async def attach_receipt(challan_id: str, request: Request, user: dict = Depends(require_role(MAKER))):
+    ch = _get(challan_id)
+    _, files = await read_fields_and_files(request)
+    upload = (files.get("file") or [None])[0]
+    if not upload:
+        raise ApiError(400, "Choose the challan receipt file.")
+    if not (upload.filename or "").lower().endswith(RECEIPT_TYPES):
+        raise ApiError(400, "The challan receipt must be a PDF, JPG or PNG.")
+    saved = await save_upload(upload, DOCUMENTS, max_bytes=5 * 1024 * 1024)
+    old = (ch.get("receiptFile") or {}).get("fileName")
+    ch["receiptFile"] = {"fileName": upload.filename, "storedFileName": saved["storedFileName"], "size": saved["size"],
+                         "mimeType": saved["mimeType"], "uploadedAt": now_iso(), "uploadedBy": actor_name(user)}
+    audit(user, "TDS_CHALLAN_RECEIPT_ATTACHED", "PAYROLL", "TdsChallan", challan_id, {
+        "challanSerialNo": ch["challanSerialNo"], "fileName": upload.filename, "replaced": old})
+    return _detail(ch, user)
+
+
+@router.get("/payroll/challans/{challan_id}/receipt")
+async def download_receipt(challan_id: str, user: dict = Depends(require_role(VIEWERS))):
+    f = _get(challan_id).get("receiptFile")
+    if not f:
+        raise ApiError(404, "No challan receipt is attached.")
+    resp: Optional[Response] = await stored_file_response(DOCUMENTS, f["storedFileName"], f.get("fileName"))
+    if not resp:
+        raise ApiError(404, "The challan receipt file is missing. Attach it again.")
+    return resp
+
+
+@router.delete("/payroll/challans/{challan_id}/receipt")
+async def remove_receipt(challan_id: str, user: dict = Depends(require_role(MAKER))):
+    ch = _get(challan_id)
+    f = ch.pop("receiptFile", None)
+    if f:
+        audit(user, "TDS_CHALLAN_RECEIPT_REMOVED", "PAYROLL", "TdsChallan", challan_id, {"challanSerialNo": ch["challanSerialNo"], "fileName": f.get("fileName")})
     return _detail(ch, user)

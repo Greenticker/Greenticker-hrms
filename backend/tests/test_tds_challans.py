@@ -137,3 +137,28 @@ def test_linked_to_form_24q(client, as_role, slips):
     modules_store.tdsFilings[key]["status"] = "Draft"
     assert client.delete(f"/api/payroll/challans/{ch['_id']}", headers=fin).status_code == 200
     assert not [c for c in modules_store.tdsFilings[key]["challans"] if c.get("monthlyId") == ch["_id"]]
+
+
+def test_receipt_details_and_bank_receipt(client, as_role, slips):
+    fin = as_role("FINANCE")
+    # Mode of payment and bank reference are kept; the CIN is BSR + date of deposit (DDMMYY) + serial no.
+    ch = client.post("/api/payroll/challans", headers=fin, json=challan(paymentMode="RTGS/NEFT", bankReference="2064445220")).json()["challan"]
+    assert ch["paymentMode"] == "RTGS/NEFT" and ch["bankReference"] == "2064445220" and ch["cin"] == "639000905052417268"
+    assert ch["receipt"] is None
+    d = client.get(f"/api/payroll/challans/{ch['_id']}", headers=fin).json()
+    assert "tan" in d["deductor"] and "name" in d["deductor"]
+    bad = client.post("/api/payroll/challans", headers=fin, json=challan(challanSerialNo="1", paymentMode="Cash"))
+    assert bad.status_code == 400 and "Mode of payment" in bad.json()["error"]
+
+    # Attach the bank's receipt: only PDF / JPG / PNG, only the payroll maker; everyone who sees challans can download it
+    url = f"/api/payroll/challans/{ch['_id']}/receipt"
+    assert client.post(url, headers=fin, files={"file": ("receipt.exe", b"MZ", "application/octet-stream")}).status_code == 400
+    assert client.post(url, headers=as_role("AUDITORS"), files={"file": ("r.pdf", b"%PDF-1.4", "application/pdf")}).status_code == 403
+    res = client.post(url, headers=fin, files={"file": ("Challan 17268.pdf", b"%PDF-1.4 test", "application/pdf")})
+    assert res.status_code == 200, res.text
+    r = res.json()["challan"]["receipt"]
+    assert r["fileName"] == "Challan 17268.pdf" and "storedFileName" not in r
+    got = client.get(url, headers=as_role("AUDITORS"))
+    assert got.status_code == 200 and got.content == b"%PDF-1.4 test"
+    assert client.delete(url, headers=fin).json()["challan"]["receipt"] is None
+    assert client.get(url, headers=fin).status_code == 404

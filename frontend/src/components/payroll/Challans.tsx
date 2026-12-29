@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
-import { ChevronsLeft, ChevronLeft, ChevronRight, ChevronsRight, FileSpreadsheet, Folder, FolderOpen, Pencil, Plus, ReceiptIndianRupee, Trash2 } from 'lucide-react';
+import { ChevronsLeft, ChevronLeft, ChevronRight, ChevronsRight, Download, FileSpreadsheet, FileText, Folder, FolderOpen, Paperclip, Pencil, Plus, ReceiptIndianRupee, Trash2, X } from 'lucide-react';
 import {
   ChallanDetail, ChallanInput, ChallanMonth, ChallanRow, ChallanStatus, ChallanView, MonthlyChallan, payrollService,
 } from '../../services/payrollService';
 import { errMsg, fmtMoney, MsgState, okMsg } from '../common/ui';
 import { officeToday } from '../../utils/officeDate';
+import { challanReceiptPdf } from '../../utils/challanReceiptPdf';
 import { Btn, DataTable, Dialog, Empty, field, Message, monthName, Note, Panel, Person, Pill, SearchBox, Segmented, StatRow, useAsk } from './ui';
 
 const STATUS: Record<ChallanStatus, [string, 'green' | 'amber' | 'red' | 'grey' | 'blue']> = {
@@ -16,6 +17,8 @@ const rs = (n: number) => `Rs ${fmtMoney(n)}`;
 const short = (m: string) => new Date(`${m}-01T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
 const fmtDay = (d?: string | null) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
 const monthEnd = (m: string) => { const [y, mo] = m.split('-').map(Number); const d = new Date(Date.UTC(y, mo, 0)); return d.toISOString().slice(0, 10); };
+// Default deduction date: the month's last day, or today while that month is still running (no future dates)
+const defaultDeduction = (m: string) => { const end = monthEnd(m); const today = officeToday(); return end > today ? today : end; };
 const currentFy = () => {
   const [y, m] = officeToday().split('-').map(Number);
   const start = m >= 4 ? y : y - 1;
@@ -56,7 +59,8 @@ export const ChallansPanel: React.FC = () => {
   const openForm = (edit: MonthlyChallan | null) => {
     setFormError(null);
     if (edit) {
-      const f = Object.fromEntries(Object.entries(edit).map(([k, v]) => [k, v == null ? '' : String(v)])) as unknown as ChallanInput;
+      const f = Object.fromEntries(Object.entries(edit).filter(([, v]) => typeof v !== 'object' || v === null).map(([k, v]) => [k, v == null ? '' : String(v)])) as unknown as ChallanInput;
+      if (!f.paymentMode) f.paymentMode = 'Net Banking';
       setForm({ edit, f: { ...f, totalAmount: String(edit.totalAmount) }, totalTouched: true });
       return;
     }
@@ -70,7 +74,8 @@ export const ChallansPanel: React.FC = () => {
       f: {
         month: month.month, challanSerialNo: '', totalAmount: left ? String(left) : '', voucherDate: '', bsrCode: '', bankName: '',
         tds: left ? String(left) : '', surcharge: '', educationCess: '', interest: '', others: '', chequeDdNumber: '',
-        paymentDate: '', deductionDate: monthEnd(month.month), ackNumber: '', minorHead: '200', lateFee: '',
+        paymentDate: '', deductionDate: defaultDeduction(month.month), ackNumber: '', minorHead: '200', lateFee: '',
+        paymentMode: 'Net Banking', bankReference: '',
       },
     });
   };
@@ -78,7 +83,7 @@ export const ChallansPanel: React.FC = () => {
   const set = (k: keyof ChallanInput) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm((s) => {
     if (!s) return s;
     const f = { ...s.f, [k]: e.target.value };
-    if (k === 'month' && !s.edit) f.deductionDate = monthEnd(e.target.value);
+    if (k === 'month' && !s.edit) f.deductionDate = defaultDeduction(e.target.value);
     const touched = s.totalTouched || k === 'totalAmount';
     if (!touched) f.totalAmount = partsTotal(f) ? String(partsTotal(f)) : '';
     return { ...s, f, totalTouched: touched };
@@ -197,7 +202,13 @@ export const ChallansPanel: React.FC = () => {
             <Btn type="submit" form="challan-form" tone="primary" disabled={busy}>{busy ? 'Saving…' : 'Save challan'}</Btn>
           </>}
         >
-          <form id="challan-form" onSubmit={save} className="space-y-4">
+          <form id="challan-form" onSubmit={save} className="space-y-4"
+            onInvalidCapture={(e) => {
+              // The browser blocks the save with only a small bubble on the field: say which field, at the top of the form
+              const el = e.target as HTMLInputElement;
+              const label = (el.closest('label')?.querySelector('span')?.textContent || el.closest('label')?.textContent || 'A field').replace('*', '').trim();
+              setFormError({ ok: false, text: [`${label}: ${el.validationMessage}`] });
+            }}>
             <Message msg={formError} />
             <div className="grid gap-x-10 gap-y-3 md:grid-cols-2">
               <div className="space-y-3">
@@ -216,6 +227,11 @@ export const ChallansPanel: React.FC = () => {
                 <Row label="Others"><input type="number" min="0" step="0.01" className={field} value={form.f.others} onChange={set('others')} /></Row>
                 <Row label="Payment Date *"><input type="date" className={field} max={officeToday()} value={form.f.paymentDate} onChange={set('paymentDate')} required /></Row>
                 <Row label="Ack No"><input className={field} value={form.f.ackNumber} onChange={set('ackNumber')} placeholder="Optional" /></Row>
+                <Row label="Mode of Payment *">
+                  <select className={field} value={form.f.paymentMode} onChange={set('paymentMode')}>
+                    {(view?.paymentModes || ['Net Banking']).map((m) => <option key={m} value={m}>{m}</option>)}
+                  </select>
+                </Row>
               </div>
               <div className="space-y-3">
                 <Row label="Challan Serial No *"><input className={field} inputMode="numeric" maxLength={5} value={form.f.challanSerialNo} onChange={set('challanSerialNo')} required /></Row>
@@ -231,6 +247,7 @@ export const ChallansPanel: React.FC = () => {
                   </select>
                 </Row>
                 <Row label="Late Pay Fee"><input type="number" min="0" step="0.01" className={field} value={form.f.lateFee} onChange={set('lateFee')} placeholder="Optional" /></Row>
+                <Row label="Bank Reference No"><input className={field} maxLength={30} value={form.f.bankReference} onChange={set('bankReference')} placeholder="Optional" /></Row>
               </div>
             </div>
             {!form.edit && <p className="text-xs text-slate-500">Everyone in the month's payroll with tax that is not on another challan yet is allocated to this challan. You can change that after saving.</p>}
@@ -297,6 +314,30 @@ const ChallanDetailView: React.FC<{ d: ChallanDetail; onChange: (d: ChallanDetai
     }
   };
 
+  const attachReceipt = async (file: File) => {
+    if (file.size > 5 * 1024 * 1024) { setMsg({ ok: false, text: ['The receipt must be 5 MB or smaller.'] }); return; }
+    setBusy(true);
+    try {
+      onChange(await payrollService.attachChallanReceipt(c._id, file));
+      setMsg(okMsg(`Bank receipt attached to challan ${c.challanSerialNo}.`));
+    } catch (err) {
+      setMsg(errMsg(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const removeReceipt = async () => {
+    setBusy(true);
+    try {
+      onChange(await payrollService.removeChallanReceipt(c._id));
+      setMsg(okMsg('Bank receipt removed.'));
+    } catch (err) {
+      setMsg(errMsg(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const exportExcel = () => {
     const wb = XLSX.utils.book_new();
     const info: (string | number)[][] = [
@@ -304,6 +345,7 @@ const ChallanDetailView: React.FC<{ d: ChallanDetail; onChange: (d: ChallanDetai
       ['Bank Name', c.bankName], ['TDS', c.tds], ['Surcharge', c.surcharge], ['Education Cess', c.educationCess], ['Interest', c.interest],
       ['Others', c.others], ['Cheque/DD No', c.chequeDdNumber || ''], ['Payment Date', c.paymentDate], ['Deduction Date', c.deductionDate],
       ['Ack No', c.ackNumber || ''], ['Payroll', monthName(c.month)], ['Minor Head Code', c.minorHeadLabel], ['Late Pay Fee', c.lateFee],
+      ['Mode of Payment', c.paymentMode], ['Bank Reference No', c.bankReference || ''], ['CIN', c.cin],
       ['Due Date', c.dueDate], ['Days late', c.lateByDays],
     ];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Field', 'Value'], ...info]), 'Challan');
@@ -323,6 +365,7 @@ const ChallanDetailView: React.FC<{ d: ChallanDetail; onChange: (d: ChallanDetai
     ['Others', rs(c.others)], ['Cheque/DD No', c.chequeDdNumber || ''], ['Payment Date', fmtDay(c.paymentDate)],
     ['Deduction Date', fmtDay(c.deductionDate)], ['Ack No', c.ackNumber || ''], ['Payroll', short(c.month)],
     ['Minor Head Code', c.minorHeadLabel], ['Late Pay Fee', c.lateFee ? rs(c.lateFee) : ''],
+    ['Mode of Payment', c.paymentMode], ['Bank Reference No', c.bankReference || ''], ['CIN', c.cin],
     ['Due Date', <>{fmtDay(c.dueDate)}{c.lateByDays > 0 && <span className="text-amber-700"> · paid {c.lateByDays} day(s) late</span>}</>],
   ];
   const diff = Math.round((c.challanTax - c.allocatedTax) * 100) / 100;
@@ -342,6 +385,24 @@ const ChallanDetailView: React.FC<{ d: ChallanDetail; onChange: (d: ChallanDetai
           {d.canEdit && <Btn small tone="secondary" icon={Pencil} onClick={onEdit}>Edit</Btn>}
           {d.canEdit && <Btn small tone="secondary" icon={Trash2} onClick={onDelete}>Delete</Btn>}
           <Btn small tone="secondary" icon={FileSpreadsheet} onClick={exportExcel}>Export to excel</Btn>
+          <Btn small tone="secondary" icon={FileText} onClick={() => challanReceiptPdf(d).save(`TDS_Challan_${c.challanSerialNo}_${c.month}.pdf`)}>Challan summary (PDF)</Btn>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-2 px-4 py-2.5 border-t border-slate-200 text-xs text-slate-600">
+          <Paperclip className="w-3.5 h-3.5 text-slate-500" aria-hidden="true" />
+          {c.receipt ? (
+            <>
+              <span>Bank receipt: <span className="font-medium text-slate-800">{c.receipt.fileName}</span> · attached by {c.receipt.uploadedBy} on {fmtDay(c.receipt.uploadedAt.slice(0, 10))}</span>
+              <Btn small tone="secondary" icon={Download} onClick={() => payrollService.downloadChallanReceipt(c._id, c.receipt!.fileName).catch((e) => setMsg(errMsg(e)))}>Download</Btn>
+              {d.canEdit && <Btn small tone="secondary" icon={X} disabled={busy} onClick={removeReceipt}>Remove</Btn>}
+            </>
+          ) : <span>No bank receipt attached yet.</span>}
+          {d.canEdit && (
+            <label className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-slate-300 bg-white font-medium text-slate-700 ${busy ? 'opacity-60' : 'cursor-pointer hover:bg-slate-50'}`}>
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" /> {c.receipt ? 'Replace' : 'Attach bank receipt'}
+              <input type="file" accept=".pdf,.jpg,.jpeg,.png" className="sr-only" disabled={busy}
+                onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) attachReceipt(f); }} />
+            </label>
+          )}
         </div>
       </div>
 

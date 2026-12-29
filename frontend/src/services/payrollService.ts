@@ -272,6 +272,8 @@ export interface MonthlyChallan {
   _id: string; month: string; fy: string; quarter: string; dueDate: string; lateByDays: number;
   challanSerialNo: string; bsrCode: string; bankName: string; voucherDate: string; paymentDate: string; deductionDate: string;
   minorHead: string; minorHeadLabel: string; chequeDdNumber: string | null; ackNumber: string | null;
+  paymentMode: string; bankReference: string | null; cin: string;
+  receipt: { fileName: string; size: number; uploadedAt: string; uploadedBy: string } | null;
   tds: number; surcharge: number; educationCess: number; interest: number; others: number; lateFee: number; totalAmount: number;
   allocated: string[]; allocatedCount: number; allocatedTax: number; challanTax: number; inForm24Q?: boolean;
   recordedBy?: string; recordedAt?: string; updatedBy?: string; updatedAt?: string;
@@ -291,7 +293,7 @@ export interface ChallanView {
   fy: string; quarter: string; month: string; years: string[];
   quarters: { id: string; label: string; months: string[] }[];
   tree: ChallanTreeMonth[];
-  months: ChallanMonth[]; employees: ChallanEmployee[]; canEdit: boolean; minorHeads: { id: string; label: string }[];
+  months: ChallanMonth[]; employees: ChallanEmployee[]; canEdit: boolean; minorHeads: { id: string; label: string }[]; paymentModes: string[];
   totals: {
     tdsDeducted: number; tdsDeposited: number; challanTax: number; surcharge: number; educationCess: number; interest: number; others: number;
     lateFee: number; totalPaid: number; challans: number; pendingMonths: number; pending: number;
@@ -301,11 +303,15 @@ export interface ChallanRow {
   key: string; employeeId: string; employeeName: string; employeeCode: string; panNumber: string; type: string; tds: number; taxable: number;
   allocatedTo: { _id: string; challanSerialNo: string } | null;
 }
-export interface ChallanDetail { challan: MonthlyChallan; rows: ChallanRow[]; canEdit: boolean }
+export interface ChallanDetail {
+  challan: MonthlyChallan; rows: ChallanRow[]; canEdit: boolean;
+  deductor: { name: string; address: string; pan: string; tan: string; logoUrl: string };
+}
 export interface ChallanInput {
   month: string; challanSerialNo: string; totalAmount: string; voucherDate: string; bsrCode: string; bankName: string;
   tds: string; surcharge: string; educationCess: string; interest: string; others: string; chequeDdNumber: string;
   paymentDate: string; deductionDate: string; ackNumber: string; minorHead: string; lateFee: string;
+  paymentMode: string; bankReference: string;
 }
 
 export const payrollService = {
@@ -348,6 +354,13 @@ export const payrollService = {
   recordMonthlyChallan: (data: ChallanInput) => send<ChallanDetail>('/payroll/challans', 'POST', data),
   editMonthlyChallan: (id: string, data: ChallanInput) => send<ChallanDetail>(`/payroll/challans/${id}`, 'PUT', data),
   deleteMonthlyChallan: (id: string) => send(`/payroll/challans/${id}`, 'DELETE'),
+  attachChallanReceipt: (id: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return api.upload<ChallanDetail>(`/payroll/challans/${id}/receipt`, fd);
+  },
+  downloadChallanReceipt: (id: string, name: string) => downloadFile(`/payroll/challans/${id}/receipt`, name),
+  removeChallanReceipt: (id: string) => send<ChallanDetail>(`/payroll/challans/${id}/receipt`, 'DELETE'),
   allocateChallan: (id: string, keys: string[], on: boolean) => send<ChallanDetail>(`/payroll/challans/${id}/${on ? 'allocate' : 'unallocate'}`, 'POST', { keys }),
 
   salaryControls: () => request<{ controls: SalaryControl[] }>('/payroll/salary-controls'),
