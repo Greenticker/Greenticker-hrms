@@ -19,6 +19,7 @@ import { EmployeeFormModal } from '../components/EmployeeFormModal';
 import { EmployeeFormValues } from '../components/EmployeeFormFields';
 import { DistributionBadges } from '../components/recruitment/DistributionBadges';
 import { JdStudio } from '../components/recruitment/JdStudio';
+import { JobPortalsPanel } from '../components/recruitment/JobPortalsPanel';
 import { JobRanking } from '../components/ai/JobRanking';
 import { AiExplain } from '../components/ai/AiExplain';
 import { aiService } from '../services/aiService';
@@ -342,6 +343,7 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
   const [reviewing, setReviewing] = useState<{ req: Requisition; decision: 'APPROVED' | 'REJECTED' } | null>(null);
   const [reviewComment, setReviewComment] = useState('');
   const [publishing, setPublishing] = useState<Requisition | null>(null);
+  const [portalJob, setPortalJob] = useState<JobOpening | null>(null);
   const [channels, setChannels] = useState<string[]>(['CAREERS_PAGE']);
 
   // Candidate add / edit / duplicate
@@ -1103,6 +1105,11 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
                       <Globe className="w-3.5 h-3.5" /> Publish job
                     </button>
                   )}
+                  {linkedJob && canSeePipeline && (
+                    <button onClick={() => setPortalJob(linkedJob)} className={actionBtn('bg-white border border-slate-200 text-slate-700 hover:bg-slate-50')}>
+                      <Globe className="w-3.5 h-3.5" /> Job portals
+                    </button>
+                  )}
                   {isRecruiter && linkedJob && linkedJob.status === 'OPEN' && (
                     <button onClick={() => handleCloseJob(linkedJob)} className={actionBtn('bg-white border border-rose-200 text-rose-700 hover:bg-rose-50')}>
                       <Lock className="w-3.5 h-3.5" /> Close job
@@ -1430,6 +1437,9 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
         </Modal>
       )}
 
+      {portalJob && (
+        <JobPortalsPanel jobId={portalJob._id} jobTitle={portalJob.title} canPublish={isRecruiter} onClose={() => setPortalJob(null)} />
+      )}
       {publishing && (
         <Modal title="Publish job" subtitle={publishing.title} onClose={closeAll}>
           <form onSubmit={submitPublish} className="space-y-3 text-xs">

@@ -40,10 +40,12 @@ export const PoliciesPage: React.FC<{ gateMode?: boolean; onAcknowledged?: () =>
   useEffect(() => { aiService.available().then(setAiOn).catch(() => setAiOn(false)); }, []);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const seesReviews = READ_ALL.includes(role);
+  const [pendingAck, setPendingAck] = useState(0);
   const [reviews, setReviews] = useState<{ reviews: any[]; dueSoon: number; overdue: number } | null>(null);
 
   const load = () => {
     api.get<any>(`/policies?status=${status}`).then(setData).catch((e) => setMsg(errMsg(e)));
+    api.get<{ pending: number }>('/policies/pending-count').then((r) => setPendingAck(r.pending || 0)).catch(() => undefined);
     if (seesReviews) api.get<any>('/policies/reviews').then(setReviews).catch(() => setReviews(null));
   };
   useEffect(() => { load(); }, [status]);
@@ -89,6 +91,11 @@ export const PoliciesPage: React.FC<{ gateMode?: boolean; onAcknowledged?: () =>
         </div>
       </PageHeader>
       <Msg msg={msg} />
+      {pendingAck > 0 && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900" role="status">
+          <b>You have {pendingAck} mandatory {pendingAck === 1 ? 'policy' : 'policies'} to acknowledge.</b> Open each one marked pending below, read it and click I acknowledge.
+        </div>
+      )}
       {seesReviews && reviews && (
         <div className={`rounded-xl border px-4 py-3 text-xs flex flex-wrap items-center gap-3 ${reviews.overdue ? 'bg-rose-50 border-rose-200 text-rose-900' : reviews.dueSoon ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-slate-50 border-slate-200 text-slate-700'}`}>
           <span className="flex-1 min-w-64">

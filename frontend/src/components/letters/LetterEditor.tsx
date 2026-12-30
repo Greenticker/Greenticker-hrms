@@ -71,6 +71,14 @@ function toEditor(html: string): string {
   return box.innerHTML.replace(/\{\{\s*([a-z0-9_]+)\s*\}\}/gi, (_, t) => chip(t.toLowerCase()));
 }
 
+/** A merged letter, safe to show read-only (anything that could run code removed). */
+export function safeLetterHtml(html: string): string {
+  const box = document.createElement('div');
+  box.innerHTML = html || '';
+  clean(box, false);
+  return box.innerHTML;
+}
+
 /** What the editor shows -> stored HTML. */
 function fromEditor(el: HTMLElement): string {
   const box = el.cloneNode(true) as HTMLElement;

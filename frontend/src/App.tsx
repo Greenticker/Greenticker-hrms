@@ -44,6 +44,7 @@ import { ReportsPage } from './pages/ReportsPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { AiInsightsPage } from './pages/AiInsightsPage';
 import { AutopilotPage } from './pages/AutopilotPage';
+import { MyLettersPage } from './pages/MyLettersPage';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { AssetsPage } from './pages/AssetsPage';
 import { InsurancePage } from './pages/InsurancePage';
@@ -99,6 +100,7 @@ const SECTION_TITLES: Record<string, string> = {
   analytics: 'Workforce Analytics & Insights',
   ai_insights: 'AI Insights',
   autopilot: 'Autopilot',
+  my_letters: 'My Letters',
   audit_logs: 'Security & Audit Logs',
   insurance: 'Insurance & Benefits',
   profile: 'My Profile',
@@ -137,6 +139,7 @@ const SIMPLE_PAGES: Record<string, React.ComponentType> = {
   analytics: AnalyticsPage,
   ai_insights: AiInsightsPage,
   autopilot: AutopilotPage,
+  my_letters: MyLettersPage,
   insurance: InsurancePage,
   workflow: WorkflowPage,
   challans: ChallanPage,

@@ -510,6 +510,10 @@ const LeaveSettingsPanel: React.FC<{
   const [editing, setEditing] = useState<Partial<LeaveType> | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [adjust, setAdjust] = useState({ employeeId: '', leaveType: 'CL', days: '', reason: '' });
+  const [adjustments, setAdjustments] = useState<Awaited<ReturnType<typeof leaveService.adjustments>>['adjustments']>([]);
+  const loadAdjustments = () => { if (canEdit) leaveService.adjustments().then((r) => setAdjustments(r.adjustments)).catch(() => undefined); };
+  useEffect(loadAdjustments, [canEdit]);
+  const empName = (id: string) => { const e = employees.find((x) => x._id === id); return e ? `${e.firstName} ${e.lastName} (${e.employeeCode})` : id; };
   const [yearEnd, setYearEnd] = useState<{ rows: YearEndRow[]; totals: Record<string, number>; dryRun: boolean } | null>(null);
   const [payoutMonth, setPayoutMonth] = useState(officeMonth());
   const [sla, setSla] = useState(String(settings?.slaDays ?? 3));
@@ -607,6 +611,7 @@ const LeaveSettingsPanel: React.FC<{
                   await leaveService.adjust(adjust.employeeId, { leaveType: adjust.leaveType, days: Number(adjust.days), reason: adjust.reason });
                   flash('Balance adjusted.');
                   setAdjust({ employeeId: '', leaveType: adjust.leaveType, days: '', reason: '' });
+                  loadAdjustments();
                 } catch (err: any) {
                   flash(err.message, false);
                 }
@@ -615,6 +620,19 @@ const LeaveSettingsPanel: React.FC<{
             >
               Save adjustment
             </button>
+            {adjustments.length > 0 && (
+              <div className="pt-2 border-t border-slate-100">
+                <h4 className="font-semibold text-slate-700 mb-1">Recent adjustments</h4>
+                <ul className="divide-y divide-slate-100 max-h-56 overflow-y-auto">
+                  {adjustments.slice(0, 25).map((a) => (
+                    <li key={a._id} className="py-1.5">
+                      <span className="font-semibold">{empName(a.employeeId)}</span> · {a.leaveType} <span className={a.days < 0 ? 'text-rose-700' : 'text-emerald-700'}>{a.days > 0 ? '+' : ''}{a.days}</span>
+                      <div className="text-slate-500">{a.reason} · by {a.by} on {a.at.slice(0, 10)}</div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
 
           <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3">

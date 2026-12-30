@@ -123,6 +123,9 @@ export const leaveService = {
   getDelegate: () => request<{ delegate: { delegateId: string; delegateName: string; from: string; until: string } | null }>('/leave/delegate'),
   setDelegate: (data: { delegateId?: string; from?: string; until?: string }) => post<{ delegate: unknown }>('/leave/delegate', data, 'PUT'),
 
+  adjustments: (employeeId?: string) =>
+    request<{ adjustments: { _id: string; employeeId: string; leaveType: string; days: number; reason: string; by: string; at: string }[] }>(
+      `/leave/adjustments${employeeId ? `?employeeId=${encodeURIComponent(employeeId)}` : ''}`),
   adjust: (employeeId: string, data: { leaveType: string; days: number; reason: string }) =>
     post<{ balances: BalanceRow[] }>(`/leave/balance/${employeeId}/adjust`, data),
   yearEnd: (data: { dryRun: boolean; payoutMonth?: string }) =>

@@ -42,6 +42,7 @@ export const autopilotService = {
   letters: (status: string) => api.get<{ letters: Letter[] }>(`/automation/letters?status=${status}`),
   saveLetter: (id: string, body: { subject?: string; content?: string }) => api.put<{ letter: Letter }>(`/automation/letters/${id}`, body),
   letterAction: (id: string, action: 'issue' | 'discard') => api.post<{ letter: Letter }>(`/automation/letters/${id}/${action}`, {}),
+  myLetters: () => api.get<{ letters: Letter[] }>('/letters/mine'),
   dataQuality: () => api.get<DataQuality>('/automation/data-quality'),
   missedPunches: () => api.get<{ days: MissedPunch[] }>('/attendance/missed-punches'),
   teamOverlap: (start: string, end: string) => api.get<TeamOverlap>(`/leave/team-overlap?start=${start}&end=${end}`),

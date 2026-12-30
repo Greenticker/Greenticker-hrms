@@ -1,0 +1,8 @@
+node_modules/
+.env
+.auth/
+reports/
+test-results/
+playwright-report/
+*.log
+.qa-data/

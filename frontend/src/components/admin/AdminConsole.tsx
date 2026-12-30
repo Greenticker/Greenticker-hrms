@@ -3,6 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { employeeService } from '../../services/employeeService';
 import { Employee } from '../../types/employee';
+import { JobPortalsAdmin } from '../recruitment/JobPortalsAdmin';
 import {
   Badge, BAD, btn, card, downloadApiFile, errMsg, fmtDate, GOOD, inputCls, Modal, Msg, MsgState, okMsg, PRIMARY, SECONDARY, Table, Tabs,
 } from '../common/ui';
@@ -51,6 +52,7 @@ export const AdminConsole: React.FC<{ initial?: AdminTab; companySetup?: React.R
       )}
       {tab === 'workflows' && settings && <Workflows s={settings.workflows} canEdit={isOwner} save={(b) => saveSection('workflows', b)} />}
       {tab === 'integrations' && settings && <Integrations s={settings.integrations} canEdit={isOwner} save={(b) => saveSection('integrations', b)} setMsg={setMsg} />}
+      {tab === 'integrations' && <JobPortalsAdmin />}
       {tab === 'conflicts' && <Conflicts setMsg={setMsg} />}
       {tab === 'backup' && <Backup setMsg={setMsg} />}
     </div>

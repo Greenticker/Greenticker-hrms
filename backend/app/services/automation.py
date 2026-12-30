@@ -949,7 +949,7 @@ async def issue_letter(letter: dict, user: dict) -> dict:
                    "emailStatus": "SENT" if result and (result.get("delivered") or result.get("simulated")) else "NOT_SENT"})
     u = user_of_employee(emp.get("_id"))
     if u:
-        notify_user(u["_id"], f"Your {letter['kindLabel'].lower()} has been issued", "It has been emailed to you.", "LETTER")
+        notify_user(u["_id"], f"Your {letter['kindLabel'].lower()} has been issued", "It has been emailed to you, and you can open it any time under My Letters.", "LETTER")
     audit(user, "LETTER_ISSUED", "CORE_HR", "Letter", letter["_id"], {"kind": letter["kind"], "employeeCode": letter.get("employeeCode"), "sentTo": letter["sentTo"]})
     return letter
 

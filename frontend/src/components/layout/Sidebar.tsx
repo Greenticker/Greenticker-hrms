@@ -156,6 +156,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
             icon: FolderOpen,
             roles: ALL_ENTERPRISE_ROLES,
           },
+          { id: 'my_letters', label: 'My Letters', icon: ScrollText, roles: ALL_ENTERPRISE_ROLES },
           { id: 'holidays', label: 'Public Holidays', icon: CalendarHeart, roles: ALL_ENTERPRISE_ROLES },
           { id: 'announcements', label: 'Announcements', icon: Megaphone, roles: ALL_ENTERPRISE_ROLES },
         ],
