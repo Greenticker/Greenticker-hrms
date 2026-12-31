@@ -20,3 +20,6 @@ uploads/
 data/
 backend/data/
 *.json.tmp
+
+# Local env copies (may hold secrets)
+backend/env (1)
