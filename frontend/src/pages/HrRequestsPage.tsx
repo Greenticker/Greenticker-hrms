@@ -5,7 +5,7 @@ import { isReadOnlyRole, moduleRoles } from '../utils/access';
 import {
   Badge, btn, card, errMsg, fmtDate, GOOD, inputCls, Modal, Msg, MsgState, okMsg, openApiFile, PageHeader, PRIMARY, SECONDARY, Table, Tabs,
 } from '../components/common/ui';
-import { Lock, Plus, Sparkles } from 'lucide-react';
+import { Lock, MonitorCog, Plus, Sparkles } from 'lucide-react';
 import { aiService, TicketAssist, TicketTriage } from '../services/aiService';
 import { useStickyState } from '../utils/useStickyState';
 
@@ -15,6 +15,10 @@ const CATEGORIES: [string, string][] = [
   ['IT', 'IT support'], ['ADMIN', 'Admin / facilities'], ['ACCESS', 'Access & logins'],
   ['POSH', 'POSH complaint (confidential)'], ['GRIEVANCE', 'Grievance (confidential)'],
 ];
+const SYSTEM_CATEGORY: [string, string] = ['SYSTEM', 'System issue (to Admin)'];
+/** Who may report a problem with the HRMS itself to the Admin (matches SYSTEM_REPORTERS in the backend). */
+const SYSTEM_REPORTERS = ['ADMIN_1', 'ADMIN_2', 'HR', 'FINANCE'];
+const teamName = (queue: string) => (queue === 'SYSTEM' ? 'Admin (system)' : queue.replace('_', '/'));
 
 type Tab = 'mine' | 'queue' | 'all' | 'settings';
 
@@ -27,6 +31,8 @@ export const HrRequestsPage: React.FC = () => {
     if (role === 'ADMIN') t.push({ id: 'settings', label: 'SLA & ICC' });
     return t;
   }, [role]);
+  const canReportSystem = SYSTEM_REPORTERS.includes(role);
+  const categories = canReportSystem ? [...CATEGORIES, SYSTEM_CATEGORY] : CATEGORIES;
   const [savedTab, setTab] = useStickyState<Tab>('helpdesk.tab', 'mine');
   const tab = tabs.some((t) => t.id === savedTab) ? savedTab : 'mine';
   const [rows, setRows] = useState<any[]>([]);
@@ -62,6 +68,12 @@ export const HrRequestsPage: React.FC = () => {
   return (
     <div className="space-y-5">
       <PageHeader title="Help desk" subtitle="Tickets go to the right team automatically. POSH and grievance tickets are seen only by the Internal Complaints Committee.">
+        {canReportSystem && (
+          <button className={btn(SECONDARY)} title="Raise a ticket to the Admin about a problem with the HRMS: an error, a page not working, wrong access or data"
+            onClick={() => { setTriage(null); setForm({ category: 'SYSTEM', subject: '', description: '', priority: 'MEDIUM', file: null }); }}>
+            <MonitorCog className="w-3 h-3 inline -mt-0.5 mr-1" aria-hidden="true" />Report a system issue to Admin
+          </button>
+        )}
         {!isReadOnlyRole(role) && <button className={btn(PRIMARY)} onClick={() => { setTriage(null); setForm({ category: 'HR', subject: '', description: '', priority: 'MEDIUM', file: null }); }}><Plus className="w-3 h-3 inline" /> Raise ticket</button>}
       </PageHeader>
       <Tabs tabs={tabs} value={tab} onChange={(t) => { setTab(t); setMsg(null); }} />
@@ -71,7 +83,7 @@ export const HrRequestsPage: React.FC = () => {
           <Table rows={rows} empty="No tickets." cols={[
             { key: 'ticketNumber', label: 'Ticket', render: (t) => <button className="underline decoration-dotted" onClick={() => api.get<any>(`/helpdesk/tickets/${t._id}`).then((r) => setOpen(r.ticket)).catch((e) => setMsg(errMsg(e)))}>{t.ticketNumber}</button> },
             { key: 'subject', label: 'Subject', render: (t) => <>{t.confidential && <Lock className="w-3 h-3 inline mr-1 text-rose-600" />}{t.subject}</> },
-            { key: 'category', label: 'Category' }, { key: 'queue', label: 'Team', render: (t) => t.queue.replace('_', '/') },
+            { key: 'category', label: 'Category' }, { key: 'queue', label: 'Team', render: (t) => teamName(t.queue) },
             { key: 'employeeName', label: 'Raised by' }, { key: 'priority', label: 'Priority' },
             { key: 'dueAt', label: 'Due', render: (t) => <>{fmtDate(t.dueAt)}{t.slaBreached && <div className="text-rose-600 font-semibold">SLA breached · L{t.escalationLevel}</div>}</> },
             { key: 'status', label: 'Status', render: (t) => <Badge s={t.status} /> },
@@ -79,9 +91,9 @@ export const HrRequestsPage: React.FC = () => {
         </div>
       )}
       {form && (
-        <Modal title="Raise a ticket" onClose={() => setForm(null)}>
+        <Modal title={form.category === 'SYSTEM' ? 'Report a system issue to Admin' : 'Raise a ticket'} onClose={() => setForm(null)}>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <label>Category<select className={inputCls} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>{CATEGORIES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+            <label>Category<select className={inputCls} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>{categories.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
             <label>Priority<select className={inputCls} value={form.priority} onChange={(e) => setForm({ ...form, priority: e.target.value })}><option>HIGH</option><option>MEDIUM</option><option>LOW</option></select></label>
             <label className="col-span-2">Subject<input className={inputCls} value={form.subject} onChange={(e) => setForm({ ...form, subject: e.target.value })} /></label>
             <label className="col-span-2">Description<textarea rows={5} className={inputCls} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></label>
@@ -92,15 +104,16 @@ export const HrRequestsPage: React.FC = () => {
               </button>
               {triage && (triage.category !== form.category || triage.priority !== form.priority) && (
                 <span className="text-slate-700">
-                  Suggested: <b>{(CATEGORIES.find(([k]) => k === triage.category) || [triage.category, triage.category])[1]}</b>, <b>{triage.priority}</b> priority. {triage.reason}{' '}
+                  Suggested: <b>{(categories.find(([k]) => k === triage.category) || [triage.category, triage.category])[1]}</b>, <b>{triage.priority}</b> priority. {triage.reason}{' '}
                   <button type="button" className="underline text-indigo-700 cursor-pointer" onClick={() => setForm({ ...form, category: triage.category, priority: triage.priority })}>Use this</button>
                 </span>
               )}
               {triage && triage.category === form.category && triage.priority === form.priority && <span className="text-emerald-700">Category and priority look right.</span>}
             </div>
           </div>
+          {form.category === 'SYSTEM' && <p className="text-xs text-slate-600">Goes straight to the Admin. Say what you were doing, which page, and the exact error message; attach a screenshot if you can.</p>}
           {['POSH', 'GRIEVANCE'].includes(form.category) && <p className="text-xs text-rose-700">This ticket will be visible only to the Internal Complaints Committee.</p>}
-          <div className="flex justify-end"><button className={btn(PRIMARY)} onClick={raise}>Submit</button></div>
+          <div className="flex justify-end"><button className={btn(PRIMARY)} onClick={raise}>{form.category === 'SYSTEM' ? 'Send to Admin' : 'Submit'}</button></div>
         </Modal>
       )}
       {open && <TicketView t={open} onChange={refresh} onClose={() => setOpen(null)} setMsg={setMsg} />}
@@ -124,7 +137,7 @@ const TicketView: React.FC<{ t: any; onChange: (t: any) => void; onClose: () => 
   };
   return (
     <Modal title={`${t.ticketNumber} — ${t.subject}`} onClose={onClose} wide>
-      <p className="text-xs text-slate-500">{t.category} → {t.queue.replace('_', '/')} team · {t.priority} · raised {fmtDate(t.createdAt)} by {t.employeeName} · <Badge s={t.status} />
+      <p className="text-xs text-slate-500">{t.category} → {teamName(t.queue)}{t.queue === 'SYSTEM' ? '' : ' team'} · {t.priority} · raised {fmtDate(t.createdAt)} by {t.employeeName} · <Badge s={t.status} />
         {t.assignedTo && ` · assigned to ${t.assignedTo}`}{t.rating ? ` · rated ${t.rating}/5` : ''}</p>
       <p className="text-xs whitespace-pre-wrap bg-slate-50 p-3 rounded-xl">{t.description}</p>
       {t.attachment && <button className="text-xs underline text-indigo-700" onClick={() => openApiFile(`/helpdesk/tickets/${t._id}/attachment`).catch((e) => setMsg(errMsg(e)))}>{t.attachment.fileName}</button>}

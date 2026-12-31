@@ -53,16 +53,16 @@ JOBS = [
      "description": "Checks open tickets every hour and escalates the ones past their response target (targets are set in Help Desk settings).",
      "fields": [], "defaults": {}},
     {"key": "payrollAutopilot", "group": "Payroll & compliance", "label": "Payroll autopilot",
-     "description": "On the chosen day: finalises the month's attendance (loss-of-pay days), pulls in approved claims, arrears and revisions, prepares the payroll for approval and runs the anomaly check. Finance still approves and pays.",
+     "description": "On the chosen day: finalises the previous month's attendance (loss-of-pay days), pulls in approved claims, arrears and revisions, prepares that month's payroll for approval and runs the anomaly check. Finance still approves and pays.",
      "fields": [{"key": "prepareDay", "label": "Prepare on day of month", "type": "number", "min": 1, "max": 28},
-                {"key": "monthOffset", "label": "Payroll for", "type": "select", "options": [["PREVIOUS", "Previous month"], ["CURRENT", "Current month"]]},
                 {"key": "finaliseAttendance", "label": "Finalise attendance first", "type": "bool"}],
-     "defaults": {"prepareDay": 1, "monthOffset": "PREVIOUS", "finaliseAttendance": True}},
+     "defaults": {"prepareDay": 1, "finaliseAttendance": True}},
     {"key": "compliance", "group": "Payroll & compliance", "label": "Compliance calendar reminders",
-     "description": "Reminds payroll before and on the due dates of TDS (challan 281), PF ECR, ESI, professional tax, LWF, Form 24Q and Form 16, and when they are overdue. After salaries are paid, it reminds to deposit the TDS.",
+     "description": "Reminds payroll before and on the due dates of TDS (challan 281), PF, ESI, professional tax, LWF, Form 24Q and Form 16, and when they are overdue. After salaries are paid, it reminds to deposit the TDS.",
      "fields": [{"key": "remindDaysBefore", "label": "Remind days before", "type": "number", "min": 1, "max": 15},
-                {"key": "ptDueDay", "label": "Professional tax due on day (of next month)", "type": "number", "min": 1, "max": 31}],
-     "defaults": {"remindDaysBefore": 3, "ptDueDay": 30}},
+                {"key": "statutoryDueDay", "label": "PF, ESI and PT due on day (of next month)", "type": "number", "min": 1, "max": 31},
+                {"key": "tdsDueDay", "label": "TDS payment due on day (of next month)", "type": "number", "min": 1, "max": 31}],
+     "defaults": {"remindDaysBefore": 3, "statutoryDueDay": 15, "tdsDueDay": 7}},
     {"key": "joinerAutopilot", "group": "Joiners & leavers", "label": "Onboarding on offer acceptance",
      "description": "When HR records an accepted offer: creates the employee and sends the onboarding invite, raises the laptop request and the email / accounts ticket for IT, creates the day-1 tasks for HR, IT and the manager, and sends a welcome email before the joining date.",
      "fields": [{"key": "autoCreateEmployee", "label": "Create the employee automatically", "type": "bool"},
@@ -117,11 +117,18 @@ def _box() -> dict:
     return modules_store.automation
 
 
+# Settings that are no longer on the cards (payroll is always prepared for the previous month;
+# PF, ESI and PT now share one due day)
+RETIRED_SETTINGS = {"payrollAutopilot": ("monthOffset",), "compliance": ("ptDueDay",)}
+
+
 def settings() -> dict:
     s = _box().setdefault("settings", {"_id": "settings"})
     for j in JOBS:
         cur = s.setdefault(j["key"], {})
         cur.setdefault("enabled", False)
+        for old in RETIRED_SETTINGS.get(j["key"], ()):
+            cur.pop(old, None)
         for k, v in j["defaults"].items():
             cur.setdefault(k, v)
     return s
@@ -516,7 +523,7 @@ async def job_payroll(run: Run, conf: dict) -> None:
     from app.routes.workflow import fake_request
     if run.today.day < int(conf["prepareDay"]):
         return
-    month = _prev_month(run.today.isoformat()[:7]) if conf.get("monthOffset") != "CURRENT" else run.today.isoformat()[:7]
+    month = _prev_month(run.today.isoformat()[:7])
     key = f"payroll|{month}"
     if sent(key):
         return
@@ -580,6 +587,8 @@ def compliance_items(today: Optional[date] = None) -> list:
     today = today or _today()
     conf = settings()["compliance"]
     marks = state()["compliance"]
+    statutory_day = int(conf.get("statutoryDueDay") or 15)
+    tds_day = int(conf.get("tdsDueDay") or 7)
     pf_on = bool(((payroll_settings().get("statutory") or {}).get("pf") or {}).get("enabled", True))
     items = []
 
@@ -600,23 +609,25 @@ def compliance_items(today: Optional[date] = None) -> list:
         slips = [p for p in modules_store.payslips.values() if p.get("month") == m and p.get("status") in ("APPROVED", "PAID")]
         label = _month_label(m)
         row = tds._month_row(m)
+        nxt = _next_month(m)
+        # March's TDS is due by 30 April by law; other months on the day set on the card
+        tds_due = date.fromisoformat(row["dueDate"]) if m[5:7] == "03" else _day_of(nxt, tds_day)
         if row["status"] not in ("NO_PAYROLL", "NO_TDS"):
             st = {"DEPOSITED": "DONE", "DEPOSITED_LATE": "DONE"}.get(row["status"])
-            add(f"tds|{m}", "TDS", "TDS deposit (challan 281)", label, date.fromisoformat(row["dueDate"]), st, row["tdsDeducted"],
+            add(f"tds|{m}", "TDS", "TDS deposit (challan 281)", label, tds_due, st, row["tdsDeducted"],
                 "Some payslips are not yet allocated to a challan." if row["status"] == "PART_ALLOCATED" else "Deposit the TDS, then record the challan.",
                 "/payroll")
-        nxt = _next_month(m)
         pf = round(sum((p.get("providentFund") or 0) for p in slips), 2)
         if slips and pf and pf_on:
-            add(f"pf|{m}", "PF", "PF ECR upload and payment", label, _day_of(nxt, 15), amount=pf,
-                detail="Download the ECR file, upload it on the EPFO portal and pay the challan.", download=f"/payroll/statutory/pf-ecr?month={m}")
+            add(f"pf|{m}", "PF", "PF upload and payment", label, _day_of(nxt, statutory_day), amount=pf,
+                detail="Download the PF file, upload it on the EPFO portal and pay the challan.", download=f"/payroll/statutory/pf-ecr?month={m}")
         esi = round(sum((p.get("esic") or 0) for p in slips), 2)
         if slips and esi:
-            add(f"esi|{m}", "ESI", "ESI contribution", label, _day_of(nxt, 15), amount=esi, detail="Pay the ESIC contribution on the ESIC portal.",
+            add(f"esi|{m}", "ESI", "ESI contribution", label, _day_of(nxt, statutory_day), amount=esi, detail="Pay the ESIC contribution on the ESIC portal.",
                 download=f"/payroll/statutory-sheet/esic?month={m}")
         pt = round(sum((p.get("professionalTax") or 0) for p in slips), 2)
         if slips and pt:
-            add(f"pt|{m}", "PT", "Professional tax", label, _day_of(nxt, int(conf.get("ptDueDay") or 30)), amount=pt,
+            add(f"pt|{m}", "PT", "Professional tax", label, _day_of(nxt, statutory_day), amount=pt,
                 detail="Pay the state professional tax for the month.", download=f"/payroll/statutory/pt?month={m}")
         if m[5:7] in ("06", "12"):
             half = [p for p in modules_store.payslips.values() if p.get("status") in ("APPROVED", "PAID") and p.get("lwf")

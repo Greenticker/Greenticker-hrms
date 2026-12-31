@@ -152,7 +152,7 @@ def test_payroll_autopilot_prepares_and_reports(client, box, as_role, monkeypatc
     month = auto._prev_month(TODAY.isoformat()[:7])
     saved_run = modules_store.payrollRuns.pop(month, None)
     as_role("FINANCE")
-    _enable("payrollAutopilot", prepareDay=1, monthOffset="PREVIOUS", finaliseAttendance=False)
+    _enable("payrollAutopilot", prepareDay=1, finaliseAttendance=False)
     try:
         client.post("/api/automation/run", json={"only": "payrollAutopilot"}, headers=as_role("ADMIN"))
         assert calls == [(month, "system", "Payroll autopilot")]
@@ -327,3 +327,31 @@ def test_assistant_proposes_actions_without_doing_them(client, box):
 def test_cron_needs_the_secret(client):
     assert client.get("/api/automation/cron").status_code == 401
     assert client.get("/api/automation/cron", headers={"Authorization": "Bearer cron"}).status_code == 200
+
+
+def test_compliance_due_days_on_the_card(client, box, as_role):
+    """PF, ESI and PT share one due day; TDS has its own; there is no 'Payroll for' choice and no 'ECR' wording."""
+    jobs = {j["key"]: j for j in auto.JOBS}
+    assert "monthOffset" not in [f["key"] for f in jobs["payrollAutopilot"]["fields"]]
+    assert [f["key"] for f in jobs["compliance"]["fields"]] == ["remindDaysBefore", "statutoryDueDay", "tdsDueDay"]
+    assert "ECR" not in jobs["compliance"]["description"]
+    month = "2026-01"
+    _emp("emp_ap_d", "Dues", panNumber="ABCDE1234F")
+    modules_store.payslips["pay_ap_d"] = {"_id": "pay_ap_d", "employeeId": "emp_ap_d", "employeeName": "Dues Test", "month": month, "status": "PAID",
+                                          "grossSalary": 100000, "netSalary": 80000, "tds": 9000, "providentFund": 1800, "esic": 300,
+                                          "professionalTax": 200, "earnings": [], "deductions": []}
+    _enable("compliance", statutoryDueDay=20, tdsDueDay=10)
+    try:
+        keys = {i["key"]: i for i in auto.compliance_items(date(2026, 2, 1))}
+        assert keys[f"pf|{month}"]["dueDate"] == keys[f"esi|{month}"]["dueDate"] == keys[f"pt|{month}"]["dueDate"] == "2026-02-20"
+        assert "ECR" not in keys[f"pf|{month}"]["title"] + keys[f"pf|{month}"]["detail"]
+        assert keys[f"tds|{month}"]["dueDate"] == "2026-02-10"
+        # the old settings are dropped
+        auto.settings()["compliance"]["ptDueDay"] = 30
+        assert "ptDueDay" not in auto.settings()["compliance"]
+        # the save checks the new fields
+        bad = client.put("/api/automation/settings/compliance", json={"tdsDueDay": 40}, headers=as_role("ADMIN"))
+        assert bad.status_code == 400 and "TDS payment due" in bad.text
+    finally:
+        modules_store.payslips.pop("pay_ap_d", None)
+        auto.settings()["compliance"].update({"statutoryDueDay": 15, "tdsDueDay": 7})

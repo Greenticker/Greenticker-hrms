@@ -12,6 +12,9 @@ gets these emails, one per person:
        * a request that moved on, reopened or was decided  -> the employee it is for (and who raised it)
      This covers approvals whose module sends no notification of its own.
 
+Onboarding sends one email: documents uploaded on the onboarding form send none of their own; HR is
+emailed once, when the whole form is submitted (or resubmitted after corrections).
+
 Nobody gets the same news twice: a person who got a module's own email in this change (e.g. an
 offer letter or a resignation email), or a notification email, gets no second one from here.
 Nobody is emailed about their own action by the Workflow stage emails.
@@ -182,6 +185,10 @@ def _note_mails(before_ids: set, base_url: str) -> list:
     return mails
 
 
+def _onboarding_document(rid: str, raw) -> bool:
+    return isinstance(raw, dict) and (raw.get("source") == "ONBOARDING" or str(rid).startswith("onb_"))
+
+
 def _flow_mails(before_states: dict, actor: Optional[dict], base_url: str) -> list:
     from app.routes.workflow import FLOWS
     actor_id = (actor or {}).get("_id")
@@ -194,6 +201,9 @@ def _flow_mails(before_states: dict, actor: Optional[dict], base_url: str) -> li
         _announced[key] = now[:2]
         f = FLOWS.get(key[0])
         events = [e for e in _events(f, before, now) if e[0] not in ALREADY_EMAILED.get(f.id, ())] if f else []
+        if f and f.id == "document" and _onboarding_document(key[1], now[3]):
+            # Documents on the onboarding form: HR gets one email for the whole form when it is submitted
+            events = [e for e in events if e[0] != "approvers"]
         seen = set()
         for audience, subject, intro in events:
             people = _approvers(f, key[1], now[3]) if audience == "approvers" else _requesters(now[2])

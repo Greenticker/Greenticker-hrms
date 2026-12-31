@@ -98,6 +98,7 @@ def sync_onboarding_docs_to_repository(sub: dict, status: str, reason: Optional[
             file_name = d.get("fileName") or "document"
             doc = {
                 "_id": repo_id,
+                "source": "ONBOARDING",
                 "employeeId": emp["_id"],
                 "employeeName": f"{emp.get('firstName')} {emp.get('lastName')}",
                 "employeeCode": emp.get("employeeCode"),

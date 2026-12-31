@@ -344,7 +344,8 @@ _URGENT = ("urgent", "asap", "immediately", "not able to work", "cannot work", "
 
 @router.post("/ai/helpdesk/triage")
 async def triage(request: Request, user: dict = Depends(require_auth)):
-    from app.routes.helpdesk import CATEGORY_QUEUE
+    from app.routes.helpdesk import CATEGORY_QUEUE, SYSTEM_REPORTERS
+    CATEGORY_QUEUE = {k: v for k, v in CATEGORY_QUEUE.items() if k != "SYSTEM" or user.get("role") in SYSTEM_REPORTERS}
     b = await read_body(request)
     subject, desc = js_str(b.get("subject") or "").strip()[:200], js_str(b.get("description") or "").strip()[:3000]
     if len(subject + desc) < 8:

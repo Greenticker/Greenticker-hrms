@@ -30,6 +30,7 @@ QUEUES = {
     "ACCOUNTS": ("ACCOUNTS",),
     "IT_ADMIN": ("ADMIN", "ADMIN_1", "ADMIN_2"),
     "ICC": (),  # committee members are named people, see settings
+    "SYSTEM": ("ADMIN",),  # problems with the HRMS itself, reported by the other admins, HR and Finance
 }
 CATEGORY_QUEUE = {
     "HR": "HR", "LEAVE": "HR", "DOCUMENTS": "HR", "POLICY": "HR", "BENEFITS": "HR", "GENERAL": "HR",
@@ -37,7 +38,9 @@ CATEGORY_QUEUE = {
     "ACCOUNTS": "ACCOUNTS",
     "IT": "IT_ADMIN", "ADMIN": "IT_ADMIN", "FACILITIES": "IT_ADMIN", "ACCESS": "IT_ADMIN",
     "POSH": "ICC", "GRIEVANCE": "ICC",
+    "SYSTEM": "SYSTEM",
 }
+SYSTEM_REPORTERS = ("ADMIN_1", "ADMIN_2", "HR", "FINANCE")  # who may report a system issue to the Admin
 CONFIDENTIAL_QUEUES = ("ICC",)
 OPEN_STATES = ("OPEN", "IN_PROGRESS", "REOPENED")
 CONFIG_ROLES = fixed("ADMIN")
@@ -146,7 +149,8 @@ def _ticket(tid: str, user: dict) -> dict:
 async def get_settings(user: dict = Depends(require_auth)):
     s = settings()
     return {"settings": {**s, "iccMembers": [{"userId": u, "name": actor_name(db_store.users[u])} for u in s["iccMemberUserIds"] if u in db_store.users]},
-            "categories": CATEGORY_QUEUE, "canConfigure": user.get("role") in CONFIG_ROLES}
+            "categories": CATEGORY_QUEUE, "canConfigure": user.get("role") in CONFIG_ROLES,
+            "canReportSystemIssue": user.get("role") in SYSTEM_REPORTERS}
 
 
 @router.put("/helpdesk/settings")
@@ -207,6 +211,8 @@ async def raise_ticket(request: Request, user: dict = Depends(require_auth)):
         raise ApiError(400, "Subject and description are required.")
     if priority not in ("HIGH", "MEDIUM", "LOW"):
         raise ApiError(400, "Priority must be HIGH, MEDIUM or LOW.")
+    if cat == "SYSTEM" and user.get("role") not in SYSTEM_REPORTERS:
+        raise ApiError(403, "Only Admin 1, Admin 2, HR and Finance can report a system issue to the Admin. Raise an IT support ticket instead.")
     attachment = None
     if upload:
         saved = await save_upload(upload, DOCUMENTS)
@@ -236,7 +242,7 @@ async def raise_ticket(request: Request, user: dict = Depends(require_auth)):
         notify_user(a, f"New {'confidential ' if t['confidential'] else ''}ticket", f"{t['ticketNumber']}: {subject if not t['confidential'] else 'confidential complaint'}", "HELPDESK")
     notify_user(user["_id"], "Ticket raised", f"Your ticket {t['ticketNumber']} has been logged. Response due by {t['dueAt'][:16].replace('T', ' ')} UTC.", "HELPDESK")
     audit(user, "TICKET_RAISED", "HELPDESK", "Ticket", tid, {"ticketNumber": t["ticketNumber"], "category": cat, "queue": queue})
-    return JSONResponse({"ticket": _view(t, user), "acknowledgement": f"Ticket {t['ticketNumber']} logged and routed to the {queue.replace('_', '/')} team."},
+    return JSONResponse({"ticket": _view(t, user), "acknowledgement": f"Ticket {t['ticketNumber']} logged and routed to the {'Admin' if queue == 'SYSTEM' else queue.replace('_', '/') + ' team'}."},
                         status_code=201)
 
 

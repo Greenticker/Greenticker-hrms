@@ -156,6 +156,9 @@ def _new_document(user: dict, emp: dict, **fields) -> dict:
         "verifiedBy": f"{user.get('firstName')} {user.get('lastName')}" if is_privileged else None,
         "verifiedAt": now if is_privileged else None,
     }
+    if emp["_id"] == user.get("employeeId") and not user.get("onboardingCompleted"):
+        # Uploaded on the onboarding form: HR hears about it once, with the whole form, when it is submitted
+        doc["source"] = "ONBOARDING"
     return db_store.create_document(doc)
 
 
