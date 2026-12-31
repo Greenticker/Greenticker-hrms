@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { Badge, btn, card, errMsg, fmtDate, inputCls, Msg, MsgState, okMsg, PageHeader, PRIMARY, saveCsv, SECONDARY, Table, Tabs } from '../components/common/ui';
 import { moduleRoles } from '../utils/access';
+import { useStickyState } from '../utils/useStickyState';
 
 type Tab = 'logs' | 'logins' | 'reviews';
 
@@ -19,15 +20,16 @@ export const AuditLogsPage: React.FC<{ onNavigateTab?: (tab: string) => void }> 
   const role = user?.role || '';
   const tabs = useMemo(() => {
     const t: { id: Tab; label: string }[] = [{ id: 'logs', label: 'Audit trail' }];
-    if (moduleRoles('audit_log', ['SUPER_ADMIN', 'AUDITORS', 'ADMIN', 'ADMIN_1', 'ADMIN_2']).includes(role)) t.push({ id: 'logins', label: 'Login history' });
-    if (moduleRoles('audit_log', ['SUPER_ADMIN', 'AUDITORS']).includes(role)) t.push({ id: 'reviews', label: 'Reviews' });
+    if (moduleRoles('audit_log', ['AUDITORS', 'ADMIN', 'ADMIN_1', 'ADMIN_2']).includes(role)) t.push({ id: 'logins', label: 'Login history' });
+    if (moduleRoles('audit_log', ['ADMIN', 'AUDITORS']).includes(role)) t.push({ id: 'reviews', label: 'Reviews' });
     return t;
   }, [role]);
-  const [tab, setTab] = useState<Tab>('logs');
+  const [savedTab, setTab] = useStickyState<Tab>('audit.tab', 'logs');
+  const tab = tabs.some((t) => t.id === savedTab) ? savedTab : 'logs';
   const [msg, setMsg] = useState<MsgState>(null);
   return (
     <div className="space-y-5">
-      <PageHeader title="Audit logs" subtitle="Every change with user, time, IP, old and new value. Logs are read-only for everyone, including Super Admin." />
+      <PageHeader title="Audit logs" subtitle="Every change with user, time, IP, old and new value. Logs are read-only for everyone, including the Admin." />
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
       <Msg msg={msg} />
       {tab === 'logs' && <Logs setMsg={setMsg} />}

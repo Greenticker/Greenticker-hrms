@@ -28,7 +28,7 @@ from app.auth.role_sets import module_roles
 router = APIRouter()
 require_role = module_guard("asset")  # role lists here follow the module's settings in Admin > Roles
 
-ASSET_ADMIN = module_roles("asset", ("ADMIN", "ADMIN_1", "ADMIN_2", "SUPER_ADMIN", "IT"), mode="write")
+ASSET_ADMIN = module_roles("asset", ("ADMIN", "ADMIN_1", "ADMIN_2", "IT"), mode="write")
 READ_ALL = module_roles("asset", ASSET_ADMIN + ("HR", "FINANCE", "ACCOUNTS", "AUDITORS"), mode="read")
 # Finance approves recoveries and write-offs that someone else requested: a setting never adds approvers
 FIN_APPROVER = module_roles("asset", ("FINANCE",), mode="write", grant=False)

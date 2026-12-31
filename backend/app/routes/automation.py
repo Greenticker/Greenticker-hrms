@@ -21,7 +21,7 @@ from app.utils.workflow import employee_name, my_employee_id
 
 router = APIRouter()
 
-EDITORS = ("SUPER_ADMIN", "ADMIN", "ADMIN_1", "HR")
+EDITORS = ("ADMIN", "ADMIN_1", "HR")
 VIEWERS = EDITORS + ("ADMIN_2", "FINANCE", "AUDITORS")
 
 

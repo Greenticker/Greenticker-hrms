@@ -2,6 +2,10 @@ import React, { createContext, useContext, useState, useEffect, useRef } from 'r
 import { User, Role, AuthResponse } from '../types/auth';
 import { request, setAuthToken, getAuthToken } from '../services/api';
 import { setRoleSettings } from '../utils/access';
+import { claimStickyState } from '../utils/useStickyState';
+
+// Remembered in-page tabs belong to one person in one role / view
+const ownerOf = (u: User | null) => (u ? `${u.id}:${u.role}:${u.actingAs || ''}` : null);
 
 export interface MfaChallenge {
   mfaRequired: true;
@@ -41,6 +45,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const accept = (data: AuthResponse & { idleTimeoutMinutes?: number }) => {
     setAuthToken(data.accessToken);
     setToken(data.accessToken);
+    claimStickyState(ownerOf(data.user));
     setUser(data.user);
     if (data.idleTimeoutMinutes) {
       idleMinutes.current = data.idleTimeoutMinutes;
@@ -62,6 +67,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const endSession = (text: string) => {
       setAuthToken(null);
       setToken(null);
+      claimStickyState(null);
       setUser(null);
       setSessionMessage(text);
     };
@@ -94,11 +100,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
       const data = await request<{ user: User }>('/auth/me');
-      setUser(data.user);
+      claimStickyState(ownerOf(data.user));
+    setUser(data.user);
     } catch (err) {
       console.warn('Session expired or invalid token:', err);
       setAuthToken(null);
       setToken(null);
+      claimStickyState(null);
       setUser(null);
     } finally {
       setIsLoading(false);
@@ -156,6 +164,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
     setAuthToken(data.accessToken);
     setToken(data.accessToken);
+    claimStickyState(ownerOf(data.user));
     setUser(data.user);
     return data.user;
   };
@@ -167,6 +176,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
     setAuthToken(data.accessToken);
     setToken(data.accessToken);
+    claimStickyState(ownerOf(data.user));
     setUser(data.user);
     return data.user;
   };
@@ -175,6 +185,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const data = await request<AuthResponse>('/auth/view', { method: 'POST', body: JSON.stringify({ view }) });
     setAuthToken(data.accessToken);
     setToken(data.accessToken);
+    claimStickyState(ownerOf(data.user));
     setUser(data.user);
     return data.user;
   };
@@ -182,6 +193,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logout = () => {
     setAuthToken(null);
     setToken(null);
+    claimStickyState(null);
     setUser(null);
   };
 

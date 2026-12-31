@@ -4,10 +4,10 @@ Recruitment: requisitions -> budget approval -> published jobs -> candidates -> 
 
 Who does what
 - Raise a requisition: MANAGER and recruiters. Managers raise for their own team.
-- Approve the requisition budget: FINANCE (and SUPER_ADMIN / ADMIN).
+- Approve the requisition budget: FINANCE (and ADMIN).
 - Publish jobs, add / shortlist / interview / offer / reject candidates: recruiters
-  (recruitment READ_WRITE roles: SUPER_ADMIN, ADMIN_1, ADMIN_2, HR, plus legacy ADMIN).
-- Offers above the job's salary band: need FINANCE / SUPER_ADMIN / ADMIN approval.
+  (recruitment READ_WRITE roles: ADMIN, ADMIN_1, ADMIN_2, HR).
+- Offers above the job's salary band: need FINANCE / ADMIN approval.
 - Panel members (any employee, typically the hiring manager) see and give feedback on the
   interviews they are on; feedback is locked once submitted.
 - Managers only see candidates of their own requisitions or interviews they are on.
@@ -50,7 +50,7 @@ RETENTION_DAYS = 180  # rejected candidates are archived and kept this long (dat
 IST = timezone(timedelta(hours=5, minutes=30))  # interview times are entered in India time
 
 # Requisition budgets and above-band offers (approval: a setting never adds approvers)
-APPROVER_ROLES = module_roles("recruitment", ("ADMIN", "SUPER_ADMIN", "FINANCE"), mode="write", grant=False)
+APPROVER_ROLES = module_roles("recruitment", ("ADMIN", "FINANCE"), mode="write", grant=False)
 INTERVIEW_STAGES = ("SHORTLISTED", "TECHNICAL_INTERVIEW", "HR_INTERVIEW")
 CANDIDATE_STAGES = ("APPLIED", "SCREENING", "SHORTLISTED", "TECHNICAL_INTERVIEW", "HR_INTERVIEW", "OFFERED", "HIRED", "REJECTED")
 PUBLISH_CHANNELS = ("CAREERS_PAGE", "LINKEDIN", "NAUKRI", "INDEED", "INTERNAL")
@@ -1061,7 +1061,7 @@ async def extend_offer(cand_id: str, request: Request, user: dict = Depends(requ
                       f"{cand.get('fullName')} - {designation}: CTC ₹{annual_ctc:,.0f} exceeds the band maximum ₹{hi:,.0f}.",
                       exclude_user_id=user["_id"])
         message = (f"CTC ₹{annual_ctc:,.0f} is above the salary band (max ₹{hi:,.0f}). The offer was sent to Finance / "
-                   f"Super Admin for approval and will be e-mailed once approved.")
+                   f"Admin for approval and will be e-mailed once approved.")
     else:
         result = await _send_offer_mail(cand, offer, job, hr_name)
         message = (f"Offer v{offer['version']} e-mailed from {offer['sentFrom']} to {cand['email']}"

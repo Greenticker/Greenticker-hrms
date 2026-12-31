@@ -7,8 +7,7 @@ from app.stores.db_store import db_store
 router = APIRouter()
 
 ROLE_DETAILS = {
-    "SUPER_ADMIN": ("Super Admin", "Unrestricted access to every module and system setting."),
-    "ADMIN": ("Admin", "Full administrative access across all modules."),
+    "ADMIN": ("Admin", "Unrestricted access to every module and system setting."),
     "ADMIN_1": ("Admin Level 1", "Employee, policy, leave, expense, payroll and compliance administration."),
     "ADMIN_2": ("Admin Level 2", "Attendance, leave and document administration with read access to employees."),
     "FINANCE": ("Finance", "Payroll processing, tax, Form 16 and expense approvals."),
@@ -21,7 +20,7 @@ ROLE_DETAILS = {
 
 
 @router.get("/rbac/roles")
-async def list_roles(_: dict = Depends(require_role("SUPER_ADMIN", "ADMIN", "ADMIN_1", "ADMIN_2", "HR", "AUDITORS"))):
+async def list_roles(_: dict = Depends(require_role("ADMIN", "ADMIN_1", "ADMIN_2", "HR", "AUDITORS"))):
     """Built-in roles and their permissions. Roles are defined in code, so this is read-only."""
     roles = []
     for key in ROLES:

@@ -10,8 +10,8 @@ import {
 
 type Tab = 'mine' | 'claims' | 'policies' | 'enrollments' | 'files' | 'premiums';
 const HR = moduleRoles('insurance', ['HR'], 'write');
-const MANAGE = moduleRoles('insurance', ['HR', 'ADMIN', 'SUPER_ADMIN', 'ADMIN_1'], 'write');
-const READ_ALL = moduleRoles('insurance', ['HR', 'ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'AUDITORS']);
+const MANAGE = moduleRoles('insurance', ['HR', 'ADMIN', 'ADMIN_1'], 'write');
+const READ_ALL = moduleRoles('insurance', ['HR', 'ADMIN', 'ADMIN_1', 'AUDITORS']);
 const PREMIUM_READ = moduleRoles('insurance', ['FINANCE', 'ACCOUNTS', 'AUDITORS', 'HR']);
 const PREMIUM = moduleRoles('insurance', ['FINANCE'], 'write');
 const FILES_READ = moduleRoles('insurance', ['HR', 'AUDITORS']);

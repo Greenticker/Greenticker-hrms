@@ -9,6 +9,7 @@ import { MyMonth } from './MyMonth';
 import { PolicyList } from './PolicyList';
 import { officeMonth, officeToday } from '../../utils/officeDate';
 import { MissedPunchBanner } from '../ai/MissedPunchBanner';
+import { useStickyState } from '../../utils/useStickyState';
 
 /**
  * Attendance requests (regularization / overtime / comp-off), manager approvals, the month
@@ -61,12 +62,12 @@ const STATUS_STYLE: Record<string, string> = { PENDING: 'bg-amber-100 text-amber
 const inputCls = 'w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary/25';
 const btn = (tone: string) => `px-3 py-1.5 rounded-lg font-semibold text-xs cursor-pointer disabled:opacity-50 ${tone}`;
 const thisMonth = officeMonth;
-const ATT_HR = moduleRoles('attendance', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'], 'write');
-const ATT_ADMIN = moduleRoles('attendance', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2'], 'write');
-const DEVICE_ADMIN = moduleRoles('attendance', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2'], 'write', false);
-const ATT_TOOLS = moduleRoles('attendance', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'AUDITORS']);
+const ATT_HR = moduleRoles('attendance', ['ADMIN', 'ADMIN_1', 'HR'], 'write');
+const ATT_ADMIN = moduleRoles('attendance', ['ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2'], 'write');
+const DEVICE_ADMIN = moduleRoles('attendance', ['ADMIN', 'ADMIN_1', 'ADMIN_2'], 'write', false);
+const ATT_TOOLS = moduleRoles('attendance', ['ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'AUDITORS']);
 // Attendance exception / Payroll on attendance lists: HR edits; admins, auditors and finance can look
-const POLICY_VIEW = moduleRoles('attendance', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'AUDITORS', 'FINANCE', 'ACCOUNTS']);
+const POLICY_VIEW = moduleRoles('attendance', ['ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'AUDITORS', 'FINANCE', 'ACCOUNTS']);
 
 /** Attendance's sub-pages (sidebar): "Today" shows `today` (check-in and log), the rest the request panel. */
 type AttTab = 'today' | 'calendar' | 'requests' | 'approvals' | 'summary' | 'exceptions' | 'payrollbasis' | 'tools';
@@ -95,14 +96,47 @@ export const AttendanceWorkflow: React.FC<{ today: React.ReactNode }> = ({ today
   const isHr = ATT_HR.includes(role);
   const [mine, setMine] = useState<AttRequest[]>([]);
   const [approvals, setApprovals] = useState<AttRequest[]>([]);
+  const [waiting, setWaiting] = useState(0); // everything waiting for you, whatever the filter
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const flash = (text: string, ok = true) => { setMsg({ ok, text }); window.setTimeout(() => setMsg(null), 7000); };
 
-  const load = () => {
-    request<{ requests: AttRequest[] }>('/attendance/requests?scope=mine').then((r) => setMine(r.requests)).catch(() => {});
-    request<{ requests: AttRequest[] }>('/attendance/requests?scope=approvals').then((r) => setApprovals(r.requests)).catch(() => {});
+  // View requests for a date range (the attendance date they are for) and a type
+  const [range, setRange] = useStickyState<{ from: string; to: string; kind: Kind | 'ALL' }>('attendance.requests.range', { from: '', to: '', kind: 'ALL' });
+  const [rangeError, setRangeError] = useState('');
+  const query = () => {
+    const q = new URLSearchParams();
+    if (range.from) q.set('dateFrom', range.from);
+    if (range.to) q.set('dateTo', range.to);
+    if (range.kind !== 'ALL') q.set('kind', range.kind);
+    return q.toString() ? `&${q}` : '';
   };
-  useEffect(load, []);
+  const load = () => {
+    if (range.from && range.to && range.from > range.to) { setRangeError('From date cannot be after To date.'); return; }
+    setRangeError('');
+    request<{ requests: AttRequest[] }>(`/attendance/requests?scope=mine${query()}`).then((r) => setMine(r.requests)).catch(() => {});
+    request<{ requests: AttRequest[] }>(`/attendance/requests?scope=approvals${query()}`).then((r) => setApprovals(r.requests)).catch(() => {});
+    request<{ requests: AttRequest[] }>('/attendance/requests?scope=approvals').then((r) => setWaiting(r.requests.length)).catch(() => {});
+  };
+  useEffect(load, [range.from, range.to, range.kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  const filtered = !!(range.from || range.to || range.kind !== 'ALL');
+  const filterBar = (
+    <div className="flex flex-wrap items-end gap-2 p-3 rounded-xl border border-slate-200 bg-slate-50">
+      <label className="text-[11px] font-medium text-slate-600">From date
+        <input type="date" value={range.from} max={range.to || undefined} onChange={(e) => setRange({ ...range, from: e.target.value })} className={`${inputCls} mt-1 w-40 bg-white`} />
+      </label>
+      <label className="text-[11px] font-medium text-slate-600">To date
+        <input type="date" value={range.to} min={range.from || undefined} onChange={(e) => setRange({ ...range, to: e.target.value })} className={`${inputCls} mt-1 w-40 bg-white`} />
+      </label>
+      <label className="text-[11px] font-medium text-slate-600">Type
+        <select value={range.kind} onChange={(e) => setRange({ ...range, kind: e.target.value as Kind | 'ALL' })} className={`${inputCls} mt-1 w-56 bg-white`}>
+          <option value="ALL">All types</option>
+          {(Object.keys(KIND_LABEL) as Kind[]).map((k) => <option key={k} value={k}>{KIND_LABEL[k]}</option>)}
+        </select>
+      </label>
+      {filtered && <button type="button" onClick={() => setRange({ from: '', to: '', kind: 'ALL' })} className={btn('text-slate-600 border border-slate-300 bg-white')}>Clear</button>}
+      {rangeError && <p role="alert" className="w-full text-xs text-rose-700">{rangeError}</p>}
+    </div>
+  );
 
   // raise
   const [form, setForm] = useState<{ kind: Kind; date: string; checkInTime: string; checkOutTime: string; hours: string; reason: string } | null>(null);
@@ -164,7 +198,7 @@ export const AttendanceWorkflow: React.FC<{ today: React.ReactNode }> = ({ today
     </div>
   );
 
-  const shownTabs = attendanceTabs(role, !!(user?.employee || user?.employeeId), approvals.length);
+  const shownTabs = attendanceTabs(role, !!(user?.employee || user?.employeeId), waiting);
   const shown = shownTabs.map(({ id, label }) => [id, label] as [AttTab, string]);
   const [tab] = usePageTabs<AttTab>('attendance', shownTabs, 'today');
   if (tab === 'today') return <>{!readOnly && <MissedPunchBanner onSent={load} />}{today}</>;
@@ -184,11 +218,15 @@ export const AttendanceWorkflow: React.FC<{ today: React.ReactNode }> = ({ today
       {tab === 'requests' && (
         <div className="space-y-2">
           <p className="text-[11px] text-slate-500">Missed a punch, worked overtime or worked on a weekly off? Raise it here; nothing changes until your manager approves.</p>
-          {mine.length ? mine.map((r) => row(r, false)) : <p className="text-xs text-slate-400">No requests yet.</p>}
+          {filterBar}
+          {mine.length ? mine.map((r) => row(r, false)) : <p className="text-xs text-slate-400">{filtered ? 'No requests in this date range.' : 'No requests yet.'}</p>}
         </div>
       )}
       {tab === 'approvals' && (
-        <div className="space-y-2">{approvals.length ? approvals.map((r) => row(r, true)) : <p className="text-xs text-slate-400">Nothing waiting for you.</p>}</div>
+        <div className="space-y-2">
+          {filterBar}
+          {approvals.length ? approvals.map((r) => row(r, true)) : <p className="text-xs text-slate-400">{filtered ? 'Nothing waiting for you in this date range.' : 'Nothing waiting for you.'}</p>}
+        </div>
       )}
       {tab === 'calendar' && <MyMonth />}
       {tab === 'summary' && <MonthSummary canFinalise={isHr} flash={flash} />}

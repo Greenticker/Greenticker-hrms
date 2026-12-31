@@ -2,7 +2,7 @@
 auto-enrolment of joiners, dependents (enrolment window, limits, age rules, life events with HR
 verification), e-cards, top-up premium via payroll, claim intimation, and coverage end on exit.
 
-Matrix: HR full; Admin / Super Admin configure; Finance records premium payments (cannot change
+Matrix: HR full; Admin configures; Finance records premium payments (cannot change
 cover); Accounts sees premium accounting; Auditors read; employees see only their own; managers
 have no access to medical data."""
 
@@ -25,9 +25,9 @@ from app.auth.role_sets import module_roles
 router = APIRouter()
 require_role = module_guard("insurance")  # role lists here follow the module's settings in Admin > Roles
 
-MANAGE = module_roles("insurance", ("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1"), mode="write")  # create / edit policies
+MANAGE = module_roles("insurance", ("HR", "ADMIN", "ADMIN_1"), mode="write")  # create / edit policies
 VERIFY = module_roles("insurance", ("HR",), mode="write")                                  # verify dependents, claims
-READ_ALL = module_roles("insurance", ("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1", "AUDITORS"), mode="read")
+READ_ALL = module_roles("insurance", ("HR", "ADMIN", "ADMIN_1", "AUDITORS"), mode="read")
 PREMIUM = module_roles("insurance", ("FINANCE",), mode="write")
 PREMIUM_READ = module_roles("insurance", ("FINANCE", "ACCOUNTS", "AUDITORS", "HR"), mode="read")
 CLAIM_READ = module_roles("insurance", ("HR", "AUDITORS"), mode="read")

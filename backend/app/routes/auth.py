@@ -27,7 +27,6 @@ from app.utils.jsutil import iso_from_ms, js_str, now_iso, now_ms, rand_base36, 
 router = APIRouter()
 
 DEMO_PASSWORDS = {
-    "superadmin@vetan.ai": "SuperAdmin@12345",
     "admin1@vetan.ai": "Admin1@12345",
     "admin2@vetan.ai": "Admin2@12345",
     "finance@vetan.ai": "Finance@12345",
@@ -42,7 +41,6 @@ DEMO_PASSWORDS = {
 }
 
 ROLE_DEMO_EMAILS = {
-    "SUPER_ADMIN": "superadmin@vetan.ai",
     "ADMIN_1": "admin1@vetan.ai",
     "ADMIN_2": "admin2@vetan.ai",
     "FINANCE": "finance@vetan.ai",

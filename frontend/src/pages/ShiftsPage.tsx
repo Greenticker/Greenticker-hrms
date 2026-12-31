@@ -54,7 +54,7 @@ const earliestResumeDate = (s: Shift) => {
 
 export const ShiftsPage: React.FC = () => {
   const { user } = useAuth();
-  const canManageShifts = ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'HR'].includes(user?.role || '');
+  const canManageShifts = ['ADMIN', 'ADMIN_1', 'ADMIN_2', 'HR'].includes(user?.role || '');
 
   const [activeMainTab, setActiveMainTab] = useState<'ACTIVE' | 'HISTORY' | 'ROSTER' | 'TEMPLATE' | 'UPLOAD'>('ACTIVE');
   const [shifts, setShifts] = useState<Shift[]>([]);

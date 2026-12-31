@@ -9,6 +9,7 @@ import {
   TaxRow,
 } from '../../types/payrollCalculators';
 import { Btn, DataTable, Empty, Field, field, fieldGrid, Note, Panel, Segmented, StatRow, TabBar } from './ui';
+import { useStickyState } from '../../utils/useStickyState';
 
 const inr = (n: number | undefined) =>
   `${Math.round(n || 0) < 0 ? '−' : ''}₹${Math.abs(Math.round(n || 0)).toLocaleString('en-IN')}`;
@@ -189,7 +190,7 @@ export const TaxCalculator: React.FC = () => {
   const [options, setOptions] = useState<IncomeTaxOptions | null>(null);
   const [inputs, setInputs] = useState<IncomeTaxInputs | null>(null);
   const [result, setResult] = useState<IncomeTaxResult | null>(null);
-  const [section, setSection] = useState<Section>('employee');
+  const [section, setSection] = useStickyState<Section>('tax.calculator.section', 'employee');
   const [employeeId, setEmployeeId] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

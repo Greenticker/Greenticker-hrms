@@ -7,9 +7,10 @@ import {
 import { Badge, Modal, Msg, MsgState, PageHeader, Tabs, btn, PRIMARY, SECONDARY, GOOD, BAD, downloadApiFile, errMsg, fmtDate, fmtMoney, inputCls, okMsg } from '../components/common/ui';
 import { LetterEditor } from '../components/letters/LetterEditor';
 import { canRead, canWrite, canWriteMaster } from '../utils/access';
+import { useStickyState } from '../utils/useStickyState';
 
 type TabId = 'automations' | 'compliance' | 'tasks' | 'letters' | 'data' | 'history';
-const VIEWERS = ['SUPER_ADMIN', 'ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'FINANCE', 'AUDITORS'];
+const VIEWERS = ['ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'FINANCE', 'AUDITORS'];
 const STATUS_TONE: Record<string, string> = { OVERDUE: 'red', DUE: 'amber', UPCOMING: 'blue', DONE: 'green' };
 const OWNER_LABEL: Record<string, string> = { HR: 'HR', IT: 'IT', MANAGER: 'Manager', ADMIN: 'Admin', FINANCE: 'Finance' };
 const COUNT_LABEL: Record<string, string> = {
@@ -340,7 +341,8 @@ export const AutopilotPage: React.FC = () => {
     (canWriteMaster(role) || role === 'AUDITORS') && { id: 'data' as TabId, label: 'Data check' },
     viewer && { id: 'history' as TabId, label: 'Run history' },
   ].filter(Boolean) as { id: TabId; label: string }[], [role, viewer]);
-  const [tab, setTab] = useState<TabId>(tabs[0]?.id || 'tasks');
+  const [savedTab, setTab] = useStickyState<TabId>('autopilot.tab', tabs[0]?.id || 'tasks');
+  const tab = tabs.some((t) => t.id === savedTab) ? savedTab : (tabs[0]?.id || 'tasks');
   const [data, setData] = useState<Overview | null>(null);
   const [msg, setMsg] = useState<MsgState>(null);
   const load = useCallback(() => { if (viewer) autopilotService.overview().then(setData).catch((e) => setMsg(errMsg(e))); }, [viewer]);

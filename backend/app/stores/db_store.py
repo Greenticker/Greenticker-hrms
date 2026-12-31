@@ -60,7 +60,6 @@ def _demo_hash(plain: str) -> str:
 
 
 DEMO_ACCOUNTS = {
-    "superadmin@vetan.ai": {"role": "SUPER_ADMIN", "firstName": "Vikramaditya", "lastName": "Rao", "pass": "SuperAdmin@12345", "empCode": "RHA-000", "dept": "Executive Office", "desig": "Super Administrator"},
     "admin1@vetan.ai": {"role": "ADMIN_1", "firstName": "Rajesh", "lastName": "Singhania", "pass": "Admin1@12345", "empCode": "RHA-001", "dept": "Operations & Governance", "desig": "Admin Level 1 Controller"},
     "admin2@vetan.ai": {"role": "ADMIN_2", "firstName": "Deepika", "lastName": "Sharma", "pass": "Admin2@12345", "empCode": "RHA-002", "dept": "Facility & Assets", "desig": "Admin Level 2 Manager"},
     "finance@vetan.ai": {"role": "FINANCE", "firstName": "Priya", "lastName": "Sharma", "pass": "Finance@12345", "empCode": "RHA-020", "dept": "Finance & Accounts", "desig": "Finance & Payroll Controller"},
@@ -104,9 +103,18 @@ class DbStore:
 
     # ------------------------------------------------------------------ users
 
+    def retire_super_admin(self) -> None:
+        """The Super Admin role was retired: its logins become Admin logins (active or not, as they were)."""
+        for u in self.users.values():
+            if u.get("role") == "SUPER_ADMIN":
+                u["role"] = "ADMIN"
+            if (u.get("pendingRoleChange") or {}).get("role") == "SUPER_ADMIN":
+                u["pendingRoleChange"]["role"] = "ADMIN"
+
     def find_user_by_email(self, email: Optional[str]) -> Optional[dict]:
         if not email:
             return None
+        self.retire_super_admin()
         clean = email.strip().lower()
         for u in self.users.values():
             if u.get("email") and u["email"].strip().lower() == clean:
@@ -174,7 +182,10 @@ class DbStore:
         return new_user
 
     def find_user_by_id(self, user_id: Optional[str]) -> Optional[dict]:
-        return self.users.get(user_id) if user_id else None
+        if not user_id:
+            return None
+        self.retire_super_admin()
+        return self.users.get(user_id)
 
     def find_employee_by_user_id(self, user_id: str) -> Optional[dict]:
         for emp in self.employees.values():

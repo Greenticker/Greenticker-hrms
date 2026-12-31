@@ -221,3 +221,29 @@
   cursor: pointer; user-select: all; white-space: nowrap;
 }
 .lt-field::before { content: '\25CF'; font-size: 0.6em; margin-right: 4px; vertical-align: middle; color: #0284c7; }
+
+/*
+ * Frozen table headers, for every table in the app (screen only; printed documents are left alone).
+ * - A table in a scroll box (.overflow-x-auto and friends) scrolls inside that box, which is capped at
+ *   70% of the window, so its header stays at the top of the box. A height set on the box itself
+ *   (max-h-[...]) wins: these rules use :where() so any class overrides them.
+ * - A table that is not in a scroll box keeps its header just under the app's top bar (4rem) while
+ *   the page scrolls.
+ * - Headers without a background of their own get white, so rows don't show through.
+ */
+@media screen {
+  :where(main) :where(thead):not(:where([id$="-print"], .letter-page) *) {
+    position: sticky;
+    top: 4rem;
+    z-index: 5;
+  }
+  :where(main) :where(thead):not([class*="bg-"]):not(:where([id$="-print"], .letter-page) *) {
+    background-color: #fff;
+  }
+  :where(main) :where(.overflow-x-auto, .overflow-auto, .overflow-y-auto):not(:where([id$="-print"], .letter-page) *):has(> table) {
+    max-height: 70vh;
+  }
+  :where(main) :where(.overflow-x-auto, .overflow-auto, .overflow-y-auto):not(:where([id$="-print"], .letter-page) *) > table > thead {
+    top: 0;
+  }
+}

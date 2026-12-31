@@ -54,7 +54,6 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const getRoleBadgeStyle = (role: Role) => {
     switch (role) {
-      case 'SUPER_ADMIN':
       case 'ADMIN':
         return 'bg-purple-500/20 text-purple-200 border-purple-400/40 shadow-xs';
       case 'ADMIN_1':
@@ -81,8 +80,8 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const getRoleLabel = (r: Role) => {
     switch (r) {
-      case 'SUPER_ADMIN':
-        return 'Super Admin';
+      case 'ADMIN':
+        return 'Admin';
       case 'ADMIN_1':
         return 'Admin 1';
       case 'ADMIN_2':
@@ -141,7 +140,6 @@ export const Navbar: React.FC<NavbarProps> = ({
           disabled={isSwitching}
           className="bg-primary text-white text-xs font-bold px-3 py-1.5 rounded-lg border border-accent focus:outline-none focus:ring-2 focus:ring-accent cursor-pointer shadow-xs"
         >
-          <option value="SUPER_ADMIN">Super Admin</option>
           <option value="ADMIN">Admin</option>
           <option value="ADMIN_1">Admin 1</option>
           <option value="ADMIN_2">Admin 2</option>
@@ -249,7 +247,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   disabled={isSwitching}
                   className="w-full bg-slate-50 border border-slate-200 text-slate-900 text-xs font-bold rounded-xl p-2.5 focus:outline-none focus:ring-2 focus:ring-accent cursor-pointer"
                 >
-                  <option value="SUPER_ADMIN">Super Admin (Full Access)</option>
+                  <option value="ADMIN">Admin (Full Access)</option>
                   <option value="ADMIN_1">Admin 1 (Operations & HR)</option>
                   <option value="ADMIN_2">Admin 2 (Assets & Ticketing)</option>
                   <option value="FINANCE">Finance (Payroll & Loans)</option>

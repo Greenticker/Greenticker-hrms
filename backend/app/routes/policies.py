@@ -20,7 +20,7 @@ router = APIRouter()
 require_role = module_guard("policies")  # role lists here follow the module's settings in Admin > Roles
 
 # POSH is strictly confidential (Rule 21): executive administration and HR only
-POSH_VIEW_ROLES = module_roles("policies", ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "HR"), mode="read", grant=False)
+POSH_VIEW_ROLES = module_roles("policies", ("ADMIN", "ADMIN_1", "HR"), mode="read", grant=False)
 
 
 # ---------------------------------------------------------------- policies
@@ -28,11 +28,11 @@ POSH_VIEW_ROLES = module_roles("policies", ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "
 # -> ARCHIVED when a newer version is published. Published text never changes: edits need a new
 # version, and employees must acknowledge the new version again. Acknowledgements are permanent.
 
-POLICY_AUTHORS = module_roles("policies", ("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1"), mode="write")
+POLICY_AUTHORS = module_roles("policies", ("HR", "ADMIN", "ADMIN_1"), mode="write")
 POLICY_READ_ALL = module_roles("policies", POLICY_AUTHORS + ("AUDITORS",), mode="read")
 # Holidays are part of Leave; company announcements are their own module
-HOLIDAY_ADMINS = module_roles("leave", ("HR", "ADMIN", "SUPER_ADMIN", "ADMIN_1"), mode="write")
-HOLIDAY_READ_ALL = module_roles("leave", ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "HR", "AUDITORS"), mode="read")
+HOLIDAY_ADMINS = module_roles("leave", ("HR", "ADMIN", "ADMIN_1"), mode="write")
+HOLIDAY_READ_ALL = module_roles("leave", ("ADMIN", "ADMIN_1", "ADMIN_2", "HR", "AUDITORS"), mode="read")
 ANNOUNCERS = module_roles("announcements", ("ADMIN",), mode="write")
 
 

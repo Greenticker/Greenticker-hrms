@@ -1,6 +1,6 @@
 """Job portals: connect them, publish jobs to them, and receive their webhooks (app/integrations).
 
-- Super Admin (and the legacy Admin) connects portals; recruiters publish, update and close jobs.
+- Admin connects portals; recruiters publish, update and close jobs.
 - Credentials are never returned, only masked.
 - Publishing is queued; GET .../portals shows how it went."""
 
@@ -24,7 +24,7 @@ from app.auth.role_sets import fixed
 
 router = APIRouter()
 require_role = module_guard("recruitment")  # role lists here follow the module's settings in Admin > Roles
-CONNECT_ROLES = fixed("SUPER_ADMIN", "ADMIN")  # integration settings
+CONNECT_ROLES = fixed("ADMIN",)  # integration settings
 MAX_WEBHOOK_BYTES = 4 * 1024 * 1024
 
 

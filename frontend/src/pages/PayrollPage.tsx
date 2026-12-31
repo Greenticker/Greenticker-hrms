@@ -11,6 +11,7 @@ import { SetupPanel } from '../components/payroll/Setup';
 import { HoldStopPanel } from '../components/payroll/HoldStop';
 import { SchedulesPanel } from '../components/payroll/Schedules';
 import { moduleRoles } from '../utils/access';
+import { useStickyState } from '../utils/useStickyState';
 
 // HR and Finance share full payroll access: both can prepare (maker) and approve/lock (checker).
 const MAKER = moduleRoles('payroll', ['HR', 'FINANCE'], 'write');
@@ -38,7 +39,7 @@ export const PayrollPage: React.FC = () => {
   const isAccounts = role === 'ACCOUNTS';
   const canManage = readAll || isAccounts;
 
-  const [picked, setArea] = useState<Area>('manage');
+  const [picked, setArea] = useStickyState<Area>('payroll.area', 'manage');
   const area: Area = picked === 'manage' ? (canManage ? 'manage' : 'mine') : hasEmployee ? 'mine' : 'manage';
   const tabs = useMemo<{ id: Tab; label: string }[]>(() => {
     if (area === 'mine') {
@@ -54,7 +55,7 @@ export const PayrollPage: React.FC = () => {
     ];
   }, [area, hasEmployee, canManage, readAll]);
   const [month, setMonth] = useState(thisMonth()); // shared, so every tab stays on the same month
-  const [pickedTab, setTab] = useState<Tab | null>(null);
+  const [pickedTab, setTab] = useStickyState<Tab | null>('payroll.tab', null);
   const tab = tabs.find((t) => t.id === pickedTab)?.id || tabs[0]?.id;
 
   const [employees, setEmployees] = useState<Employee[]>([]);

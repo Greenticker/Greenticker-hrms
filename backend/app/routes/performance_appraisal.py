@@ -35,7 +35,7 @@ from app.auth.role_sets import module_roles
 router = APIRouter(prefix="/performance")
 require_role = module_guard("performance")  # role lists here follow the module's settings in Admin > Roles
 
-# Sheet 7_Roles: Management approves calibration (Super Admin, Admin and HR here)
+# Sheet 7_Roles: Management approves calibration (Admin and HR here)
 MANAGEMENT_ROLES = VIEW_ALL_ROLES
 # Finance approves the salary increments HR sends (a setting never adds approvers)
 INCREMENT_APPROVER = module_roles("payroll", ("FINANCE",), mode="write", grant=False)

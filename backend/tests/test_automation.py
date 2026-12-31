@@ -84,7 +84,7 @@ def _leave(lid, days_ago, start=None):
 def test_everything_is_off_until_switched_on(client, box, as_role):
     _team()
     _leave("leave_ap_1", 9)
-    out = client.post("/api/automation/run", json={}, headers=as_role("SUPER_ADMIN")).json()
+    out = client.post("/api/automation/run", json={}, headers=as_role("ADMIN")).json()
     assert out["emails"] == 0 and out["counts"] == {}
     view = client.get("/api/automation", headers=as_role("HR")).json()
     assert all(not view["settings"][j["key"]]["enabled"] for j in view["jobs"])
@@ -101,7 +101,7 @@ def test_reminder_then_escalation_once_each(client, box, as_role):
     _leave("leave_ap_r", 3)
     _leave("leave_ap_e", 6)
     _leave("leave_ap_new", 0.5)
-    client.post("/api/automation/run", json={"only": "approvalReminders"}, headers=as_role("SUPER_ADMIN"))
+    client.post("/api/automation/run", json={"only": "approvalReminders"}, headers=as_role("ADMIN"))
     mgr_mails = _to(box["sent"], "u_ap_mgr@example.com")
     assert any("Reminder" in m["subject"] for m in mgr_mails)              # 3 days: reminded
     assert any("Escalated" in m["subject"] for m in mgr_mails)             # 6 days: told it was escalated
@@ -109,7 +109,7 @@ def test_reminder_then_escalation_once_each(client, box, as_role):
     assert overdue and not any(m["to"] in ("u_ap_mgr@example.com", "u_ap_boss@example.com") for m in overdue)  # ... and the next level is told
     assert not any("new" in m["text"] for m in mgr_mails if "leave_ap_new" in m["text"])
     n = len(box["sent"])
-    client.post("/api/automation/run", json={"only": "approvalReminders"}, headers=as_role("SUPER_ADMIN"))
+    client.post("/api/automation/run", json={"only": "approvalReminders"}, headers=as_role("ADMIN"))
     assert len(box["sent"]) == n                                            # nothing twice
 
 
@@ -119,7 +119,7 @@ def test_daily_digest_and_approve_from_email(client, box, as_role):
     _enable("emailApprovals", hours=72)
     auto.remember_urls("http://app.test", "http://api.test")
     _leave("leave_ap_d", 1)
-    client.post("/api/automation/run", json={"only": "dailyDigest"}, headers=as_role("SUPER_ADMIN"))
+    client.post("/api/automation/run", json={"only": "dailyDigest"}, headers=as_role("ADMIN"))
     digest = _to(box["sent"], "u_ap_mgr@example.com")
     assert digest and digest[0]["subject"].startswith("You have 1 approval")
     assert "/api/workflow/email-action?t=" in digest[0]["html"]
@@ -154,11 +154,11 @@ def test_payroll_autopilot_prepares_and_reports(client, box, as_role, monkeypatc
     as_role("FINANCE")
     _enable("payrollAutopilot", prepareDay=1, monthOffset="PREVIOUS", finaliseAttendance=False)
     try:
-        client.post("/api/automation/run", json={"only": "payrollAutopilot"}, headers=as_role("SUPER_ADMIN"))
+        client.post("/api/automation/run", json={"only": "payrollAutopilot"}, headers=as_role("ADMIN"))
         assert calls == [(month, "system", "Payroll autopilot")]
         mail = _to(box["sent"], "u_FINANCE_org1@example.com")
         assert mail and "ready for approval" in mail[0]["subject"] and "Zero pay" in mail[0]["text"]
-        client.post("/api/automation/run", json={"only": "payrollAutopilot"}, headers=as_role("SUPER_ADMIN"))
+        client.post("/api/automation/run", json={"only": "payrollAutopilot"}, headers=as_role("ADMIN"))
         assert len(calls) == 1
     finally:
         modules_store.payrollRuns.pop(month, None)
@@ -203,7 +203,7 @@ def test_joiner_kit_and_welcome_email(client, box, as_role):
     other = _user("u_ap_other", "EMPLOYEE")
     assert client.post(f"/api/automation/tasks/{mine[0]['_id']}/done", json={}, headers=other).status_code == 403
     assert client.post(f"/api/automation/tasks/{mine[0]['_id']}/done", json={}, headers=_user("u_ap_mgr", "MANAGER", "emp_ap_mgr")).json()["task"]["status"] == "DONE"
-    client.post("/api/automation/run", json={"only": "joinerAutopilot"}, headers=as_role("SUPER_ADMIN"))
+    client.post("/api/automation/run", json={"only": "joinerAutopilot"}, headers=as_role("ADMIN"))
     assert any(m["subject"].startswith("Welcome") for m in _to(box["sent"], "neha.personal@example.com"))
 
 
@@ -234,7 +234,7 @@ def test_exit_kit_and_letters(client, box, as_role):
     done = asyncio.run(auto.on_exit_approved(sep, {"_id": "h", "role": "HR", "firstName": "H"}))
     assert any("access-removal" in d for d in done)
     assert {t["ownerRole"] for t in modules_store.autopilotTasks.values() if t["employeeId"] == "emp_ap_leaver"} == {"HR", "IT", "ADMIN", "MANAGER"}
-    client.post("/api/automation/run", json={"only": "exitAutopilot"}, headers=as_role("SUPER_ADMIN"))
+    client.post("/api/automation/run", json={"only": "exitAutopilot"}, headers=as_role("ADMIN"))
     kinds = {l["kind"] for l in modules_store.issuedLetters.values() if l["employeeId"] == "emp_ap_leaver"}
     assert kinds == {"EXPERIENCE", "RELIEVING"}
     letter = next(l for l in modules_store.issuedLetters.values() if l["employeeId"] == "emp_ap_leaver" and l["kind"] == "EXPERIENCE")
@@ -254,11 +254,11 @@ def test_confirmation_and_increment_letters(client, box, as_role):
          salaryRevisions=[{"_id": "rev_ap", "status": "APPROVED", "oldSalary": 600000, "newSalary": 660000, "effectiveFrom": "2027-01-01",
                            "approvedOn": _iso(1)}])
     _enable("eventLetters", confirmationDaysBefore=7, increment=True)
-    client.post("/api/automation/run", json={"only": "eventLetters"}, headers=as_role("SUPER_ADMIN"))
+    client.post("/api/automation/run", json={"only": "eventLetters"}, headers=as_role("ADMIN"))
     letters = {l["kind"]: l for l in modules_store.issuedLetters.values() if l["employeeId"] == "emp_ap_prob"}
     assert set(letters) == {"CONFIRMATION", "INCREMENT"}
     assert "₹6,60,000" in letters["INCREMENT"]["content"] and "10.0%" in letters["INCREMENT"]["content"]
-    client.post("/api/automation/run", json={"only": "eventLetters"}, headers=as_role("SUPER_ADMIN"))
+    client.post("/api/automation/run", json={"only": "eventLetters"}, headers=as_role("ADMIN"))
     assert sum(1 for l in modules_store.issuedLetters.values() if l["employeeId"] == "emp_ap_prob") == 2
 
 
@@ -267,13 +267,13 @@ def test_birthday_expiry_data_quality(client, box, as_role):
     _emp("emp_ap_dup", "Copy", statutory={"panNumber": "ABCDE1234F"})
     _user("u_ap_bday", "EMPLOYEE", "emp_ap_bday")
     _enable("celebrations")
-    client.post("/api/automation/run", json={"only": "celebrations"}, headers=as_role("SUPER_ADMIN"))
+    client.post("/api/automation/run", json={"only": "celebrations"}, headers=as_role("ADMIN"))
     assert any("birthday" in m["subject"].lower() for m in _to(box["sent"], "u_ap_bday@example.com"))
     db_store.documents["doc_ap_pass"] = {"_id": "doc_ap_pass", "employeeId": "emp_ap_bday", "title": "Passport", "category": "IDENTITY",
                                          "expiryDate": (TODAY + timedelta(days=7)).isoformat(), "status": "VERIFIED"}
     _enable("expiryReminders", firstDays=30, secondDays=7)
     try:
-        client.post("/api/automation/run", json={"only": "expiryReminders"}, headers=as_role("SUPER_ADMIN"))
+        client.post("/api/automation/run", json={"only": "expiryReminders"}, headers=as_role("ADMIN"))
         assert any("Passport" in m["subject"] for m in _to(box["sent"], "u_ap_bday@example.com"))
     finally:
         db_store.documents.pop("doc_ap_pass", None)
@@ -295,7 +295,7 @@ def test_missed_punch_and_team_clash(client, box, as_role):
         days = client.get("/api/attendance/missed-punches", headers=team["me"]).json()["days"]
         assert any(d["date"] == day.isoformat() and d["kind"] == "MISSED_CHECK_OUT" for d in days)
         _enable("missedPunch")
-        client.post("/api/automation/run", json={"only": "missedPunch"}, headers=as_role("SUPER_ADMIN"))
+        client.post("/api/automation/run", json={"only": "missedPunch"}, headers=as_role("ADMIN"))
         assert any("missed a punch" in m["subject"] for m in _to(box["sent"], "u_ap_me@example.com"))
     finally:
         db_store.attendanceRecords.pop("att_ap_1", None)

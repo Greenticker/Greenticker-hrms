@@ -69,7 +69,7 @@ def _users_with_roles(*roles: str) -> list:
 
 def _hr_users() -> list:
     # Fall back to admins if the organisation has no HR login yet
-    return _users_with_roles("HR") or _users_with_roles("ADMIN", "SUPER_ADMIN")
+    return _users_with_roles("HR") or _users_with_roles("ADMIN",)
 
 
 def _notify(user_ids, title: str, message: str) -> None:

@@ -13,7 +13,7 @@ import {
 import { officeToday } from '../utils/officeDate';
 type Tab = 'mine' | 'requests' | 'all' | 'register';
 // Asset admins (mirrors ASSET_ADMIN in the API): the IT head and the admins record, allocate, transfer and take back assets.
-const ADMINS = moduleRoles('asset', ['ADMIN', 'ADMIN_1', 'ADMIN_2', 'SUPER_ADMIN', 'IT'], 'write');
+const ADMINS = moduleRoles('asset', ['ADMIN', 'ADMIN_1', 'ADMIN_2', 'IT'], 'write');
 // May issue an asset they recorded themselves (mirrors SELF_ISSUE_ROLES); the employee's acknowledgement is the check.
 const SELF_ISSUE = ['IT'];
 const CONDITIONS = ['NEW', 'GOOD', 'FAIR', 'DAMAGED'];

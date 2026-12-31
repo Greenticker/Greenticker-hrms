@@ -39,7 +39,7 @@ interface Claim {
 
 type Tab = 'mine' | 'approvals' | 'all' | 'limits';
 const ALL_ROLES = moduleRoles('expense_claims', ['FINANCE', 'ACCOUNTS', 'AUDITORS']);
-const CONFIG_ROLES = moduleRoles('accounting', ['ADMIN', 'SUPER_ADMIN', 'FINANCE'], 'write');
+const CONFIG_ROLES = moduleRoles('accounting', ['ADMIN', 'FINANCE'], 'write');
 
 /** The Expense Claims sub-pages a role sees (also used by the sidebar before the page is opened). */
 export const expenseTabs = (role: string, hasEmployee: boolean) => {

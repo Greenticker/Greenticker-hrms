@@ -4,6 +4,7 @@ import { BellRing, CheckCircle2, Download, FileSpreadsheet, Send, Upload, XCircl
 import { pmsService } from '../../services/pmsService';
 import { exportToExcel } from '../../utils/exportUtils';
 import { BulkActualsResult, BulkGoalsResult, ReminderItem } from '../../types/pms';
+import { useStickyState } from '../../utils/useStickyState';
 
 // --------------------------------------------------------------- bulk upload
 
@@ -54,7 +55,7 @@ const parseSheet = async (file: File, mode: Mode): Promise<{ rows: Record<string
 };
 
 export const BulkUpload: React.FC = () => {
-  const [mode, setMode] = useState<Mode>('goals');
+  const [mode, setMode] = useStickyState<Mode>('pms.tools.mode', 'goals');
   const [file, setFile] = useState<File | null>(null);
   const [rows, setRows] = useState<Record<string, unknown>[]>([]);
   const [result, setResult] = useState<BulkGoalsResult | BulkActualsResult | null>(null);

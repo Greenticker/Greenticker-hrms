@@ -40,8 +40,8 @@ CATEGORY_QUEUE = {
 }
 CONFIDENTIAL_QUEUES = ("ICC",)
 OPEN_STATES = ("OPEN", "IN_PROGRESS", "REOPENED")
-CONFIG_ROLES = fixed("SUPER_ADMIN")
-READ_ALL_ROLES = module_roles("ticketing", ("SUPER_ADMIN", "AUDITORS"), mode="read")   # every non-confidential ticket, read-only
+CONFIG_ROLES = fixed("ADMIN")
+READ_ALL_ROLES = module_roles("ticketing", ("ADMIN", "AUDITORS"), mode="read")   # every non-confidential ticket, read-only
 
 
 def settings() -> dict:
@@ -106,7 +106,7 @@ def _check_sla(t: dict) -> None:
         level = t.get("escalationLevel", 0) + 1
         t.update({"escalationLevel": level, "slaBreached": True, "escalatedAt": now_iso()})
         t["history"].append({"action": f"ESCALATED_L{level}", "at": now_iso(), "by": "System (SLA breach)"})
-        # level 1: whole queue + Super Admin; level 2: Super Admin again with the next deadline
+        # level 1: whole queue + Admin; level 2: Admin again with the next deadline
         targets = [u["_id"] for u in db_store.users.values() if u.get("role") in CONFIG_ROLES]
         if t["queue"] != "ICC":
             targets += [u["_id"] for u in db_store.users.values() if u.get("role") in QUEUES[t["queue"]]]
@@ -227,7 +227,7 @@ async def raise_ticket(request: Request, user: dict = Depends(require_auth)):
     others = [a for a in agents if a != user["_id"]]
     if user["_id"] in agents:
         t["assignedToUserId"] = others[0] if others else None
-        t["assignedTo"] = actor_name(db_store.users[others[0]]) if others else "Super Admin (no other agent)"
+        t["assignedTo"] = actor_name(db_store.users[others[0]]) if others else "Admin (no other agent)"
         t["history"].append({"action": "ASSIGNED_AWAY_FROM_RAISER", "at": now_iso(), "by": "System", "to": t["assignedTo"]})
         if not others:
             others = [u["_id"] for u in db_store.users.values() if u.get("role") in CONFIG_ROLES]

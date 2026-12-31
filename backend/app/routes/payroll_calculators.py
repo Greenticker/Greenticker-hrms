@@ -23,7 +23,7 @@ require_role = module_guard("payroll")  # role lists here follow the module's se
 DECLARED_TO_INPUT = {"80C": "ulip", "80CCD1B": "nps80CCD1B", "80D_SELF": "healthSelf", "80D_PARENTS": "healthParents",
                      "80E": "educationLoanInterest", "80EEA": "homeLoan80EEA", "80GG": "rentNoHra", "24B": "homeLoanInterest24b"}
 
-PAYROLL_ROLES = module_roles("payroll", ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "HR", "FINANCE", "ACCOUNTS"), mode="read")
+PAYROLL_ROLES = module_roles("payroll", ("ADMIN", "ADMIN_1", "HR", "FINANCE", "ACCOUNTS"), mode="read")
 
 
 def _target_employee(user: dict, employee_id: Optional[str]) -> dict:

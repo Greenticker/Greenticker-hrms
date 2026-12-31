@@ -26,6 +26,7 @@ import {
   Upload,
   Layers,
 } from 'lucide-react';
+import { useStickyState } from '../utils/useStickyState';
 
 const EMPLOYEE_UPLOADS = {
   employees: {
@@ -57,8 +58,8 @@ export const EmployeesPage: React.FC<EmployeesPageProps> = ({ onSelectEmployee }
   const isMasterWriter = canWriteMaster(role);
   const seesAll = canViewAllEmployees(role);
   const isManager = role === 'MANAGER';
-  const [view, setView] = useState<'master' | 'team' | 'peers' | 'directory'>(
-    seesAll ? 'master' : isManager ? 'team' : 'directory'
+  const [view, setView] = useStickyState<'master' | 'team' | 'peers' | 'directory'>(
+    'employees.view', seesAll ? 'master' : isManager ? 'team' : 'directory'
   );
   const [directory, setDirectory] = useState<DirectoryEntry[]>([]);
   const [peers, setPeers] = useState<PeersResponse | null>(null);

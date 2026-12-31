@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Printer } from 'lucide-react';
+import { Printer } from 'lucide-react';
 import { payrollService } from '../../services/payrollService';
 import { employeeService } from '../../services/employeeService';
 import { Employee } from '../../types/employee';
 import { FilingStatus, Form16Data, TaxCompany, TdsStatement } from '../../types/modules';
 import { currentFy, formatDate, isNewAct, lastFinishedQuarter, yearLabel } from '../../utils/taxYear';
 import { errMsg, MsgState, okMsg } from '../common/ui';
-import { Btn, Dialog, EmployeeSelect, Empty, Field, field, Message, Note, Panel, useAsk } from './ui';
+import { Btn, EmployeeSelect, Empty, Field, field, Message, Note, Panel, useAsk } from './ui';
 
 const rs = (n: number) => `₹${(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 const fullPan = (pan?: string) => /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan || '');
@@ -218,53 +218,11 @@ export const Form16Tab: React.FC<{ readAll: boolean; hasEmployee: boolean }> = (
 
 // ------------------------------------------------------------------ Form 27A and quarterly filing
 
-const ChallanDialog: React.FC<{ s: TdsStatement; onClose: () => void; onSaved: (s: TdsStatement) => void }> = ({ s, onClose, onSaved }) => {
-  const [f, setF] = useState({ date: '', bsrCode: '', challanNumber: '', tax: '', cess: '', interest: '' });
-  const [msg, setMsg] = useState<MsgState>(null);
-  const [busy, setBusy] = useState(false);
-  const input = (key: keyof typeof f, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}, hint?: string) => (
-    <Field label={label} hint={hint}>
-      <input className={field} value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} {...props} />
-    </Field>
-  );
-  const amount = { type: 'number', min: 0, step: '0.01' };
-  const save = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      onSaved((await payrollService.addChallan({ fy: s.fy, quarter: s.quarter, ...f })).statement);
-    } catch (err) {
-      setMsg(errMsg(err));
-      setBusy(false);
-    }
-  };
-  return (
-    <Dialog title="Add challan" subtitle={`${s.quarter} (${s.quarterLabel}), FY ${s.fy}. Copy the details from the bank's challan receipt.`} onClose={onClose}>
-      <form onSubmit={save} className="space-y-4">
-        <Message msg={msg} />
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          {input('date', 'Payment date', { type: 'date', required: true })}
-          {input('bsrCode', 'BSR code', { inputMode: 'numeric', maxLength: 7, required: true }, '7 digits')}
-          {input('challanNumber', 'Challan serial no.', { inputMode: 'numeric', maxLength: 5, required: true }, 'Up to 5 digits')}
-          {input('tax', 'Income tax (₹)', { ...amount, required: true })}
-          {input('cess', 'Cess (₹)', amount)}
-          {input('interest', 'Interest, late fee (₹)', amount)}
-        </div>
-        <div className="flex justify-end gap-2">
-          <Btn onClick={onClose}>Cancel</Btn>
-          <Btn type="submit" tone="primary" disabled={busy}>Add challan</Btn>
-        </div>
-      </form>
-    </Dialog>
-  );
-};
-
 export const Form27ATab: React.FC<{ canEdit: boolean }> = ({ canEdit }) => {
   const [period, setPeriod] = useState(lastFinishedQuarter());
   const [years, setYears] = useState<string[]>([]);
   const [s, setS] = useState<TdsStatement | null>(null);
   const [msg, setMsg] = useState<MsgState>(null);
-  const [adding, setAdding] = useState(false);
   const [ask, dialog] = useAsk();
 
   useEffect(() => {
@@ -290,25 +248,18 @@ export const Form27ATab: React.FC<{ canEdit: boolean }> = ({ canEdit }) => {
     if (status === 'Acknowledged') {
       acknowledgementNumber = await ask({ title: 'Record the acknowledgement', confirm: 'Save', input: { label: 'Acknowledgement number from the filing receipt' } });
     } else if (status === 'Draft') {
-      acknowledgementNumber = await ask({ title: 'Set this quarter back to draft?', body: 'This clears the filing date and acknowledgement number, and lets you change challans again.', confirm: 'Set to draft' });
+      acknowledgementNumber = await ask({ title: 'Set this quarter back to draft?', body: 'This clears the filing date and acknowledgement number.', confirm: 'Set to draft' });
     }
     if (acknowledgementNumber !== null) act(payrollService.setTdsStatus({ ...period, status, acknowledgementNumber }), `Status set to ${status}.`);
-  };
-  const remove = async (id: string, number: string) => {
-    if (await ask({ title: `Remove challan ${number}?`, confirm: 'Remove', tone: 'dangerSolid' }) !== null) {
-      act(payrollService.removeChallan(id, period.fy, period.quarter), 'Challan removed.');
-    }
   };
 
   const draft = s?.filing.status === 'Draft';
   const blocked = !!s?.checks.some((c) => c.level === 'block');
-  const canChange = canEdit && draft;
   const form = isNewAct(period.fy) ? 'Form 138 (earlier Form 24Q)' : 'Form 24Q';
   return (
     <div className="space-y-4">
       <PrintRules />
       {dialog}
-      {adding && s && <ChallanDialog s={s} onClose={() => setAdding(false)} onSaved={(n) => { setS(n); setAdding(false); setMsg(okMsg('Challan added.')); }} />}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap gap-3">
           <div className="w-40"><YearSelect years={years} value={period.fy} onChange={(fy) => setPeriod({ ...period, fy })} /></div>
@@ -336,6 +287,7 @@ export const Form27ATab: React.FC<{ canEdit: boolean }> = ({ canEdit }) => {
         )}
       </div>
       <Message msg={msg} onClose={() => setMsg(null)} />
+      <p className="text-xs text-slate-500 print:hidden">Tax deposited is taken from the challans recorded in Payroll &amp; Finance &gt; Challan Payments.</p>
       {!s && !msg && <Panel><Empty title="Loading…" /></Panel>}
       {s && (['block', 'warn'] as const).map((level) => {
         const items = s.checks.filter((c) => c.level === level);
@@ -346,7 +298,7 @@ export const Form27ATab: React.FC<{ canEdit: boolean }> = ({ canEdit }) => {
           </Note>
         );
       })}
-      {s && !s.checks.length && draft && <Note tone="good">Challans match the TDS deducted, and nothing is missing.</Note>}
+      {s && !s.checks.length && draft && <Note tone="good">The tax deposited matches the TDS deducted, and nothing is missing.</Note>}
       {s && (
         <Sheet
           id="form27a-print"
@@ -359,26 +311,12 @@ export const Form27ATab: React.FC<{ canEdit: boolean }> = ({ canEdit }) => {
             <Section title="Control totals">
               <Facts rows={[
                 ['Employees', s.totals.deductees], ['Amount paid', rs(s.totals.amountPaid)], ['Tax deducted', rs(s.totals.tdsDeducted)],
-                ['Tax deposited', rs(s.totals.taxDeposited)], ['Challans', s.challans.length],
+                ['Tax deposited', rs(s.totals.taxDeposited)],
                 ...(s.filing.filedDate ? [['Filed on', formatDate(s.filing.filedDate)] as Fact] : []),
                 ...(s.filing.acknowledgementNumber ? [['Acknowledgement no.', s.filing.acknowledgementNumber] as Fact] : []),
               ]} />
             </Section>
           </div>
-          <Section title="Challans" action={canChange && <span className="print:hidden"><Btn small icon={Plus} onClick={() => setAdding(true)}>Add challan</Btn></span>}>
-            {s.challans.length ? (
-              <Grid
-                head={['Paid on', 'BSR code', 'Serial no.', 'Income tax', 'Cess', 'Interest, fee', 'Total', ...(canChange ? [''] : [])]}
-                numFrom={3}
-                rows={s.challans.map((c) => [
-                  formatDate(c.date), c.bsrCode, c.challanNumber, rs(c.tax), rs(c.cess), rs(c.interest), rs(c.total),
-                  ...(canChange ? [<span className="print:hidden">{c.monthlyId
-                    ? <span className="text-[11px] text-slate-500" title="Change or delete it in Payroll & Finance > Challan Payments">From Payroll challans</span>
-                    : <Btn small tone="quiet" aria-label={`Remove challan ${c.challanNumber}`} onClick={() => remove(c.id, c.challanNumber)}>Remove</Btn>}</span>] : []),
-                ])}
-              />
-            ) : <Empty title="No challans recorded for this quarter" />}
-          </Section>
           <Section title="Employees">
             {s.employees.length ? (
               <Grid

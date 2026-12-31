@@ -12,6 +12,7 @@ import { exportPdf } from '../utils/reportFiles';
 import { workflowService, WfType } from '../services/workflowService';
 
 import { officeToday, officeMonth } from '../utils/officeDate';
+import { useStickyState } from '../utils/useStickyState';
 const FREQ_LABEL: Record<string, string> = { DAILY: 'Daily', WEEKLY: 'Weekly', MONTHLY: 'Monthly', QUARTERLY: 'Quarterly', YEARLY: 'Yearly' };
 const FREQ_HINT: Record<string, string> = {
   DAILY: 'Sent every morning, covering the day before.',
@@ -33,7 +34,7 @@ export const ReportsPage: React.FC = () => {
   const [msg, setMsg] = useState<MsgState>(null);
   const [schedules, setSchedules] = useState<any[]>([]);
   const [sched, setSched] = useState<any>(null);
-  const [tab, setTab] = useState<'standard' | 'custom'>('standard');
+  const [tab, setTab] = useStickyState<'standard' | 'custom'>('reports.tab', 'standard');
   const [custom, setCustom] = useState<CustomReportList | null>(null);
   const [flows, setFlows] = useState<WfType[]>([]);
   useEffect(() => { if (WORKFLOW_REPORTS.includes(key) && !flows.length) workflowService.types().then((r) => setFlows(r.types)).catch(() => undefined); }, [key, flows.length]);

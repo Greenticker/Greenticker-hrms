@@ -21,8 +21,8 @@ const STATUS_STYLE: Record<string, string> = {
 const inputCls = 'w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-primary/25';
 const btn = (tone: string) => `px-3 py-1.5 rounded-lg font-semibold text-xs cursor-pointer disabled:opacity-50 ${tone}`;
 const today = () => officeToday();
-const LEAVE_HR = moduleRoles('leave', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'], 'write');
-const LEAVE_READ_ALL = moduleRoles('leave', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'AUDITORS']);
+const LEAVE_HR = moduleRoles('leave', ['ADMIN', 'ADMIN_1', 'HR'], 'write');
+const LEAVE_READ_ALL = moduleRoles('leave', ['ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'AUDITORS']);
 
 const Modal: React.FC<{ title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }> = ({ title, onClose, children, wide }) => (
   <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4" role="dialog" aria-modal="true">

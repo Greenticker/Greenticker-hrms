@@ -9,6 +9,7 @@ import { LetterEditor, LETTER_FIELDS, fieldLabel } from '../components/letters/L
 import { canWrite } from '../utils/access';
 import { LetterDraftDialog } from '../components/ai/LetterDraftDialog';
 import { aiService } from '../services/aiService';
+import { useStickyState } from '../utils/useStickyState';
 
 type TabId = 'templates' | 'gallery';
 
@@ -58,7 +59,7 @@ export const LetterTemplatesPage: React.FC = () => {
   // Add / edit / delete follow the role matrix (Core HR: read & write)
   const isAdmin = canWrite(user?.role, 'core_hr');
 
-  const [tab, setTab] = useState<TabId>('templates');
+  const [tab, setTab] = useStickyState<TabId>('letters.tab', 'templates');
   const [templates, setTemplates] = useState<LetterTemplate[]>([]);
   const [gallery, setGallery] = useState<GalleryLetterTemplate[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);

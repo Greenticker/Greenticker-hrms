@@ -35,7 +35,7 @@ def hr(as_role):
 @pytest.fixture
 def connect(client, as_role):
     def do(portal, key=KEY, org="org1", **extra):
-        res = client.put(f"/api/job-portals/{portal}/connection", json={"credentials": {"api_key": key}, **extra}, headers=as_role("SUPER_ADMIN", org))
+        res = client.put(f"/api/job-portals/{portal}/connection", json={"credentials": {"api_key": key}, **extra}, headers=as_role("ADMIN", org))
         assert res.status_code == 200, res.text
         return res.json()
     return do
@@ -276,11 +276,11 @@ def test_credentials_are_encrypted_masked_and_kept(client, as_role, portals, con
 
     again = connect("foundit", view["connection"]["credentials"]["api_key"], enabled=False)        # sent back masked
     assert again["webhook"] is None and service._secrets_of(service.connection("org1", "foundit"))["credentials"] == {"api_key": KEY}
-    assert client.put("/api/job-portals/zwayam/connection", json={}, headers=as_role("SUPER_ADMIN")).status_code == 400
+    assert client.put("/api/job-portals/zwayam/connection", json={}, headers=as_role("ADMIN")).status_code == 400
 
 
 def test_testing_a_connection(client, as_role, portals, connect):
-    test = lambda: client.post("/api/job-portals/foundit/test", headers=as_role("SUPER_ADMIN"))  # noqa: E731
+    test = lambda: client.post("/api/job-portals/foundit/test", headers=as_role("ADMIN"))  # noqa: E731
     assert test().status_code == 404
     connect("foundit")
     assert test().json()["ok"] and service.connection("org1", "foundit")["status"] == "connected"
@@ -304,7 +304,7 @@ def test_who_may_do_what(client, as_role, portals, connect, new_job):
 
 def test_staging_server_cannot_post_to_production(client, as_role, portals, connect, new_job, publish, monkeypatch):
     body = {"credentials": {"api_key": KEY}, "environment": "production"}
-    put = lambda: client.put("/api/job-portals/foundit/connection", json=body, headers=as_role("SUPER_ADMIN"))  # noqa: E731
+    put = lambda: client.put("/api/job-portals/foundit/connection", json=body, headers=as_role("ADMIN"))  # noqa: E731
     assert put().status_code == 400
     monkeypatch.setenv("JOB_BOARD_ENV", "production")
     assert put().status_code == 200
@@ -321,14 +321,14 @@ def test_switches(client, as_role, portals, connect, new_job, publish, monkeypat
     connect("foundit", enabled=False)
     assert publish(job, "foundit").status_code == 400
     monkeypatch.delenv("JOB_BOARD_ENCRYPTION_KEY")
-    assert "JOB_BOARD_ENCRYPTION_KEY" in client.put("/api/job-portals/foundit/connection", json={}, headers=as_role("SUPER_ADMIN")).json()["error"]
+    assert "JOB_BOARD_ENCRYPTION_KEY" in client.put("/api/job-portals/foundit/connection", json={}, headers=as_role("ADMIN")).json()["error"]
 
 
 def test_disconnecting(client, as_role, portals, connect, new_job, publish, postings, run_worker):
     connect("foundit")
     job = new_job()
     publish(job, "foundit"), run_worker()
-    gone = lambda q="": client.delete(f"/api/job-portals/foundit/connection{q}", headers=as_role("SUPER_ADMIN"))  # noqa: E731
+    gone = lambda q="": client.delete(f"/api/job-portals/foundit/connection{q}", headers=as_role("ADMIN"))  # noqa: E731
     assert gone().status_code == 409 and gone("?force=true").status_code == 200
     assert not modules_store.portalConnections and "Close it on the portal" in postings(job)["foundit"]["lastError"]
 

@@ -34,6 +34,7 @@ import {
   Upload,
   Download,
 } from 'lucide-react';
+import { useStickyState } from '../utils/useStickyState';
 
 interface EmployeeDetailPageProps {
   employeeId: string;
@@ -48,9 +49,9 @@ export const EmployeeDetailPage: React.FC<EmployeeDetailPageProps> = ({ employee
   const [empAttendance, setEmpAttendance] = useState<AttendanceRecord[]>([]);
   const [shiftOptions, setShiftOptions] = useState<Shift[]>([]);
   const [loading, setLoading] = useState(true);
-  const [activeTab, setActiveTab] = useState<
+  const [activeTab, setActiveTab] = useStickyState<
     'personal' | 'employment' | 'bank_statutory' | 'documents'
-  >('personal');
+  >('employee.detail.tab', 'personal');
 
   // What the signed-in user may do with this record (decided by the server)
   const [access, setAccess] = useState<{

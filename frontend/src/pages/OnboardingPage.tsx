@@ -15,6 +15,7 @@ import {
   Trash2,
   AlertTriangle,
   X,
+  LogOut,
 } from 'lucide-react';
 import {
   AddressForm,
@@ -296,7 +297,11 @@ const ReadOnlyItem: React.FC<{ label: string; value?: string }> = ({ label, valu
 // ---- Main component ---------------------------------------------------------
 
 export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) => {
-  const { user, updateOnboardingStatus } = useAuth();
+  const { user, updateOnboardingStatus, logout } = useAuth();
+  // Steps are saved when you move on with Next, so only the current step's unsaved changes are lost
+  const signOut = () => {
+    if (window.confirm('Log out now? What you have saved so far is kept. Changes on this step since you last pressed Next are not saved.')) logout();
+  };
 
   const [currentStep, setCurrentStep] = useState<number>(
     Math.min(TOTAL_STEPS, Math.max(1, user?.onboardingStep || 1))
@@ -958,11 +963,20 @@ export const OnboardingPage: React.FC<OnboardingPageProps> = ({ onComplete }) =>
                 Please complete your onboarding profile. This ensures your payroll, statutory benefits, and insurance are set up correctly.
               </p>
             </div>
-            <div className="text-right sm:border-l sm:border-slate-100 sm:pl-6">
-              <span className="text-2xl font-black text-indigo-600 font-mono">
-                {currentStep}/{TOTAL_STEPS}
-              </span>
-              <p className="text-[11px] text-slate-400 font-medium">Step Progress</p>
+            <div className="flex items-center gap-4 sm:border-l sm:border-slate-100 sm:pl-6">
+              <div className="text-right">
+                <span className="text-2xl font-black text-indigo-600 font-mono">
+                  {currentStep}/{TOTAL_STEPS}
+                </span>
+                <p className="text-[11px] text-slate-400 font-medium">Step Progress</p>
+              </div>
+              <button
+                type="button"
+                onClick={signOut}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 whitespace-nowrap hover:bg-slate-50 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" aria-hidden="true" /> Log out
+              </button>
             </div>
           </div>
 

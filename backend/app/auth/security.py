@@ -34,9 +34,9 @@ def generate_token(user: dict, idle_minutes: Optional[int] = None, session_start
     return jwt.encode(payload, JWT_SECRET, algorithm="HS256")
 
 
-# Everyone but the Super Admin is also an employee: a person with a role (HR, Finance, ...) and an
+# A person with a role (HR, Finance, ...) and an
 # employee record can switch to the Employee view, where they have exactly an employee's access.
-NO_EMPLOYEE_VIEW = ("SUPER_ADMIN", "EMPLOYEE")
+NO_EMPLOYEE_VIEW = ("EMPLOYEE",)
 
 
 def can_act_as_employee(user: dict) -> bool:
@@ -159,7 +159,7 @@ def require_role(*allowed_roles, module: Optional[str] = None) -> Callable:
                 what = "read-only access" if setting == "READ_ONLY" else "no access"
                 raise ApiError(403, f"{ROLE_LABELS.get(user.get('role'), user.get('role'))} has {what} to "
                                     f"{MODULE_LABELS.get(mod, (mod or '').replace('_', ' '))} (set in Admin > Roles & permissions). "
-                                    "Ask the Super Admin or the Admin to change it.")
+                                    "Ask the Admin to change it.")
             raise ApiError(
                 403,
                 f"Access Denied. Requires one of [{', '.join(role_names(allowed_roles))}]. Current role: {user.get('role')}",

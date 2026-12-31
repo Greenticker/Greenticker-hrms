@@ -52,7 +52,7 @@ def test_changes_in_employee_view_reach_the_account(client):
 
 
 def test_who_cannot_switch(client):
-    for role, uid, emp in (("SUPER_ADMIN", "u_sa_view", "emp_sa_view"), ("EMPLOYEE", "u_e_view", "emp_e_view"), ("HR", "u_hr_noemp", None)):
+    for role, uid, emp in (("EMPLOYEE", "u_e_view", "emp_e_view"), ("HR", "u_hr_noemp", None)):
         h = _person(role, uid, emp)
         assert "canSwitchView" not in client.get("/api/auth/me", headers=h).json()["user"]
         assert client.post("/api/auth/view", json={"view": "EMPLOYEE"}, headers=h).status_code == 403

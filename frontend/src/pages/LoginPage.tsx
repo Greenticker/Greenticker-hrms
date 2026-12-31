@@ -86,14 +86,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess, onNavigateToSig
 
   const quickLogins = [
     {
-      role: 'SUPER_ADMIN' as Role,
-      title: 'Super Admin',
-      email: 'superadmin@vetan.ai',
-      pass: 'SuperAdmin@12345',
-      desc: 'Full RW: Code, tax rules, global masters, immutable retention & audit',
-      color: 'border-purple-300 bg-purple-50/70 hover:border-purple-500',
-    },
-    {
       role: 'ADMIN_1' as Role,
       title: 'Admin 1',
       email: 'admin1@vetan.ai',

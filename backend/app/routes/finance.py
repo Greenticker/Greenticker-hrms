@@ -37,7 +37,7 @@ ACCOUNTS = module_roles("accounting", ("ACCOUNTS",), mode="write")
 # Finance approves what Accounts prepared (maker-checker): a setting never adds approvers
 FINANCE = module_roles("accounting", ("FINANCE",), mode="write", grant=False)
 FIN_READ = module_roles("accounting", ("FINANCE", "ACCOUNTS", "AUDITORS"), mode="read")
-CONFIG = ("ADMIN", "SUPER_ADMIN", "FINANCE")
+CONFIG = ("ADMIN", "FINANCE")
 
 DEFAULT_LIMITS = {"TRAVEL": 50000, "FOOD": 5000, "ACCOMMODATION": 40000, "LEARNING": 30000, "MEDICAL": 15000,
                   "INTERNET": 2000, "TELEPHONE": 2000, "OFFICE_SUPPLIES": 10000, "OTHER": 10000}

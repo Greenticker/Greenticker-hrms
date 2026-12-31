@@ -30,7 +30,7 @@ from app.utils.workflow import employee_name, notify_user
 
 SYSTEM = {"_id": "system", "email": "system", "role": "SYSTEM", "firstName": "Autopilot", "lastName": ""}
 ACTIVE_OUT = ("TERMINATED", "INACTIVE", "EXITED", "RESIGNED")
-OWNERS = ("SUPER_ADMIN", "ADMIN")
+OWNERS = ("ADMIN",)
 MAX_AGE_DAYS = 60          # approvals older than this are left alone (old data, not today's work)
 DIGEST_HOUR = 8            # daily emails go out from 08:00 office time
 
@@ -309,7 +309,7 @@ async def deliver(mails: list) -> int:
 
 def _hr_users() -> list:
     from app.auth.employee_access import MASTER_WRITE_ROLES
-    return users_with_roles(tuple(r for r in MASTER_WRITE_ROLES if r not in ("SUPER_ADMIN",)) or MASTER_WRITE_ROLES)
+    return users_with_roles(MASTER_WRITE_ROLES)
 
 
 def _payroll_users() -> list:

@@ -3,7 +3,7 @@ role), role / module permissions, security policy (password rules, lockout, MFA,
 company settings, approval workflows, integrations (secrets never returned), backup / restore and
 the role-conflict report. Every change is written to the audit log with old and new values.
 
-Matrix: Admin manages users (not themselves); Super Admin has full configuration (logged);
+Matrix: Admin manages users (not themselves) and has full configuration (logged);
 Auditors view the logs; nobody else has access."""
 
 import json
@@ -23,25 +23,25 @@ from app.utils.workflow import actor_name, my_employee_id, notify_user
 
 router = APIRouter()
 
-USER_ADMINS = ("ADMIN", "ADMIN_1", "ADMIN_2", "SUPER_ADMIN")
-SA = ("SUPER_ADMIN",)
-# The company owners: the Super Admin and the main Admin login (the account that set up the company).
-# They edit system settings and every role permission.
-OWNERS = ("SUPER_ADMIN", "ADMIN")
-LOG_VIEWERS = ("SUPER_ADMIN", "AUDITORS")
-ROLES = ("SUPER_ADMIN", "ADMIN", "ADMIN_1", "ADMIN_2", "HR", "FINANCE", "ACCOUNTS", "AUDITORS", "MANAGER", "EMPLOYEE")
-PRIVILEGED = ("SUPER_ADMIN", "ADMIN", "ADMIN_1", "ADMIN_2", "HR", "FINANCE", "ACCOUNTS", "AUDITORS")
+USER_ADMINS = ("ADMIN", "ADMIN_1", "ADMIN_2")
+# The Admin role took over everything the retired Super Admin role did.
+SA = ("ADMIN",)
+# The company owners: the Admin logins. They edit system settings and every role permission.
+OWNERS = ("ADMIN",)
+LOG_VIEWERS = ("ADMIN", "AUDITORS")
+ROLES = ("ADMIN", "ADMIN_1", "ADMIN_2", "HR", "FINANCE", "ACCOUNTS", "AUDITORS", "MANAGER", "EMPLOYEE")
+PRIVILEGED = ("ADMIN", "ADMIN_1", "ADMIN_2", "HR", "FINANCE", "ACCOUNTS", "AUDITORS")
 GENERIC_LOCALPARTS = re.compile(r"^(admin|administrator|hr|hr\d*|finance|accounts?|payroll|test|testing|user\d*|info|support|helpdesk|it|office|"
                                 r"team|guest|demo|root|system|shared|common|temp)$", re.IGNORECASE)
 # Role pairs one person must never hold (across all their logins)
-CONFLICTING = [("SUPER_ADMIN", "FINANCE"), ("SUPER_ADMIN", "HR"), ("SUPER_ADMIN", "ACCOUNTS"), ("ADMIN", "FINANCE"),
-               ("FINANCE", "ACCOUNTS"), ("HR", "FINANCE"), ("AUDITORS", "SUPER_ADMIN"), ("AUDITORS", "FINANCE"), ("AUDITORS", "HR")]
+CONFLICTING = [("ADMIN", "FINANCE"), ("ADMIN", "HR"), ("ADMIN", "ACCOUNTS"),
+               ("FINANCE", "ACCOUNTS"), ("HR", "FINANCE"), ("AUDITORS", "ADMIN"), ("AUDITORS", "FINANCE"), ("AUDITORS", "HR")]
 
 DEFAULTS = {
     "passwordPolicy": {"minLength": 8, "requireUpper": True, "requireLower": True, "requireDigit": True, "requireSpecial": True,
                        "expiryDays": 90, "historyCount": 3},
     "lockout": {"maxAttempts": 5, "lockMinutes": 30},
-    "mfa": {"enabled": False, "roles": ["SUPER_ADMIN"], "otpMinutes": 5, "maxAttempts": 5},
+    "mfa": {"enabled": False, "roles": ["ADMIN"], "otpMinutes": 5, "maxAttempts": 5},
     "session": {"idleTimeoutMinutes": 30, "maxSessionHours": 12},
     "company": {"name": "", "financialYearStartMonth": 4, "currency": "INR", "currencySymbol": "₹", "timezone": "Asia/Kolkata",
                 "dateFormat": "DD/MM/YYYY", "emailTemplates": {
@@ -67,6 +67,13 @@ def system_settings() -> dict:
             for kk, vv in v.items():
                 s[k].setdefault(kk, json.loads(json.dumps(vv)))
     s.setdefault("rolePermissions", {})
+    # The Super Admin role was retired (the Admin role took it over): drop what was set for it
+    for perms in s["rolePermissions"].values():
+        if isinstance(perms, dict):
+            perms.pop("SUPER_ADMIN", None)
+    mfa_roles = s["mfa"].get("roles")
+    if isinstance(mfa_roles, list) and "SUPER_ADMIN" in mfa_roles:
+        s["mfa"]["roles"] = list(dict.fromkeys("ADMIN" if r == "SUPER_ADMIN" else r for r in mfa_roles))
     return s
 
 
@@ -161,7 +168,7 @@ async def public_settings(user: dict = Depends(require_auth)):
 
 @router.put("/admin/settings/{section}")
 async def save_section(section: str, request: Request, user: dict = Depends(require_role(OWNERS))):
-    """Company owners (Super Admin, main Admin) only, every change logged. Workflows in particular: approvers cannot change the
+    """Company owners (Admin) only, every change logged. Workflows in particular: approvers cannot change the
     rules that govern their own approvals."""
     s = system_settings()
     if section not in ("passwordPolicy", "lockout", "mfa", "session", "company", "workflows", "integrations"):
@@ -273,15 +280,15 @@ async def test_integration(name: str, user: dict = Depends(require_role(OWNERS))
 
 # ------------------------------------------------------------------ roles & permissions
 
-# Who may change role permissions. The owners (Super Admin, main Admin) may change every cell. Admin 1 /
+# Who may change role permissions. The owners (Admin) may change every cell. Admin 1 /
 # Admin 2 may too, within limits that stop them widening their own access: they never change an admin
-# role or the Super Admin, nor salary, audit-log or system settings.
-PERMISSION_EDITORS = ("SUPER_ADMIN", "ADMIN", "ADMIN_1", "ADMIN_2")
+# role, nor salary, audit-log or system settings.
+PERMISSION_EDITORS = ("ADMIN", "ADMIN_1", "ADMIN_2")
 ADMIN_ROLES = ("ADMIN", "ADMIN_1", "ADMIN_2")
 EDITABLE_ROLES = ("ADMIN", "ADMIN_1", "ADMIN_2", "HR", "FINANCE", "ACCOUNTS", "AUDITORS", "IT")
-FIXED_MODULES = ("system_config",)                       # system settings stay with the Super Admin
-SUPER_ADMIN_ONLY_MODULES = ("payroll", "audit_log")      # salary data and the audit trail
-ROLE_LABELS = {"SUPER_ADMIN": "Super Admin", "ADMIN": "Admin", "ADMIN_1": "Admin 1", "ADMIN_2": "Admin 2", "HR": "HR",
+FIXED_MODULES = ("system_config",)                       # system settings stay with the Admin
+OWNER_ONLY_MODULES = ("payroll", "audit_log")            # salary data and the audit trail
+ROLE_LABELS = {"ADMIN": "Admin", "ADMIN_1": "Admin 1", "ADMIN_2": "Admin 2", "HR": "HR",
                "FINANCE": "Finance", "ACCOUNTS": "Accounts", "AUDITORS": "Auditors", "IT": "IT"}
 MODULE_LABELS = {
     "core_hr": "Core HR (employees, documents, org masters)", "asset": "Assets", "employee_adv_loan": "Employee advances & loans",
@@ -297,21 +304,16 @@ MODULE_LABELS = {
 def _edit_refusal(editor_role: str, role: str, module: Optional[str], access: Optional[str]) -> Optional[str]:
     """Why this editor may not set this permission, or None."""
     from app.auth.module_access import NO_ADMIN_MODULES
-    if role not in ("SUPER_ADMIN",) + EDITABLE_ROLES:
+    if role not in EDITABLE_ROLES:
         return "Managers and employees get their access from their team, not from role settings."
     if editor_role in OWNERS:
         return None
-    if role == "SUPER_ADMIN":
-        return "The Super Admin's permissions cannot be changed."
-    if role not in EDITABLE_ROLES:
-        return "Managers and employees get their access from their team, not from role settings."
     if module in FIXED_MODULES:
-        return "System configuration stays with the Super Admin."
-    if editor_role != "SUPER_ADMIN":
-        if role in ADMIN_ROLES:
-            return "Only the Super Admin can change the permissions of an admin role."
-        if module in SUPER_ADMIN_ONLY_MODULES:
-            return "Only the Super Admin can change who has access to payroll and the audit log."
+        return "System configuration stays with the Admin."
+    if role in ADMIN_ROLES:
+        return "Only the Admin can change the permissions of an admin role."
+    if module in OWNER_ONLY_MODULES:
+        return "Only the Admin can change who has access to payroll and the audit log."
     if access is None:
         return None
     if role == "AUDITORS" and access == "READ_WRITE":
@@ -327,7 +329,7 @@ async def roles_matrix(user: dict = Depends(require_role(USER_ADMINS, "AUDITORS"
     from app.auth.role_sets import module_allows
     editor = user.get("role")
     can_edit = editor in PERMISSION_EDITORS
-    roles = ("SUPER_ADMIN",) + EDITABLE_ROLES
+    roles = EDITABLE_ROLES
 
     def level(module: str, role: str, apply: bool) -> str:
         w, r = default_write_roles(module), default_read_roles(module)
@@ -350,7 +352,7 @@ async def roles_matrix(user: dict = Depends(require_role(USER_ADMINS, "AUDITORS"
 @router.put("/admin/roles/{role}/permissions")
 async def set_permissions(role: str, request: Request, user: dict = Depends(require_role(PERMISSION_EDITORS))):
     from app.auth.module_access import MATRIX
-    if role not in ("SUPER_ADMIN",) + EDITABLE_ROLES:
+    if role not in EDITABLE_ROLES:
         raise ApiError(400, "Unknown role.")
     b = await read_body(request)
     if not isinstance(b, dict) or not b:
@@ -381,7 +383,7 @@ async def set_permissions(role: str, request: Request, user: dict = Depends(requ
 async def reset_permissions(role: str, user: dict = Depends(require_role(PERMISSION_EDITORS))):
     """Back to the defaults for every module this editor may change."""
     from app.auth.module_access import MATRIX
-    if role not in ("SUPER_ADMIN",) + EDITABLE_ROLES:
+    if role not in EDITABLE_ROLES:
         raise ApiError(400, "Unknown role.")
     overrides = system_settings()["rolePermissions"]
     changes = []
@@ -425,8 +427,8 @@ async def create_user(request: Request, user: dict = Depends(require_role(USER_A
         errors.append("Choose a valid role.")
     if emp_id and emp_id == my_employee_id(user):
         errors.append("You cannot create a login for yourself.")
-    if role in ("SUPER_ADMIN", "ADMIN") and user.get("role") not in SA:
-        errors.append("Only a Super Admin can create Super Admin / Admin logins.")
+    if role == "ADMIN" and user.get("role") not in SA:
+        errors.append("Only an Admin can create Admin logins.")
     if emp and any(u.get("employeeId") == emp_id for u in db_store.users.values()):
         errors.append(f"{emp.get('firstName')} {emp.get('lastName')} already has a login; one person, one login.")
     email = js_str(b.get("email") or (emp or {}).get("workEmail") or "").strip().lower()
@@ -457,14 +459,14 @@ async def change_role(uid: str, request: Request, user: dict = Depends(require_r
         raise ApiError(404, "User not found.")
     if uid == user["_id"] or (target.get("employeeId") and target["employeeId"] == my_employee_id(user)):
         audit(user, "SELF_ROLE_CHANGE_BLOCKED", "ADMIN", "User", uid, {"requestedRole": (await read_body(request)).get("role")})
-        raise ApiError(403, "You cannot change your own role. Another Super Admin must do it.")
+        raise ApiError(403, "You cannot change your own role. Another Admin must do it.")
     role = (await read_body(request)).get("role")
     if role not in ROLES:
         raise ApiError(400, "Choose a valid role.")
     if role == target.get("role"):
         raise ApiError(400, "The user already has this role.")
     if user.get("role") not in SA:
-        # Admins request; a Super Admin approves (second approval)
+        # Admin 1 / Admin 2 request; an Admin approves (second approval)
         target["pendingRoleChange"] = {"role": role, "requestedBy": actor_name(user), "requestedByUserId": user["_id"], "requestedAt": now_iso()}
         for u in db_store.users.values():
             if u.get("role") in SA and u["_id"] != user["_id"]:
@@ -504,10 +506,10 @@ async def set_status(uid: str, request: Request, user: dict = Depends(require_ro
     if uid == user["_id"]:
         raise ApiError(403, "You cannot deactivate or reactivate your own login.")
     if target.get("role") in SA and user.get("role") not in OWNERS:
-        raise ApiError(403, "Only the Super Admin or the main Admin can change a Super Admin login.")
+        raise ApiError(403, "Only an Admin can change an Admin login.")
     active = bool((await read_body(request)).get("isActive"))
     if not active and target.get("role") in SA and not other_active_super_admin(uid):
-        raise ApiError(409, "This is the only active Super Admin login. Give another login the Super Admin role first.")
+        raise ApiError(409, "This is the only active Admin login. Give another login the Admin role first.")
     old = target.get("isActive", True)
     target["isActive"] = active
     changes = [{"field": "isActive", "oldValue": old, "newValue": active}]
@@ -516,7 +518,7 @@ async def set_status(uid: str, request: Request, user: dict = Depends(require_ro
         left = detach_from_departed_employee(target)
         if left:
             changes.append({"field": "employeeId", "oldValue": left, "newValue": None})
-            message = ("Super Admin login reactivated. It was linked to an employee who has left, so it is now a system login "
+            message = ("Admin login reactivated. It was linked to an employee who has left, so it is now a system login "
                        "with no employee record; link it to the person who should hold it when ready.")
     audit(user, "USER_ACTIVATED" if active else "USER_DEACTIVATED", "ADMIN", "User", uid, {"changes": changes})
     return {"user": _user_row(target), "message": message}
@@ -530,7 +532,7 @@ def other_active_super_admin(uid: str) -> bool:
 
 
 def detach_from_departed_employee(login: dict) -> Optional[str]:
-    """A Super Admin login tied to someone who has left would be refused at sign-in. Unlink it (both ways) so the
+    """An Admin login tied to someone who has left would be refused at sign-in. Unlink it (both ways) so the
     login works on its own; returns the employee it was linked to, or None."""
     emp = db_store.employees.get(login.get("employeeId") or "")
     if not emp or emp.get("status") not in EXITED_STATUSES:
@@ -543,7 +545,7 @@ def detach_from_departed_employee(login: dict) -> Optional[str]:
 
 
 def disable_login_on_exit(login: Optional[dict], actor: dict) -> bool:
-    """Called when an employee leaves. Their login is switched off, except the last active Super Admin login:
+    """Called when an employee leaves. Their login is switched off, except the last active Admin login:
     that would lock everyone out of system settings, so it is detached from the employee instead and the
     owners are told to give the role to someone else. Returns whether the login was switched off."""
     if not login:
@@ -557,10 +559,10 @@ def disable_login_on_exit(login: Optional[dict], actor: dict) -> bool:
             emp["userId"] = None
         for u in db_store.users.values():
             if u.get("role") in OWNERS and u.get("isActive", True) and u["_id"] != login["_id"]:
-                notify_user(u["_id"], "Super Admin login kept active",
-                            f"{login.get('email')} belonged to an employee who has left. It was kept active (it is the only Super Admin) "
-                            "and unlinked from them. Give the Super Admin role to the right person.", "ADMIN")
-        audit(actor, "SUPER_ADMIN_LOGIN_KEPT", "ADMIN", "User", login["_id"], {"detachedEmployeeId": emp_id})
+                notify_user(u["_id"], "Admin login kept active",
+                            f"{login.get('email')} belonged to an employee who has left. It was kept active (it is the only Admin) "
+                            "and unlinked from them. Give the Admin role to the right person.", "ADMIN")
+        audit(actor, "ADMIN_LOGIN_KEPT", "ADMIN", "User", login["_id"], {"detachedEmployeeId": emp_id})
         return False
     login["isActive"] = False
     login["deactivatedOn"] = now_iso()

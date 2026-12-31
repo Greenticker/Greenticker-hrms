@@ -15,7 +15,7 @@ from app.stores.modules_store import modules_store
 from app.utils.jsutil import js_str, num, today_str
 from app.auth.role_sets import module_roles
 
-ALL_SCOPE = ("HR", "AUDITORS", "SUPER_ADMIN", "ADMIN")
+ALL_SCOPE = ("HR", "AUDITORS", "ADMIN")
 INACTIVE = ("EXITED", "TERMINATED", "INACTIVE")
 SALARY_ROLES = module_roles("payroll", ("HR", "FINANCE", "AUDITORS"), mode="read")
 PII_ROLES = module_roles("core_hr", ("HR", "FINANCE", "AUDITORS"), mode="read", grant=False)
@@ -221,7 +221,7 @@ SOURCES = {
     },
     "assets": {
         "label": "Assets", "rows": "one row per asset", "period": None,
-        "roles": ("ADMIN", "ADMIN_1", "ADMIN_2", "SUPER_ADMIN", "IT", "HR", "FINANCE", "ACCOUNTS", "AUDITORS", "TEAM"), "load": _asset_rows,
+        "roles": ("ADMIN", "ADMIN_1", "ADMIN_2", "IT", "HR", "FINANCE", "ACCOUNTS", "AUDITORS", "TEAM"), "load": _asset_rows,
         "fields": [
             _r("assetTag", "Asset tag", "text"), _r("assetName", "Asset name", "text", "name"), _r("assetType", "Asset type", "choice", "type", words=True),
             _r("serialNumber", "Serial number", "text"), _r("assetStatus", "Asset status", "choice", "status", words=True), _r("vendor", "Vendor", "choice"),

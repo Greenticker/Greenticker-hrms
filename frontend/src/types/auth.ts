@@ -1,5 +1,4 @@
 export type Role =
-  | 'SUPER_ADMIN'
   | 'ADMIN_1'
   | 'ADMIN_2'
   | 'FINANCE'

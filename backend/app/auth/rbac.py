@@ -1,5 +1,4 @@
 ROLES = [
-    "SUPER_ADMIN",
     "ADMIN_1",
     "ADMIN_2",
     "FINANCE",
@@ -100,7 +99,6 @@ ALL_PERMISSIONS = [v for k, v in vars(Permissions).items() if not k.startswith("
 P = Permissions
 
 ROLE_PERMISSIONS = {
-    "SUPER_ADMIN": list(ALL_PERMISSIONS),
     "ADMIN": list(ALL_PERMISSIONS),
     "ADMIN_1": [
         P.EMPLOYEE_VIEW_ALL, P.EMPLOYEE_VIEW_TEAM, P.EMPLOYEE_VIEW_SELF, P.EMPLOYEE_CREATE,

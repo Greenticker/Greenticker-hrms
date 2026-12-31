@@ -22,6 +22,7 @@ const DEFAULT_ELIGIBILITY: CycleEligibility = {
 import { ReasonDialog } from './GoalSheetView';
 
 import { officeToday } from '../../utils/officeDate';
+import { useStickyState } from '../../utils/useStickyState';
 /** Used only until grades are set up in Departments & Org. */
 const FALLBACK_GRADES = ['L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7', 'L8'].map((code) => ({ code, name: '' }));
 
@@ -921,7 +922,7 @@ const QuestionsPanel: React.FC = () => {
 type SetupTab = 'cycles' | 'templates' | 'library' | 'competencies' | 'questions' | 'bulk' | 'reminders';
 
 export const PmsSetup: React.FC<{ onChanged: () => void }> = ({ onChanged }) => {
-  const [tab, setTab] = useState<SetupTab>('cycles');
+  const [tab, setTab] = useStickyState<SetupTab>('pms.setup.tab', 'cycles');
   const tabs: [SetupTab, string, React.ComponentType<{ className?: string }>][] = [
     ['cycles', 'Cycles', CalendarRange],
     ['templates', 'Templates', Layers],

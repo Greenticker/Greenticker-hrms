@@ -5,6 +5,7 @@ import { exportToExcel } from '../../utils/exportUtils';
 import { PmsReports as Reports } from '../../types/pms';
 import { STATUS_STYLE } from './GoalSheetView';
 import { APPRAISAL_STATUS, AppraisalBadge, RATING_LABEL } from './AppraisalPanel';
+import { useStickyState } from '../../utils/useStickyState';
 
 type View = 'status' | 'spread' | 'ratings' | 'feedback' | 'training';
 
@@ -82,7 +83,7 @@ const CHECKIN_LABEL: Record<string, string> = { Q1: 'Q1 check-in', Q2: 'Q2 check
 export const PmsReports: React.FC<{ onOpenEmployee: (employeeId: string) => void }> = ({ onOpenEmployee }) => {
   const [data, setData] = useState<Reports | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [view, setView] = useState<View>('status');
+  const [view, setView] = useStickyState<View>('pms.reports.view', 'status');
   useEffect(() => {
     pmsService.getReports().then(setData).catch((err) => setError(err?.message || 'Could not load reports.'));
   }, []);

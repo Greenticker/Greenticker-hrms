@@ -179,7 +179,7 @@ export const JobPortalsPanel: React.FC<{ jobId: string; jobTitle: string; canPub
           <section className="space-y-2" aria-labelledby="jp-publish">
             <h3 id="jp-publish" className="font-semibold text-slate-800">Publish</h3>
             {portals === null ? <p className="text-xs text-slate-500">Loading portals…</p> : usable.length === 0 ? (
-              <p className="text-xs text-slate-500">No job portal is connected. The Super Admin connects them in System Settings &gt; Integrations.</p>
+              <p className="text-xs text-slate-500">No job portal is connected. The Admin connects them in System Settings &gt; Integrations.</p>
             ) : (
               <>
                 <div className="grid sm:grid-cols-2 gap-3">

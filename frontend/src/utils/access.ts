@@ -66,10 +66,10 @@ export const canRead = (role: string | undefined, module: ModuleId) =>
   moduleAllows(role, accessOf(role, module) !== 'NO_ACCESS' && role ? [role] : [], module, 'read');
 
 /** Roles that create / edit employee master data, org masters and employee documents. Mirrors MASTER_WRITE_ROLES in backend/app/auth/employee_access.py. */
-export const MASTER_WRITE_ROLES = moduleRoles('core_hr', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'], 'write');
+export const MASTER_WRITE_ROLES = moduleRoles('core_hr', ['ADMIN', 'ADMIN_1', 'HR'], 'write');
 
 /** Roles that see the whole employee master (employee:view_all). */
-export const VIEW_ALL_EMPLOYEE_ROLES = moduleRoles('core_hr', ['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'IT']);
+export const VIEW_ALL_EMPLOYEE_ROLES = moduleRoles('core_hr', ['ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'IT']);
 
 export const canWriteMaster = (role: string | undefined) => !!role && MASTER_WRITE_ROLES.includes(role);
 

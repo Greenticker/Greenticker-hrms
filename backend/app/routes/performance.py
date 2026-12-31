@@ -31,8 +31,8 @@ require_role = module_guard("performance")  # role lists here follow the module'
 
 # HR runs the performance cycle (role list: a setting can add or remove roles)
 HR_ROLE = module_roles("performance", ("HR",), mode="write")
-# Sheet 7_Roles: HR and Management see everyone (Management = Super Admin / Admin / HR here)
-VIEW_ALL_ROLES = module_roles("performance", ("SUPER_ADMIN", "ADMIN", "HR"), mode="read")
+# Sheet 7_Roles: HR and Management see everyone (Management = Admin / HR here)
+VIEW_ALL_ROLES = module_roles("performance", ("ADMIN", "HR"), mode="read")
 MODULE = "PERFORMANCE"
 
 

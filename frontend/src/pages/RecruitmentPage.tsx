@@ -209,7 +209,7 @@ export const recruitmentTabs = (role: string | undefined,
   counts: { requisitions?: number; candidates?: number; interviews?: number; approvals?: number; referrals?: number } = {}) => {
   const isRecruiter = canWrite(role, 'recruitment');
   const isManager = role === 'MANAGER';
-  const isApprover = moduleRoles('recruitment', ['FINANCE', 'SUPER_ADMIN', 'ADMIN'], 'write', false).includes(role || '');
+  const isApprover = moduleRoles('recruitment', ['FINANCE', 'ADMIN'], 'write', false).includes(role || '');
   const seesRequisitions = isRecruiter || isManager || isApprover || role === 'AUDITORS';
   const seesCandidates = canRead(role, 'recruitment') || isManager;
   const n = (label: string, c?: number) => (c === undefined ? label : `${label} (${c})`);
@@ -227,10 +227,10 @@ export const recruitmentTabs = (role: string | undefined,
 export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => void }> = ({ onSelectEmployee }) => {
   const { user } = useAuth();
   const role = user?.role;
-  const isRecruiter = canWrite(role, 'recruitment'); // HR, Admin 1/2, Super Admin, Admin
+  const isRecruiter = canWrite(role, 'recruitment'); // HR, Admin 1/2, Admin
   const canSeePipeline = canRead(role, 'recruitment'); // + Finance, Auditors (read only)
   const isManager = role === 'MANAGER';
-  const isApprover = moduleRoles('recruitment', ['FINANCE', 'SUPER_ADMIN', 'ADMIN'], 'write', false).includes(role || '');
+  const isApprover = moduleRoles('recruitment', ['FINANCE', 'ADMIN'], 'write', false).includes(role || '');
   const canHire = canWriteMaster(role);
   const canRaise = isRecruiter || isManager;
   const seesRequisitions = canRaise || isApprover || role === 'AUDITORS';
@@ -1731,7 +1731,7 @@ export const RecruitmentPage: React.FC<{ onSelectEmployee?: (empId: string) => v
             {offerAboveBand && (
               <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 flex gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                Above the band maximum. The offer will go to Finance / Super Admin for approval and is e-mailed only after approval.
+                Above the band maximum. The offer will go to Finance / Admin for approval and is e-mailed only after approval.
               </div>
             )}
             <Errors errors={errors} />

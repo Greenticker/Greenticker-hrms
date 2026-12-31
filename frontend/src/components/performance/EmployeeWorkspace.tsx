@@ -6,6 +6,7 @@ import { GoalSheetView } from './GoalSheetView';
 import { CheckinsPanel } from './CheckinsPanel';
 import { Feedback360Panel } from './Feedback360Panel';
 import { AppraisalPanel } from './AppraisalPanel';
+import { useStickyState } from '../../utils/useStickyState';
 
 type SubTab = 'goals' | 'checkins' | 'feedback' | 'appraisal' | 'notes';
 
@@ -20,7 +21,7 @@ interface Props {
 
 /** Everything about one employee's cycle: goals, check-ins, 360° and the year-end appraisal. */
 export const EmployeeWorkspace: React.FC<Props> = ({ sheet, rules, library, isOwner, onSheetChange, onBack }) => {
-  const [tab, setTab] = useState<SubTab>('goals');
+  const [tab, setTab] = useStickyState<SubTab>('pms.workspace.tab', 'goals');
   const tabs: [SubTab, string, React.ComponentType<{ className?: string }>][] = [
     ['goals', 'Goals', Target],
     ['checkins', 'Check-ins', MessageSquareText],

@@ -513,7 +513,7 @@ export const AttendancePage: React.FC = () => {
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-500 font-bold uppercase text-[10px] tracking-wider font-mono">
                   <th className="py-3.5 px-4">Date & Shift</th>
 
-                  {['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'].includes(user?.role || '') && (
+                  {['ADMIN', 'ADMIN_1', 'HR'].includes(user?.role || '') && (
                     <th className="py-3.5 px-4">Employee</th>
                   )}
 
@@ -552,7 +552,7 @@ export const AttendancePage: React.FC = () => {
                       )}
                     </td>
 
-                    {['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'].includes(user?.role || '') && (
+                    {['ADMIN', 'ADMIN_1', 'HR'].includes(user?.role || '') && (
                       <td className="py-3 px-4">
                         <span className="font-bold text-slate-900 block">
                           {r.employeeName}
@@ -604,7 +604,7 @@ export const AttendancePage: React.FC = () => {
                             : 'bg-rose-50 text-rose-700 border-rose-200'
                         }`}
                       >
-                        {r.status.replace('_', ' ')}
+                        {(r.status || 'NOT MARKED').replace('_', ' ')}
                       </span>
 
                       {r.isRegularized && (
@@ -615,7 +615,7 @@ export const AttendancePage: React.FC = () => {
                     </td>
 
                     <td className="py-3 px-4 text-right">
-                      {['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'].includes(user?.role || '') && (
+                      {['ADMIN', 'ADMIN_1', 'HR'].includes(user?.role || '') && (
                         <button
                           onClick={() => {
                             setRegularizeRecord(r);

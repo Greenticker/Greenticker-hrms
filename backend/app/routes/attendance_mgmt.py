@@ -42,10 +42,10 @@ require_role = module_guard("attendance")  # role lists here follow the module's
 
 ATT_HR = module_roles("attendance", MASTER_WRITE_ROLES, mode="write")
 ATT_ADMIN_ROLES = module_roles("attendance", MASTER_WRITE_ROLES + ("ADMIN_2",), mode="write")  # HR + admins manage attendance
-DEVICE_ROLES = module_roles("attendance", ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "ADMIN_2"), grant=False)  # device configuration
+DEVICE_ROLES = module_roles("attendance", ("ADMIN", "ADMIN_1", "ADMIN_2"), grant=False)  # device configuration
 ATT_READ_ALL = module_roles("attendance", ATT_ADMIN_ROLES + ("AUDITORS",), mode="read")
 # A month unlock is approved by someone other than the requester: a setting never adds approvers
-UNLOCK_APPROVERS = module_roles("attendance", ("SUPER_ADMIN", "ADMIN", "HR", "ADMIN_1"), grant=False)
+UNLOCK_APPROVERS = module_roles("attendance", ("ADMIN", "HR", "ADMIN_1"), grant=False)
 _TIME = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 PRESENT_STATUSES = ("PRESENT", "LATE", "WORK_FROM_HOME", "HALF_DAY")
 
@@ -291,7 +291,7 @@ async def request_unlock(request: Request, user: dict = Depends(require_role(ATT
     lock = modules_store.attendanceLocks[month]
     lock["unlockRequest"] = {"reason": reason, "by": actor_name(user), "byUserId": user["_id"], "at": now_iso()}
     lock["history"].append({"action": "UNLOCK_REQUESTED", "by": actor_name(user), "at": now_iso(), "reason": reason})
-    notify_roles(("SUPER_ADMIN", "HR", "ADMIN"), "Attendance unlock needs approval", f"{actor_name(user)} asked to unlock {month}: {reason}",
+    notify_roles(("ADMIN", "HR"), "Attendance unlock needs approval", f"{actor_name(user)} asked to unlock {month}: {reason}",
                  "ATTENDANCE", exclude_user_id=user["_id"])
     audit(user, "ATTENDANCE_UNLOCK_REQUESTED", "ATTENDANCE", "AttendanceMonth", month, {"reason": reason})
     return {"lock": lock}
@@ -416,7 +416,17 @@ async def raise_request(request: Request, user: dict = Depends(require_auth)):
 
 
 @router.get("/attendance/requests")
-async def list_requests(scope: str = "mine", status: Optional[str] = None, user: dict = Depends(require_auth)):
+async def list_requests(scope: str = "mine", status: Optional[str] = None, kind: Optional[str] = None,
+                        dateFrom: Optional[str] = None, dateTo: Optional[str] = None, user: dict = Depends(require_auth)):
+    """dateFrom / dateTo (YYYY-MM-DD, both optional) pick requests by the attendance date they are for."""
+    for label, value in (("From date", dateFrom), ("To date", dateTo)):
+        if value:
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                raise ApiError(400, f"{label} must be a date (YYYY-MM-DD).")
+    if dateFrom and dateTo and dateFrom > dateTo:
+        raise ApiError(400, "From date cannot be after To date.")
     me = my_employee_id(user)
     items = list(modules_store.attendanceRequests.values())
     if scope == "approvals":
@@ -430,6 +440,12 @@ async def list_requests(scope: str = "mine", status: Optional[str] = None, user:
         items = [r for r in items if r["employeeId"] == me]
     if status and status != "ALL":
         items = [r for r in items if r["status"] == status]
+    if kind and kind != "ALL":
+        items = [r for r in items if r["kind"] == kind]
+    if dateFrom:
+        items = [r for r in items if (r.get("date") or "") >= dateFrom]
+    if dateTo:
+        items = [r for r in items if (r.get("date") or "") <= dateTo]
     items.sort(key=lambda r: r["raisedAt"], reverse=True)
     return {"requests": [_req_view(r, user) for r in items]}
 

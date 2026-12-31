@@ -4,6 +4,7 @@ import { pmsService } from '../../services/pmsService';
 import { exportToExcel } from '../../utils/exportUtils';
 import { CalibrationRow, IncrementRow, PayrollRow, Pip } from '../../types/pms';
 import { AppraisalBadge, PipCard, RATING_LABEL } from './AppraisalPanel';
+import { useStickyState } from '../../utils/useStickyState';
 
 type View = 'calibration' | 'payroll' | 'pips';
 
@@ -336,7 +337,7 @@ const Pips: React.FC<{ isHR: boolean }> = ({ isHR }) => {
 // ------------------------------------------------------------------- shell
 
 export const YearEndAdmin: React.FC<{ isHR: boolean; onOpenEmployee: (employeeId: string) => void }> = ({ isHR, onOpenEmployee }) => {
-  const [view, setView] = useState<View>('calibration');
+  const [view, setView] = useStickyState<View>('pms.yearend.view', 'calibration');
   const views: [View, string, React.ComponentType<{ className?: string }>, boolean][] = [
     ['calibration', 'Calibration', BarChart3, true],
     ['payroll', 'Payroll', Banknote, isHR],

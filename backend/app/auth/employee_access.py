@@ -20,7 +20,7 @@ from app.auth.role_sets import module_roles
 
 # Roles that may create / edit employee master data, org masters and employee documents
 # (core_hr READ_WRITE in module_access.MATRIX, plus the legacy full-access ADMIN).
-MASTER_WRITE_ROLES = module_roles("core_hr", ("ADMIN", "SUPER_ADMIN", "ADMIN_1", "HR"), mode="write")
+MASTER_WRITE_ROLES = module_roles("core_hr", ("ADMIN", "ADMIN_1", "HR"), mode="write")
 
 # Roles that see bank / statutory identifiers unmasked (payroll maker and checker need them).
 # (never granted by a role setting, only taken away: identifiers stay with the payroll roles)

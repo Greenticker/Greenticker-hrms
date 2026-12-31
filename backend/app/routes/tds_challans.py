@@ -14,7 +14,10 @@ DELETE /api/payroll/challans/{id}/receipt                           remove it
 
 The employee rows come from the approved / paid payslips and the paid full-and-final settlements of the month (the
 same rows Form 24Q uses). Each row's tax can sit on one challan only. A new challan takes every row of the month
-with tax that is not on another challan yet. Late pay fee, acknowledgement number and cheque / DD number are optional.
+with tax that is not on another challan yet. A challan can be recorded for any month up to the current one, whether
+or not that month's payroll has been run; employees are allocated once there is payroll. Late pay fee, penalty,
+tender date, acknowledgement number and cheque / DD number are optional. The fields follow the bank's challan receipt
+(ITNS 281): major and minor head, section / payment code, tax break-up, mode of payment, bank reference, tender date.
 Every challan is also listed in that quarter's Form 24Q, and is locked once the quarter is filed.
 Tax deducted in a month is due by the 7th of the next month (30 April for March).
 """
@@ -42,10 +45,14 @@ VIEWERS = READ_ALL + ("ACCOUNTS",)
 QUARTERS = {"Q1": (4, 5, 6), "Q2": (7, 8, 9), "Q3": (10, 11, 12), "Q4": (1, 2, 3)}
 QUARTER_LABEL = {"Q1": "1st Quarter", "Q2": "2nd Quarter", "Q3": "3rd Quarter", "Q4": "4th Quarter"}
 MINOR_HEADS = {"200": "TDS payable by taxpayer (200)", "400": "TDS regular assessment (400)"}
+MAJOR_HEADS = {"0021": "Income Tax (Other than Companies) (0021)", "0020": "Corporation Tax (Companies) (0020)"}
+# Salary TDS: section 392 / payment code 1002 under the Income-tax Act, 2025 (from FY 2026-27); section 192 / 92B before it
+SECTION_CODES = {"1002": {"section": "392", "label": "Payment of Employees other than Government Employees - 392 (1002)", "fromFy": 2026},
+                 "92B": {"section": "192", "label": "Salary to employees other than Government employees - 192 (92B)", "toFy": 2025}}
 PAYMENT_MODES = ("Net Banking", "Debit Card", "RTGS/NEFT", "Over the Counter", "Payment Gateway")
 RECEIPT_TYPES = (".pdf", ".jpg", ".jpeg", ".png")
 AMOUNTS = (("tds", "TDS"), ("surcharge", "Surcharge"), ("educationCess", "Education cess"), ("interest", "Interest"),
-           ("others", "Others"), ("lateFee", "Late pay fee"))
+           ("penalty", "Penalty"), ("others", "Others"), ("lateFee", "Late pay fee"))
 _MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 _FY = re.compile(r"^(\d{4})-(\d{2})$")
 
@@ -81,6 +88,10 @@ def due_date(month: str) -> str:
         return f"{y}-04-30"
     ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
     return f"{ny}-{nm:02d}-07"
+
+
+def section_code_for(fy: str) -> str:
+    return "1002" if int(fy[:4]) >= 2026 else "92B"
 
 
 def _parse_fy(fy: Optional[str]) -> str:
@@ -151,8 +162,8 @@ def _clean(b: dict, month: str, exclude_id: Optional[str] = None) -> dict:
     if not _MONTH.match(month):
         raise ApiError(400, "Choose the payroll month.")
     errors: list = []
-    if not month_rows(month):
-        errors.append(f"There is no approved payroll for {month}, so there is no TDS to deposit.")
+    if month > office_today_str()[:7]:
+        errors.append("The payroll month cannot be in the future.")
     serial = js_str(b.get("challanSerialNo") or "").strip()
     if not re.fullmatch(r"\d{1,5}", serial):
         errors.append("Challan serial no. is required: up to 5 digits.")
@@ -177,6 +188,17 @@ def _clean(b: dict, month: str, exclude_id: Optional[str] = None) -> dict:
     minor = js_str(b.get("minorHead") or "200")
     if minor not in MINOR_HEADS:
         errors.append("Minor head code must be 200 or 400.")
+    major = js_str(b.get("majorHead") or "0021")
+    if major not in MAJOR_HEADS:
+        errors.append("Major head must be 0021 (Income Tax, other than companies) or 0020 (Corporation Tax, companies).")
+    code = js_str(b.get("sectionCode") or section_code_for(fy_of(month)))
+    if code not in SECTION_CODES:
+        errors.append("Choose the section / nature of payment.")
+    tender = None
+    if b.get("tenderDate"):
+        tender = _date(b.get("tenderDate"), "Tender date", errors)
+        if tender and paid and tender > paid:
+            errors.append("Tender date cannot be after the payment date.")
     cheque = js_str(b.get("chequeDdNumber") or "").strip()
     if cheque == "0":
         cheque = ""
@@ -197,7 +219,7 @@ def _clean(b: dict, month: str, exclude_id: Optional[str] = None) -> dict:
     parts = round(sum(amounts.values()), 2)
     total = _num(b.get("totalAmount"), "Total challan amount", errors) if b.get("totalAmount") not in (None, "") else parts
     if abs(total - parts) > 0.5:
-        errors.append(f"Total challan amount Rs {total:,.2f} does not match TDS + surcharge + cess + interest + others + late fee "
+        errors.append(f"Total challan amount Rs {total:,.2f} does not match TDS + surcharge + cess + interest + penalty + others + late fee "
                       f"(Rs {parts:,.2f}).")
     if serial and bsr and paid and any(c["_id"] != exclude_id and (c["bsrCode"], c["challanSerialNo"], c["paymentDate"]) == (bsr, serial.zfill(5), paid)
                                        for c in modules_store.tdsChallans.values()):
@@ -207,8 +229,8 @@ def _clean(b: dict, month: str, exclude_id: Optional[str] = None) -> dict:
     return {
         "month": month, "fy": fy_of(month), "quarter": quarter_of(month), "dueDate": due_date(month),
         "challanSerialNo": serial.zfill(5), "bsrCode": bsr, "bankName": bank, "voucherDate": voucher, "paymentDate": paid,
-        "deductionDate": deducted, "minorHead": minor, "chequeDdNumber": cheque or None, "ackNumber": ack or None,
-        "paymentMode": mode, "bankReference": bank_ref or None,
+        "deductionDate": deducted, "minorHead": minor, "majorHead": major, "sectionCode": code, "tenderDate": tender,
+        "chequeDdNumber": cheque or None, "ackNumber": ack or None, "paymentMode": mode, "bankReference": bank_ref or None,
         **amounts, "totalAmount": parts, "lateByDays": max(0, (date.fromisoformat(paid) - date.fromisoformat(due_date(month))).days),
     }
 
@@ -224,6 +246,11 @@ def _summary(ch: dict, rows_by_key: Optional[dict] = None) -> dict:
     return {**{k: v for k, v in ch.items() if k != "receiptFile"}, "allocatedCount": len(ch.get("allocated") or []), "allocatedTax": allocated_tax,
             "challanTax": round(ch["tds"] + ch["surcharge"] + ch["educationCess"], 2), "minorHeadLabel": MINOR_HEADS.get(ch.get("minorHead"), ""),
             "paymentMode": ch.get("paymentMode") or "Net Banking", "bankReference": ch.get("bankReference"), "cin": cin,
+            "penalty": ch.get("penalty") or 0.0, "tenderDate": ch.get("tenderDate"),
+            "majorHead": ch.get("majorHead") or "0021", "majorHeadLabel": MAJOR_HEADS.get(ch.get("majorHead") or "0021", ""),
+            "sectionCode": ch.get("sectionCode") or section_code_for(ch["fy"]),
+            "section": SECTION_CODES[ch.get("sectionCode") or section_code_for(ch["fy"])]["section"],
+            "sectionLabel": SECTION_CODES[ch.get("sectionCode") or section_code_for(ch["fy"])]["label"],
             "receipt": {"fileName": receipt.get("fileName"), "size": receipt.get("size"), "uploadedAt": receipt.get("uploadedAt"),
                         "uploadedBy": receipt.get("uploadedBy")} if receipt else None}
 
@@ -236,8 +263,10 @@ def _month_row(month: str) -> dict:
     tax = round(sum(r["tds"] for r in rows), 2)
     allocated = round(sum(r["tds"] for r in rows if r["key"] in alloc), 2)
     waiting = [r for r in rows if r["tds"] and r["key"] not in alloc]
-    if not rows:
+    if not rows and not chs:
         status = "NO_PAYROLL"
+    elif not rows:
+        status = "DEPOSITED_LATE" if any(c.get("lateByDays") for c in chs) else "DEPOSITED"
     elif not tax and not chs:
         status = "NO_TDS"
     elif not chs:
@@ -275,7 +304,7 @@ def _sync_24q(ch: Optional[dict], cid: str, user: dict) -> None:
     target["challans"].append({
         "id": f"chl_m_{cid}", "monthlyId": cid, "month": ch["month"], "date": ch["paymentDate"], "bsrCode": ch["bsrCode"],
         "challanNumber": ch["challanSerialNo"], "tax": round(ch["tds"] + ch["surcharge"], 2), "cess": ch["educationCess"],
-        "interest": round(ch["interest"] + ch["lateFee"] + ch["others"], 2), "total": ch["totalAmount"],
+        "interest": round(ch["interest"] + ch["lateFee"] + ch["others"] + (ch.get("penalty") or 0), 2), "total": ch["totalAmount"],
         "addedBy": actor_name(user), "addedAt": now_iso()})
     ch["inForm24Q"] = True
 
@@ -329,7 +358,7 @@ async def list_challans(fy: Optional[str] = None, quarter: Optional[str] = None,
     totals = {"tdsDeducted": round(sum(r["tdsDeducted"] for r in months), 2),
               "tdsDeposited": round(sum(r["tdsAllocated"] for r in months), 2),
               "challanTax": round(sum(c["challanTax"] for c in chs), 2),
-              **{k: round(sum(c[k] for c in chs), 2) for k in ("surcharge", "educationCess", "interest", "others", "lateFee")},
+              **{k: round(sum(c.get(k) or 0 for c in chs), 2) for k in ("surcharge", "educationCess", "interest", "penalty", "others", "lateFee")},
               "totalPaid": round(sum(c["totalAmount"] for c in chs), 2), "challans": len(chs),
               "pendingMonths": sum(1 for r in months if r["status"] in ("DUE", "OVERDUE", "PART_ALLOCATED"))}
     totals["pending"] = round(totals["tdsDeducted"] - totals["tdsDeposited"], 2)
@@ -345,7 +374,11 @@ async def list_challans(fy: Optional[str] = None, quarter: Optional[str] = None,
                       "tdsAllocated": r["tdsAllocated"], "challans": [{"_id": c["_id"], "challanSerialNo": c["challanSerialNo"], "totalAmount": c["totalAmount"]} for c in r["challans"]]}
                      for r in all_rows],
             "months": months, "employees": employees, "totals": totals, "canEdit": user.get("role") in MAKER,
-            "minorHeads": [{"id": k, "label": v} for k, v in MINOR_HEADS.items()], "paymentModes": list(PAYMENT_MODES)}
+            "minorHeads": [{"id": k, "label": v} for k, v in MINOR_HEADS.items()], "paymentModes": list(PAYMENT_MODES),
+            "majorHeads": [{"id": k, "label": v} for k, v in MAJOR_HEADS.items()],
+            "sectionCodes": [{"id": k, "section": v["section"], "label": v["label"], "fromFy": v.get("fromFy"), "toFy": v.get("toFy")}
+                             for k, v in SECTION_CODES.items()],
+            "deductor": company_identity(user)}
 
 
 def _get(cid: str) -> dict:

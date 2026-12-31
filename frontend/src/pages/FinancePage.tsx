@@ -13,6 +13,7 @@ import {
 import { moduleRoles } from '../utils/access';
 
 import { officeMonth } from '../utils/officeDate';
+import { useStickyState } from '../utils/useStickyState';
 type Tab = 'journals' | 'gl' | 'payments' | 'loans' | 'recon' | 'periods';
 const thisMonth = () => officeMonth();
 const strong = 'font-medium text-slate-900';
@@ -24,7 +25,7 @@ export const FinancePage: React.FC = () => {
   const isAccounts = moduleRoles('accounting', ['ACCOUNTS'], 'write').includes(role);
   const isFinance = moduleRoles('accounting', ['FINANCE'], 'write', false).includes(role);
   const sanctionsLoans = moduleRoles('employee_adv_loan', ['FINANCE'], 'write').includes(role);
-  const [tab, setTab] = useState<Tab>('journals');
+  const [tab, setTab] = useStickyState<Tab>('finance.tab', 'journals');
   const [msg, setMsg] = useState<MsgState>(null);
   const tabs: { id: Tab; label: string }[] = [
     { id: 'journals', label: 'Journals' }, { id: 'gl', label: 'GL mapping' }, { id: 'payments', label: 'Claim payments' },

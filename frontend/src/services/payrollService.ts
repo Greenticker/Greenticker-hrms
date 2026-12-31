@@ -273,6 +273,7 @@ export interface MonthlyChallan {
   challanSerialNo: string; bsrCode: string; bankName: string; voucherDate: string; paymentDate: string; deductionDate: string;
   minorHead: string; minorHeadLabel: string; chequeDdNumber: string | null; ackNumber: string | null;
   paymentMode: string; bankReference: string | null; cin: string;
+  majorHead: string; majorHeadLabel: string; sectionCode: string; section: string; sectionLabel: string; tenderDate: string | null; penalty: number;
   receipt: { fileName: string; size: number; uploadedAt: string; uploadedBy: string } | null;
   tds: number; surcharge: number; educationCess: number; interest: number; others: number; lateFee: number; totalAmount: number;
   allocated: string[]; allocatedCount: number; allocatedTax: number; challanTax: number; inForm24Q?: boolean;
@@ -294,8 +295,11 @@ export interface ChallanView {
   quarters: { id: string; label: string; months: string[] }[];
   tree: ChallanTreeMonth[];
   months: ChallanMonth[]; employees: ChallanEmployee[]; canEdit: boolean; minorHeads: { id: string; label: string }[]; paymentModes: string[];
+  majorHeads: { id: string; label: string }[];
+  sectionCodes: { id: string; section: string; label: string; fromFy?: number | null; toFy?: number | null }[];
+  deductor: { name: string; address: string; pan: string; tan: string; logoUrl: string };
   totals: {
-    tdsDeducted: number; tdsDeposited: number; challanTax: number; surcharge: number; educationCess: number; interest: number; others: number;
+    tdsDeducted: number; tdsDeposited: number; challanTax: number; surcharge: number; educationCess: number; interest: number; penalty: number; others: number;
     lateFee: number; totalPaid: number; challans: number; pendingMonths: number; pending: number;
   };
 }
@@ -311,7 +315,7 @@ export interface ChallanInput {
   month: string; challanSerialNo: string; totalAmount: string; voucherDate: string; bsrCode: string; bankName: string;
   tds: string; surcharge: string; educationCess: string; interest: string; others: string; chequeDdNumber: string;
   paymentDate: string; deductionDate: string; ackNumber: string; minorHead: string; lateFee: string;
-  paymentMode: string; bankReference: string;
+  paymentMode: string; bankReference: string; majorHead: string; sectionCode: string; tenderDate: string; penalty: string;
 }
 
 export const payrollService = {
@@ -390,9 +394,6 @@ export const payrollService = {
     request<Form16Data>(`/payroll/form16?${fy ? `fy=${fy}&` : ''}${employeeId ? `employeeId=${employeeId}` : ''}`),
 
   tdsStatement: (fy: string, quarter: string) => request<{ statement: TdsStatement }>(`/tax/form24q?fy=${fy}&quarter=${quarter}`),
-  addChallan: (data: { fy: string; quarter: string; date: string; bsrCode: string; challanNumber: string; tax: string; cess: string; interest: string }) =>
-    send<{ statement: TdsStatement }>('/tax/form24q/challans', 'POST', data),
-  removeChallan: (id: string, fy: string, quarter: string) => send<{ statement: TdsStatement }>(`/tax/form24q/challans/${id}?fy=${fy}&quarter=${quarter}`, 'DELETE'),
   setTdsStatus: (data: { fy: string; quarter: string; status: FilingStatus; acknowledgementNumber?: string }) =>
     send<{ statement: TdsStatement }>('/tax/form24q/status', 'PUT', data),
 

@@ -5,7 +5,7 @@ import { Badge, BAD, btn, card, errMsg, fmtDate, inputCls, Msg, MsgState, okMsg,
 
 const STATUS_TONE: Record<string, string> = { connected: 'green', unverified: 'amber', error: 'red' };
 
-/** System Settings > Integrations: connect job portals (Super Admin / Admin), see what was sent and received. */
+/** System Settings > Integrations: connect job portals (Admin), see what was sent and received. */
 export const JobPortalsAdmin: React.FC = () => {
   const [data, setData] = useState<PortalList | null>(null);
   const [events, setEvents] = useState<PortalEvent[]>([]);
@@ -25,7 +25,7 @@ export const JobPortalsAdmin: React.FC = () => {
         <p className="text-xs text-slate-500">
           Connect a portal once, then publish jobs to it from Recruitment &gt; job requisitions &gt; Job portals.
           {data && <> This server posts to <b>{data.environment === 'production' ? 'live (production)' : 'test (staging)'}</b> portal sites.</>}
-          {data && !data.canConnect && ' Only the Super Admin and the main Admin can change connections.'}
+          {data && !data.canConnect && ' Only the Admin can change connections.'}
         </p>
       </div>
       <Msg msg={msg} />

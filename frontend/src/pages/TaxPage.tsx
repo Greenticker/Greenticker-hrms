@@ -9,6 +9,7 @@ import { ItPreviewPanel } from '../components/payroll/IncomeTaxPreview';
 import { TaxCalculator } from '../components/payroll/TaxCalculator';
 import { Form16Tab, Form27ATab } from '../components/payroll/TaxForms';
 import { moduleRoles } from '../utils/access';
+import { useStickyState } from '../utils/useStickyState';
 
 // Same access as payroll: these roles see everyone's figures. Finance records challans and filings.
 const READ_ALL = moduleRoles('payroll', ['HR', 'FINANCE', 'AUDITORS']);
@@ -34,10 +35,10 @@ export const TaxPage: React.FC = () => {
   const hasEmployee = !!(user?.employee || user?.employeeId);
   // HR manages everyone's tax and gets no "My tax" view of its own
   const hasMyTax = hasEmployee && !NO_MY_TAX.includes(role);
-  const [picked, setArea] = useState<Area>('staff');
+  const [picked, setArea] = useStickyState<Area>('tax.area', 'staff');
   const area: Area = readAll && (picked === 'staff' || !hasMyTax) ? 'staff' : 'mine';
   const tabs = area === 'staff' ? STAFF_TABS : [...(hasMyTax ? MY_TABS : []), ...(readAll ? [] : [CALCULATOR])];
-  const [pickedTab, setTab] = useState<Tab | null>(null);
+  const [pickedTab, setTab] = useStickyState<Tab | null>('tax.tab', null);
   const tab = tabs.find((t) => t.id === pickedTab)?.id || tabs[0]?.id;
 
   const [employees, setEmployees] = useState<Employee[]>([]);

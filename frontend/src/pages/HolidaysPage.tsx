@@ -41,7 +41,7 @@ const TYPE_STYLE: Record<HolidayItem['type'], { badge: string; cell: string; dot
 export const HolidaysPage: React.FC = () => {
   const { user } = useAuth();
   // Only HR maintains the holiday calendar; the backend enforces the same rule
-  const canManage = ['HR', 'ADMIN', 'SUPER_ADMIN', 'ADMIN_1'].includes(user?.role || '');
+  const canManage = ['HR', 'ADMIN', 'ADMIN_1'].includes(user?.role || '');
   const [locationNames, setLocationNames] = useState<string[]>([]);
   const [locationFilter, setLocationFilter] = useState<string>('ALL');
   useEffect(() => {

@@ -3,7 +3,7 @@ Module access from the official HRMS role matrix (Roles PDF; mirrored in
 frontend/src/types/rbac.ts as HRMS_ACCESS_MATRIX). Keep the two in step.
 
 READ_WRITE roles may change data in a module; READ_ONLY roles may view it.
-The legacy "ADMIN" role is not in the matrix and keeps full access everywhere.
+The Admin role keeps full access everywhere (it took over the retired Super Admin role).
 """
 
 from typing import Callable
@@ -16,37 +16,37 @@ from app.errors import ApiError
 FULL_ACCESS = ("ADMIN",)
 
 # Every role, in the order the Admin > Roles screen lists them
-ROLE_ORDER = ("SUPER_ADMIN", "ADMIN", "ADMIN_1", "ADMIN_2", "HR", "FINANCE", "ACCOUNTS", "AUDITORS", "IT", "MANAGER", "EMPLOYEE")
+ROLE_ORDER = ("ADMIN", "ADMIN_1", "ADMIN_2", "HR", "FINANCE", "ACCOUNTS", "AUDITORS", "IT", "MANAGER", "EMPLOYEE")
 
 # module id -> (read & write roles, read-only roles)
 MATRIX = {
-    "core_hr": (("SUPER_ADMIN", "ADMIN_1", "HR"), ("ADMIN_2", "FINANCE", "AUDITORS")),
-    "asset": (("SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "HR", "IT"), ("FINANCE", "ACCOUNTS", "AUDITORS")),
-    "employee_adv_loan": (("SUPER_ADMIN", "ADMIN_1", "FINANCE", "ACCOUNTS"), ("ADMIN_2", "HR", "AUDITORS")),
-    "report_analytics": (("SUPER_ADMIN", "ADMIN_1", "ADMIN_2"), ("FINANCE", "HR", "ACCOUNTS", "AUDITORS")),
-    "audit_log": (("SUPER_ADMIN",), ("ADMIN_1", "ADMIN_2", "HR", "AUDITORS")),
-    "ticketing": (("SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "FINANCE", "HR", "ACCOUNTS"), ("AUDITORS",)),
-    "announcements": (("SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "HR"), ("FINANCE", "ACCOUNTS", "AUDITORS")),
-    "leave": (("SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "HR"), ("FINANCE", "AUDITORS")),
-    "attendance": (("SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "HR"), ("FINANCE", "AUDITORS")),
-    "self_onboarding": (("SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "HR"), ("AUDITORS",)),
+    "core_hr": (("ADMIN_1", "HR"), ("ADMIN_2", "FINANCE", "AUDITORS")),
+    "asset": (("ADMIN_1", "ADMIN_2", "HR", "IT"), ("FINANCE", "ACCOUNTS", "AUDITORS")),
+    "employee_adv_loan": (("ADMIN_1", "FINANCE", "ACCOUNTS"), ("ADMIN_2", "HR", "AUDITORS")),
+    "report_analytics": (("ADMIN_1", "ADMIN_2"), ("FINANCE", "HR", "ACCOUNTS", "AUDITORS")),
+    "audit_log": (("ADMIN",), ("ADMIN_1", "ADMIN_2", "HR", "AUDITORS")),
+    "ticketing": (("ADMIN_1", "ADMIN_2", "FINANCE", "HR", "ACCOUNTS"), ("AUDITORS",)),
+    "announcements": (("ADMIN_1", "ADMIN_2", "HR"), ("FINANCE", "ACCOUNTS", "AUDITORS")),
+    "leave": (("ADMIN_1", "ADMIN_2", "HR"), ("FINANCE", "AUDITORS")),
+    "attendance": (("ADMIN_1", "ADMIN_2", "HR"), ("FINANCE", "AUDITORS")),
+    "self_onboarding": (("ADMIN_1", "ADMIN_2", "HR"), ("AUDITORS",)),
     # HR prepares (maker), Finance approves / releases (checker); admins get no salary data
     "payroll": (("HR", "FINANCE"), ("ACCOUNTS", "AUDITORS")),
-    "recruitment": (("SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "HR"), ("FINANCE", "AUDITORS")),
-    "performance": (("SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "HR"), ("AUDITORS",)),
-    "learning": (("SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "HR"), ("FINANCE", "AUDITORS")),
-    "insurance": (("SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "FINANCE", "HR"), ("ACCOUNTS", "AUDITORS")),
-    "timesheet": (("SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "HR"), ("FINANCE", "ACCOUNTS", "AUDITORS")),
-    "exit_mgmt": (("SUPER_ADMIN", "ADMIN_1", "ADMIN_2", "FINANCE", "HR"), ("ACCOUNTS", "AUDITORS")),
-    "accounting": (("SUPER_ADMIN", "ACCOUNTS"), ("ADMIN_1", "ADMIN_2", "FINANCE", "AUDITORS")),
+    "recruitment": (("ADMIN_1", "ADMIN_2", "HR"), ("FINANCE", "AUDITORS")),
+    "performance": (("ADMIN_1", "ADMIN_2", "HR"), ("AUDITORS",)),
+    "learning": (("ADMIN_1", "ADMIN_2", "HR"), ("FINANCE", "AUDITORS")),
+    "insurance": (("ADMIN_1", "ADMIN_2", "FINANCE", "HR"), ("ACCOUNTS", "AUDITORS")),
+    "timesheet": (("ADMIN_1", "ADMIN_2", "HR"), ("FINANCE", "ACCOUNTS", "AUDITORS")),
+    "exit_mgmt": (("ADMIN_1", "ADMIN_2", "FINANCE", "HR"), ("ACCOUNTS", "AUDITORS")),
+    "accounting": (("ACCOUNTS",), ("ADMIN_1", "ADMIN_2", "FINANCE", "AUDITORS")),
     # not in the Roles PDF: modules the app added, with the access the code gives by default
     "expense_claims": (("FINANCE",), ("ACCOUNTS", "AUDITORS")),
-    "policies": (("SUPER_ADMIN", "ADMIN_1", "HR"), ("AUDITORS",)),
-    "system_config": (("SUPER_ADMIN",), ()),
+    "policies": (("ADMIN_1", "HR"), ("AUDITORS",)),
+    "system_config": (("ADMIN",), ()),
 }
 
 
-# Modules even the legacy full-access ADMIN does not get (salary data stays with HR / Finance)
+# Modules even the full-access ADMIN does not get (salary data stays with HR / Finance)
 NO_ADMIN_MODULES = ("payroll",)
 
 

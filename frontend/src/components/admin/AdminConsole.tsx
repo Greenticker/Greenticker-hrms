@@ -7,16 +7,17 @@ import { JobPortalsAdmin } from '../recruitment/JobPortalsAdmin';
 import {
   Badge, BAD, btn, card, downloadApiFile, errMsg, fmtDate, GOOD, inputCls, Modal, Msg, MsgState, okMsg, PRIMARY, SECONDARY, Table, Tabs,
 } from '../common/ui';
+import { useStickyState } from '../../utils/useStickyState';
 
 export type AdminTab = 'users' | 'roles' | 'security' | 'company' | 'workflows' | 'integrations' | 'conflicts' | 'backup';
-const USER_ADMINS = ['ADMIN', 'ADMIN_1', 'ADMIN_2', 'SUPER_ADMIN'];
+const USER_ADMINS = ['ADMIN', 'ADMIN_1', 'ADMIN_2'];
 
 export const AdminConsole: React.FC<{ initial?: AdminTab; companySetup?: React.ReactNode }> = ({ initial = 'users', companySetup }) => {
   const { user } = useAuth();
   const role = user?.role || '';
-  const isSA = role === 'SUPER_ADMIN';
-  // The company owners (Super Admin, main Admin login) change system settings
-  const isOwner = isSA || role === 'ADMIN';
+  // The Admin role (which took over the retired Super Admin role) owns system settings
+  const isSA = role === 'ADMIN';
+  const isOwner = isSA;
   const tabs = useMemo(() => {
     const t: { id: AdminTab; label: string }[] = [];
     if (USER_ADMINS.includes(role) || role === 'AUDITORS') t.push({ id: 'users', label: 'Users' });
@@ -28,7 +29,8 @@ export const AdminConsole: React.FC<{ initial?: AdminTab; companySetup?: React.R
     if (isSA) t.push({ id: 'backup', label: 'Backup & restore' });
     return t;
   }, [role, isSA]);
-  const [tab, setTab] = useState<AdminTab>(tabs.some((t) => t.id === initial) ? initial : tabs[0].id);
+  const [savedTab, setTab] = useStickyState<AdminTab>(`admin.tab.${initial}`, tabs.some((t) => t.id === initial) ? initial : tabs[0].id);
+  const tab = tabs.some((t) => t.id === savedTab) ? savedTab : tabs[0].id;
   const [msg, setMsg] = useState<MsgState>(null);
   const [settings, setSettings] = useState<any>(null);
   const loadSettings = () => api.get<any>('/admin/settings').then((r) => setSettings(r.settings)).catch(() => undefined);
@@ -39,7 +41,7 @@ export const AdminConsole: React.FC<{ initial?: AdminTab; companySetup?: React.R
   return (
     <div className="space-y-4">
       <Tabs tabs={tabs} value={tab} onChange={(t) => { setTab(t); setMsg(null); }} />
-      {!isOwner && tab !== 'users' && tab !== 'roles' && <p className="text-xs text-slate-500">Only the Super Admin and the main Admin can change system settings; you have a read-only view.</p>}
+      {!isOwner && tab !== 'users' && tab !== 'roles' && <p className="text-xs text-slate-500">Only the Admin can change system settings; you have a read-only view.</p>}
       <Msg msg={msg} />
       {tab === 'users' && <Users setMsg={setMsg} canEdit={USER_ADMINS.includes(role)} isSA={isSA} />}
       {tab === 'roles' && <Roles setMsg={setMsg} isOwner={isOwner} />}
@@ -70,7 +72,7 @@ const Users: React.FC<SetMsg & { canEdit: boolean; isSA: boolean }> = ({ setMsg,
   const load = () => api.get<any>('/admin/users').then(setData).catch((e) => setMsg(errMsg(e)));
   useEffect(() => { load(); if (canEdit) employeeService.getEmployees().then((r) => setEmps(r.employees || [])).catch(() => undefined); }, [canEdit]);
   const linked = new Set(data.users.map((u) => u.employeeId));
-  const act = async (fn: () => Promise<any>, ok: string) => { try { const r = await fn(); setMsg(okMsg(r?.pendingApproval ? 'Role change sent to the Super Admin for approval.' : r?.message || ok)); load(); } catch (e) { setMsg(errMsg(e)); } };
+  const act = async (fn: () => Promise<any>, ok: string) => { try { const r = await fn(); setMsg(okMsg(r?.pendingApproval ? 'Role change sent to the Admin for approval.' : r?.message || ok)); load(); } catch (e) { setMsg(errMsg(e)); } };
   const rows = data.users.filter((u) => !q || `${u.email} ${u.name} ${u.role}`.toLowerCase().includes(q.toLowerCase()));
   return (
     <div className={card}>
@@ -119,7 +121,7 @@ const ACCESS_TONE: Record<Access, string> = {
   NO_ACCESS: 'bg-slate-50 text-slate-500 border-slate-200',
 };
 
-/** Role permissions per module (Admin > Roles). The Super Admin and the admins change them; others see them.
+/** Role permissions per module (Admin > Roles). The admins change them; others see them.
  *  Changes are kept as a draft until Save; Cancel throws them away. The header row and module column stay in view. */
 const Roles: React.FC<SetMsg & { isOwner: boolean }> = ({ setMsg, isOwner }) => {
   const [data, setData] = useState<any>(null);
@@ -197,9 +199,9 @@ const Roles: React.FC<SetMsg & { isOwner: boolean }> = ({ setMsg, isOwner }) => 
             <p>Choose what each role can do in each module, then press <b>Save changes</b>. Saved changes apply straight away across the app and are written to the audit log; <b>Cancel</b> discards what you have not saved. <b>Default</b> is what the role gets out of the box.</p>
             {isOwner
               ? <p className="text-slate-500">You can change every cell. Approval steps (payroll, F&amp;F, claims, journals) can be taken away from a role but are never handed out by a setting, and everyone keeps access to their own records.</p>
-              : <p className="text-slate-500">Fixed rules: Auditors stay read-only; admins never get payroll; approval steps (payroll, F&amp;F, claims, journals) are never handed out by a setting; everyone keeps access to their own records. Only the Super Admin and the main Admin can change admin roles, the Super Admin, payroll, the audit log and system configuration.</p>}
+              : <p className="text-slate-500">Fixed rules: Auditors stay read-only; admins never get payroll; approval steps (payroll, F&amp;F, claims, journals) are never handed out by a setting; everyone keeps access to their own records. Only the Admin can change admin roles, payroll, the audit log and system configuration.</p>}
           </>
-        ) : <p>What each role can do in each module. Only the Super Admin and the admins can change it.</p>}
+        ) : <p>What each role can do in each module. Only the admins can change it.</p>}
         <div className="flex flex-wrap gap-2 pt-1">
           {(Object.keys(ACCESS_LABEL) as Access[]).map((a) => <span key={a} className={`border rounded px-1.5 py-0.5 ${ACCESS_TONE[a]}`}>{ACCESS_SHORT[a]} = {ACCESS_LABEL[a]}</span>)}
           <span className="border rounded px-1.5 py-0.5 border-indigo-500 text-indigo-700">changed from default</span>
@@ -319,7 +321,7 @@ const Security: React.FC<{ s: any; canEdit: boolean; save: (section: string, bod
       <div className={card}>
         <h3 className="font-bold text-sm">Multi-factor sign-in (email OTP)</h3>
         <Check label="Require an OTP for these roles" value={mfa.enabled} disabled={d} onChange={(v) => setMfa({ ...mfa, enabled: v })} />
-        <div className="flex flex-wrap gap-2">{['SUPER_ADMIN', 'ADMIN', 'ADMIN_1', 'ADMIN_2', 'HR', 'FINANCE', 'ACCOUNTS', 'AUDITORS', 'MANAGER', 'EMPLOYEE'].map((r) => (
+        <div className="flex flex-wrap gap-2">{['ADMIN', 'ADMIN_1', 'ADMIN_2', 'HR', 'FINANCE', 'ACCOUNTS', 'AUDITORS', 'MANAGER', 'EMPLOYEE'].map((r) => (
           <Check key={r} label={r} value={mfa.roles.includes(r)} disabled={d} onChange={(v) => setMfa({ ...mfa, roles: v ? [...mfa.roles, r] : mfa.roles.filter((x: string) => x !== r) })} />
         ))}</div>
         <NumField label="Code valid (minutes)" value={mfa.otpMinutes} disabled={d} onChange={(v) => setMfa({ ...mfa, otpMinutes: v })} />
@@ -367,7 +369,7 @@ const Workflows: React.FC<{ s: any; canEdit: boolean; save: (b: any) => void }> 
   const [w, setW] = useState(s);
   return (
     <div className={card}>
-      <p className="text-xs text-slate-500">Only the Super Admin and the main Admin can change approval workflows, so no approver can change the rules for their own approvals. Changes are logged.</p>
+      <p className="text-xs text-slate-500">Only the Admin can change approval workflows, so no approver can change the rules for their own approvals. Changes are logged.</p>
       <label className="text-xs block w-72">Leave approval levels
         <select className={inputCls} disabled={!canEdit} value={w.leave.levels} onChange={(e) => setW({ ...w, leave: { ...w.leave, levels: Number(e.target.value) } })}>
           <option value={1}>1 — reporting manager</option><option value={2}>2 — manager, then manager's manager</option>

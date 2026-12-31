@@ -10,7 +10,7 @@ import { moduleRoles } from '../utils/access';
 import { officeToday } from '../utils/officeDate';
 import { PolicyAiTools } from '../components/ai/PolicyAiTools';
 import { aiService } from '../services/aiService';
-const AUTHORS = moduleRoles('policies', ['HR', 'ADMIN', 'SUPER_ADMIN', 'ADMIN_1'], 'write');
+const AUTHORS = moduleRoles('policies', ['HR', 'ADMIN', 'ADMIN_1'], 'write');
 const READ_ALL = moduleRoles('policies', [...AUTHORS, 'AUDITORS']);
 
 /** When the yearly review of a published policy is due. */

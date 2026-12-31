@@ -110,7 +110,7 @@ def test_checks_and_access(client, as_role, slips):
     for text in ("serial", "BSR", "Bank name", "before the payroll month", "6 digits", "negative", "does not match"):
         assert text in errs, text
     assert client.post("/api/payroll/challans", headers=fin, json=challan(tds="")).status_code == 400
-    assert client.post("/api/payroll/challans", headers=fin, json=challan("2024-06")).status_code == 400  # no payroll
+    assert client.post("/api/payroll/challans", headers=fin, json=challan("2024-06")).status_code == 400  # paid before the payroll month
     assert client.get(f"/api/payroll/challans?fy={FY}", headers=as_role("EMPLOYEE")).status_code == 403
     assert client.get(f"/api/payroll/challans?fy={FY}", headers=as_role("AUDITORS")).status_code == 200
     assert client.post("/api/payroll/challans", headers=as_role("AUDITORS"), json=challan()).status_code == 403
@@ -162,3 +162,36 @@ def test_receipt_details_and_bank_receipt(client, as_role, slips):
     assert got.status_code == 200 and got.content == b"%PDF-1.4 test"
     assert client.delete(url, headers=fin).json()["challan"]["receipt"] is None
     assert client.get(url, headers=fin).status_code == 404
+
+
+def test_challan_without_payroll(client, as_role, slips):
+    """A challan can be recorded for a month whose payroll has not been run; the month then counts as deposited."""
+    fin = as_role("FINANCE")
+    res = client.post("/api/payroll/challans", headers=fin, json=challan("2024-06", paymentDate="2024-07-05", voucherDate="2024-07-05",
+                                                                         deductionDate="2024-06-30", challanSerialNo="00511"))
+    assert res.status_code == 200, res.text
+    d = res.json()
+    assert d["challan"]["allocatedCount"] == 0 and d["rows"] == []
+    june = next(m for m in client.get(f"/api/payroll/challans?fy={FY}&quarter=Q1", headers=fin).json()["months"] if m["month"] == "2024-06")
+    assert june["status"] == "DEPOSITED" and len(june["challans"]) == 1
+    # a future month is still refused
+    assert client.post("/api/payroll/challans", headers=fin, json=challan("2099-01")).status_code == 400
+
+
+def test_receipt_fields(client, as_role, slips):
+    """Major head, section / payment code, tender date and penalty, as on the bank's challan receipt."""
+    fin = as_role("FINANCE")
+    view = client.get(f"/api/payroll/challans?fy={FY}", headers=fin).json()
+    assert {m["id"] for m in view["majorHeads"]} == {"0020", "0021"} and {c["id"] for c in view["sectionCodes"]} == {"1002", "92B"}
+    assert "tan" in view["deductor"]
+    ch = client.post("/api/payroll/challans", headers=fin, json=challan()).json()["challan"]
+    # defaults for this (pre-2026) year: income tax other than companies, section 192 / 92B, no tender date, no penalty
+    assert (ch["majorHead"], ch["sectionCode"], ch["section"], ch["tenderDate"], ch["penalty"]) == ("0021", "92B", "192", None, 0)
+    res = client.put(f"/api/payroll/challans/{ch['_id']}", headers=fin, json=challan(
+        majorHead="0020", sectionCode="1002", tenderDate="2024-05-04", penalty=50, totalAmount=3550.5))
+    assert res.status_code == 200, res.text
+    ch = res.json()["challan"]
+    assert (ch["majorHead"], ch["majorHeadLabel"], ch["section"], ch["tenderDate"], ch["penalty"], ch["totalAmount"]) == (
+        "0020", "Corporation Tax (Companies) (0020)", "392", "2024-05-04", 50, 3550.5)
+    bad = client.put(f"/api/payroll/challans/{ch['_id']}", headers=fin, json=challan(majorHead="9999", tenderDate="2024-05-09", totalAmount=3500.5)).json()
+    assert any("Major head" in e for e in bad["errors"]) and any("Tender date cannot be after" in e for e in bad["errors"])

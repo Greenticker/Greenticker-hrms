@@ -11,6 +11,7 @@ import { DocumentCheckPanel } from '../components/ai/DocumentCheckPanel';
 import { aiService } from '../services/aiService';
 import { useAuth } from '../context/AuthContext';
 import { canWrite } from '../utils/access';
+import { useStickyState } from '../utils/useStickyState';
 
 type Tab = 'review' | 'monitor';
 export const workflowTabs = (): { id: Tab; label: string }[] => [{ id: 'review', label: 'Review' }, { id: 'monitor', label: 'Monitor' }];
@@ -54,7 +55,7 @@ export const WorkflowPage: React.FC = () => {
   const [types, setTypes] = useState<WfType[]>([]);
   const [type, setType] = useState('ALL');
   const [month, setMonth] = useState('ALL');
-  const [state, setState] = useState<'PENDING' | 'COMPLETED'>('PENDING');
+  const [state, setState] = useStickyState<'PENDING' | 'COMPLETED'>('workflow.monitor.state', 'PENDING');
   const [q, setQ] = useState('');
   const [items, setItems] = useState<WfItem[] | null>(null);
   const [open, setOpen] = useState<{ type: string; id: string } | null>(null);

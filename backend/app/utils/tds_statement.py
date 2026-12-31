@@ -172,9 +172,9 @@ def quarter_data(fy: str, quarter: str, company: dict) -> dict:
     if not ended:
         checks.append({"level": "block", "message": "This quarter has not ended yet, so the figures can still change."})
     if deposited < deducted:
-        checks.append({"level": "block", "message": f"Challans are {_money(deducted - deposited)} short of the TDS deducted from employees."})
+        checks.append({"level": "block", "message": f"Challans recorded in Payroll & Finance > Challan Payments are {_money(deducted - deposited)} short of the TDS deducted from employees."})
     elif deposited > deducted:
-        checks.append({"level": "warn", "message": f"Challans are {_money(deposited - deducted)} more than the TDS deducted from employees."})
+        checks.append({"level": "warn", "message": f"Challans recorded in Payroll & Finance > Challan Payments are {_money(deposited - deducted)} more than the TDS deducted from employees."})
     if not company["pan"]:
         checks.append({"level": "warn", "message": "The company PAN is missing. Add it in Company Setup."})
     if employees and pending:

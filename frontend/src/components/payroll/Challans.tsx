@@ -7,7 +7,9 @@ import {
 import { errMsg, fmtMoney, MsgState, okMsg } from '../common/ui';
 import { officeToday } from '../../utils/officeDate';
 import { challanReceiptPdf } from '../../utils/challanReceiptPdf';
+import { amountInWords } from '../../utils/fnfReportPdf';
 import { Btn, DataTable, Dialog, Empty, field, Message, monthName, Note, Panel, Person, Pill, SearchBox, Segmented, StatRow, useAsk } from './ui';
+import { useStickyState } from '../../utils/useStickyState';
 
 const STATUS: Record<ChallanStatus, [string, 'green' | 'amber' | 'red' | 'grey' | 'blue']> = {
   DEPOSITED: ['Deposited', 'green'], DEPOSITED_LATE: ['Deposited late', 'amber'], PART_ALLOCATED: ['Part allocated', 'amber'],
@@ -26,15 +28,22 @@ const currentFy = () => {
 };
 const quarterOf = (m: string) => `Q${[4, 4, 4, 1, 1, 1, 2, 2, 2, 3, 3, 3][Number(m.slice(5, 7)) - 1]}`;
 const PAGE = 10;
-const AMOUNT_KEYS = ['tds', 'surcharge', 'educationCess', 'interest', 'others', 'lateFee'] as const;
+const AMOUNT_KEYS = ['tds', 'surcharge', 'educationCess', 'interest', 'penalty', 'others', 'lateFee'] as const;
+const fyOf = (m: string) => { const y = Number(m.slice(0, 4)); const s = Number(m.slice(5, 7)) >= 4 ? y : y - 1; return `${s}-${String(s + 1).slice(2)}`; };
+// Salary TDS section / payment code for the year: 392 (1002) from FY 2026-27, 192 (92B) before it
+const defaultSection = (m: string) => (Number(fyOf(m).slice(0, 4)) >= 2026 ? '1002' : '92B');
+// Challan Identification Number, as the bank prints it: BSR code + date of deposit (DDMMYY) + challan serial no.
+const cinOf = (bsr: string, paid: string, serial: string) => (/^\d{7}$/.test(bsr) && paid.length === 10 && /^\d{1,5}$/.test(serial)
+  ? `${bsr}${paid.slice(8, 10)}${paid.slice(5, 7)}${paid.slice(2, 4)}${serial.padStart(5, '0')}` : '');
+const words = (n: number) => (n > 0 ? `Rupees ${amountInWords(n).replace(/ Rupees? only$/, '')} Only` : '');
 
 type Sel = { kind: 'year' } | { kind: 'quarter'; q: string } | { kind: 'month'; m: string } | { kind: 'challan'; id: string };
 type FormState = { edit: MonthlyChallan | null; f: ChallanInput; totalTouched: boolean };
 
 /** TDS challans (Form 138 / ITNS 281): quarter -> challan tree, challan details, and which employees' tax each challan carries. */
 export const ChallansPanel: React.FC = () => {
-  const [fy, setFy] = useState(currentFy());
-  const [sel, setSel] = useState<Sel>({ kind: 'year' });
+  const [fy, setFy] = useStickyState('challans.fy', currentFy());
+  const [sel, setSel] = useStickyState<Sel>('challans.selection', { kind: 'year' });
   const [view, setView] = useState<ChallanView | null>(null);
   const [detail, setDetail] = useState<ChallanDetail | null>(null);
   const [openQ, setOpenQ] = useState<Record<string, boolean>>({ Q1: true, Q2: true, Q3: true, Q4: true });
@@ -53,7 +62,8 @@ export const ChallansPanel: React.FC = () => {
     if (challanId) payrollService.monthlyChallan(challanId).then(setDetail).catch((e) => { setMsg(errMsg(e)); setSel({ kind: 'year' }); });
   }, [challanId]);
 
-  const payrollMonths = (view?.tree || []).filter((t) => t.status !== 'NO_PAYROLL');
+  const thisMonth = officeToday().slice(0, 7);
+  const payrollMonths = (view?.tree || []).filter((t) => t.month <= thisMonth);
   const canEdit = !!view?.canEdit;
 
   const openForm = (edit: MonthlyChallan | null) => {
@@ -61,12 +71,16 @@ export const ChallansPanel: React.FC = () => {
     if (edit) {
       const f = Object.fromEntries(Object.entries(edit).filter(([, v]) => typeof v !== 'object' || v === null).map(([k, v]) => [k, v == null ? '' : String(v)])) as unknown as ChallanInput;
       if (!f.paymentMode) f.paymentMode = 'Net Banking';
+      if (!f.majorHead) f.majorHead = '0021';
+      if (!f.sectionCode) f.sectionCode = defaultSection(edit.month);
+      if (!f.tenderDate) f.tenderDate = '';
       setForm({ edit, f: { ...f, totalAmount: String(edit.totalAmount) }, totalTouched: true });
       return;
     }
     const preferred = sel.kind === 'month' ? sel.m : detail?.challan.month;
     const pending = payrollMonths.find((t) => ['DUE', 'OVERDUE', 'PART_ALLOCATED'].includes(t.status));
-    const month = payrollMonths.find((t) => t.month === preferred) || pending || payrollMonths[payrollMonths.length - 1];
+    const lastMonth = [...payrollMonths].reverse().find((t) => !t.challans.length) || payrollMonths[payrollMonths.length - 1];
+    const month = payrollMonths.find((t) => t.month === preferred) || pending || lastMonth;
     if (!month) return;
     const left = Math.max(0, Math.round((month.tdsDeducted - month.tdsAllocated) * 100) / 100);
     setForm({
@@ -75,7 +89,7 @@ export const ChallansPanel: React.FC = () => {
         month: month.month, challanSerialNo: '', totalAmount: left ? String(left) : '', voucherDate: '', bsrCode: '', bankName: '',
         tds: left ? String(left) : '', surcharge: '', educationCess: '', interest: '', others: '', chequeDdNumber: '',
         paymentDate: '', deductionDate: defaultDeduction(month.month), ackNumber: '', minorHead: '200', lateFee: '',
-        paymentMode: 'Net Banking', bankReference: '',
+        paymentMode: 'Net Banking', bankReference: '', majorHead: '0021', sectionCode: defaultSection(month.month), tenderDate: '', penalty: '',
       },
     });
   };
@@ -83,7 +97,7 @@ export const ChallansPanel: React.FC = () => {
   const set = (k: keyof ChallanInput) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm((s) => {
     if (!s) return s;
     const f = { ...s.f, [k]: e.target.value };
-    if (k === 'month' && !s.edit) f.deductionDate = defaultDeduction(e.target.value);
+    if (k === 'month' && !s.edit) { f.deductionDate = defaultDeduction(e.target.value); f.sectionCode = defaultSection(e.target.value); }
     const touched = s.totalTouched || k === 'totalAmount';
     if (!touched) f.totalAmount = partsTotal(f) ? String(partsTotal(f)) : '';
     return { ...s, f, totalTouched: touched };
@@ -182,7 +196,7 @@ export const ChallansPanel: React.FC = () => {
             </div>
             {canEdit && (
               <Btn tone="secondary" icon={Plus} className="shrink-0" onClick={() => openForm(null)} disabled={!payrollMonths.length}
-                title={payrollMonths.length ? undefined : 'No approved payroll in this financial year'}>Add Challan</Btn>
+                title={payrollMonths.length ? undefined : 'This financial year has not started yet'}>Add Challan</Btn>
             )}
           </div>
           {sel.kind === 'challan'
@@ -194,7 +208,7 @@ export const ChallansPanel: React.FC = () => {
       {form && (
         <Dialog
           title={form.edit ? `Edit challan ${form.edit.challanSerialNo}` : 'Add Challan'}
-          subtitle="Fields marked * are required. Late pay fee, Ack No and Cheque/DD No are optional."
+          subtitle="Fields marked * are required. Copy them from the bank's challan receipt. Late pay fee, penalty, tender date, Ack No and Cheque/DD No are optional."
           onClose={() => setForm(null)}
           wide
           footer={<>
@@ -210,6 +224,20 @@ export const ChallansPanel: React.FC = () => {
               setFormError({ ok: false, text: [`${label}: ${el.validationMessage}`] });
             }}>
             <Message msg={formError} />
+            {(() => {
+              const m = view?.tree.find((t) => t.month === form.f.month);
+              const tan = view?.deductor.tan;
+              return (
+                <div className="grid gap-x-6 gap-y-1 sm:grid-cols-3 text-xs bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+                  <span><span className="text-slate-500">TAN:</span> {tan || <span className="text-amber-700">not set (add it in System Settings &gt; Company)</span>}</span>
+                  <span><span className="text-slate-500">Name:</span> {view?.deductor.name || '–'}</span>
+                  <span><span className="text-slate-500">Tax year:</span> {fyOf(form.f.month)}</span>
+                  {m && m.status === 'NO_PAYROLL' && !form.edit && (
+                    <span className="sm:col-span-3 text-amber-700">Payroll for {short(form.f.month)} has not been approved yet. You can still save the challan, and allocate employees to it once the payroll is approved.</span>
+                  )}
+                </div>
+              );
+            })()}
             <div className="grid gap-x-10 gap-y-3 md:grid-cols-2">
               <div className="space-y-3">
                 <Row label="Payroll Month *">
@@ -218,15 +246,23 @@ export const ChallansPanel: React.FC = () => {
                     {form.edit && !payrollMonths.some((t) => t.month === form.f.month) && <option value={form.f.month}>{short(form.f.month)}</option>}
                   </select>
                 </Row>
-                <Row label="Total Challan Amount *" hint={Math.abs(partsTotal(form.f) - (Number(form.f.totalAmount) || 0)) > 0.5 ? `The parts add up to ${rs(partsTotal(form.f))}` : undefined} warn>
+                <Row label="Total Challan Amount *" hint={Math.abs(partsTotal(form.f) - (Number(form.f.totalAmount) || 0)) > 0.5 ? `The parts add up to ${rs(partsTotal(form.f))}` : words(Number(form.f.totalAmount) || 0) || undefined}
+                  warn={Math.abs(partsTotal(form.f) - (Number(form.f.totalAmount) || 0)) > 0.5}>
                   <input type="number" min="0" step="0.01" className={field} value={form.f.totalAmount} onChange={set('totalAmount')} required />
                 </Row>
                 <Row label="BSR Code *"><input className={field} inputMode="numeric" maxLength={7} value={form.f.bsrCode} onChange={set('bsrCode')} required /></Row>
                 <Row label="TDS *"><input type="number" min="0" step="0.01" className={field} value={form.f.tds} onChange={set('tds')} required /></Row>
                 <Row label="Education Cess"><input type="number" min="0" step="0.01" className={field} value={form.f.educationCess} onChange={set('educationCess')} /></Row>
                 <Row label="Others"><input type="number" min="0" step="0.01" className={field} value={form.f.others} onChange={set('others')} /></Row>
-                <Row label="Payment Date *"><input type="date" className={field} max={officeToday()} value={form.f.paymentDate} onChange={set('paymentDate')} required /></Row>
+                <Row label="Penalty"><input type="number" min="0" step="0.01" className={field} value={form.f.penalty} onChange={set('penalty')} placeholder="Optional" /></Row>
+                <Row label="Payment Date (Date of Deposit) *"><input type="date" className={field} max={officeToday()} value={form.f.paymentDate} onChange={set('paymentDate')} required /></Row>
+                <Row label="Tender Date"><input type="date" className={field} max={form.f.paymentDate || officeToday()} value={form.f.tenderDate} onChange={set('tenderDate')} /></Row>
                 <Row label="Ack No"><input className={field} value={form.f.ackNumber} onChange={set('ackNumber')} placeholder="Optional" /></Row>
+                <Row label="Major Head *">
+                  <select className={field} value={form.f.majorHead} onChange={set('majorHead')}>
+                    {(view?.majorHeads || [{ id: '0021', label: 'Income Tax (Other than Companies) (0021)' }]).map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                  </select>
+                </Row>
                 <Row label="Mode of Payment *">
                   <select className={field} value={form.f.paymentMode} onChange={set('paymentMode')}>
                     {(view?.paymentModes || ['Net Banking']).map((m) => <option key={m} value={m}>{m}</option>)}
@@ -248,6 +284,14 @@ export const ChallansPanel: React.FC = () => {
                 </Row>
                 <Row label="Late Pay Fee"><input type="number" min="0" step="0.01" className={field} value={form.f.lateFee} onChange={set('lateFee')} placeholder="Optional" /></Row>
                 <Row label="Bank Reference No"><input className={field} maxLength={30} value={form.f.bankReference} onChange={set('bankReference')} placeholder="Optional" /></Row>
+                <Row label="Section / Nature of Payment *">
+                  <select className={field} value={form.f.sectionCode} onChange={set('sectionCode')}>
+                    {(view?.sectionCodes || []).map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                  </select>
+                </Row>
+                <Row label="CIN" hint="Worked out from the BSR code, date of deposit and challan serial no.">
+                  <input className={`${field} bg-slate-50`} readOnly tabIndex={-1} value={cinOf(form.f.bsrCode, form.f.paymentDate, form.f.challanSerialNo)} />
+                </Row>
               </div>
             </div>
             {!form.edit && <p className="text-xs text-slate-500">Everyone in the month's payroll with tax that is not on another challan yet is allocated to this challan. You can change that after saving.</p>}
@@ -346,6 +390,8 @@ const ChallanDetailView: React.FC<{ d: ChallanDetail; onChange: (d: ChallanDetai
       ['Others', c.others], ['Cheque/DD No', c.chequeDdNumber || ''], ['Payment Date', c.paymentDate], ['Deduction Date', c.deductionDate],
       ['Ack No', c.ackNumber || ''], ['Payroll', monthName(c.month)], ['Minor Head Code', c.minorHeadLabel], ['Late Pay Fee', c.lateFee],
       ['Mode of Payment', c.paymentMode], ['Bank Reference No', c.bankReference || ''], ['CIN', c.cin],
+      ['Major Head', c.majorHeadLabel], ['Section / Nature of Payment', c.sectionLabel], ['Tender Date', c.tenderDate || ''], ['Penalty', c.penalty],
+      ['TAN', d.deductor?.tan || ''], ['Name', d.deductor?.name || ''], ['Tax Year', c.fy], ['Amount (in words)', words(c.totalAmount)],
       ['Due Date', c.dueDate], ['Days late', c.lateByDays],
     ];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Field', 'Value'], ...info]), 'Challan');
@@ -366,6 +412,9 @@ const ChallanDetailView: React.FC<{ d: ChallanDetail; onChange: (d: ChallanDetai
     ['Deduction Date', fmtDay(c.deductionDate)], ['Ack No', c.ackNumber || ''], ['Payroll', short(c.month)],
     ['Minor Head Code', c.minorHeadLabel], ['Late Pay Fee', c.lateFee ? rs(c.lateFee) : ''],
     ['Mode of Payment', c.paymentMode], ['Bank Reference No', c.bankReference || ''], ['CIN', c.cin],
+    ['Major Head', c.majorHeadLabel], ['Section', `${c.section} (code ${c.sectionCode})`], ['Tender Date', fmtDay(c.tenderDate)],
+    ['Penalty', c.penalty ? rs(c.penalty) : ''], ['TAN', d.deductor?.tan || ''], ['Tax Year', c.fy],
+    ['Amount (in words)', words(c.totalAmount)],
     ['Due Date', <>{fmtDay(c.dueDate)}{c.lateByDays > 0 && <span className="text-amber-700"> · paid {c.lateByDays} day(s) late</span>}</>],
   ];
   const diff = Math.round((c.challanTax - c.allocatedTax) * 100) / 100;

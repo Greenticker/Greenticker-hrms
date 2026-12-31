@@ -33,6 +33,7 @@ import {
   User,
   RotateCcw,
 } from 'lucide-react';
+import { useStickyState } from '../utils/useStickyState';
 
 const CATEGORY_OPTIONS: {
   id: DocumentCategory;
@@ -139,7 +140,7 @@ export const DocumentsPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
-  const [section, setSection] = useState<'all' | 'certifications'>('all');
+  const [section, setSection] = useStickyState<'all' | 'certifications'>('documents.section', 'all');
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] =
     useState<string>('ALL');

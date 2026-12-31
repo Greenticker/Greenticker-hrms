@@ -56,7 +56,7 @@ export const ModuleAccessMatrix: React.FC = () => {
   const handleExportExcel = () => {
     const rows = HRMS_ACCESS_MATRIX.map((m) => ({
       module: m.name,
-      superAdmin: m.access.SUPER_ADMIN,
+      admin: m.access.ADMIN,
       admin1: m.access.ADMIN_1,
       admin2: m.access.ADMIN_2,
       finance: m.access.FINANCE,
@@ -67,7 +67,7 @@ export const ModuleAccessMatrix: React.FC = () => {
     }));
     exportToExcel(rows, 'HRMS_Role_Based_Access_Matrix', 'AccessMatrix', [
       { header: 'Modules', key: 'module' },
-      { header: 'Super Admin', key: 'superAdmin' },
+      { header: 'Admin', key: 'admin' },
       { header: 'Admin 1', key: 'admin1' },
       { header: 'Admin 2', key: 'admin2' },
       { header: 'Finance', key: 'finance' },
@@ -79,10 +79,10 @@ export const ModuleAccessMatrix: React.FC = () => {
   };
 
   const handleExportPdf = () => {
-    const headers = ['Module', 'SuperAdmin', 'Admin1', 'Admin2', 'Finance', 'HR', 'Accounts', 'Auditors', 'Rationale'];
+    const headers = ['Module', 'Admin', 'Admin1', 'Admin2', 'Finance', 'HR', 'Accounts', 'Auditors', 'Rationale'];
     const rows = HRMS_ACCESS_MATRIX.map((m) => [
       m.name,
-      m.access.SUPER_ADMIN,
+      m.access.ADMIN,
       m.access.ADMIN_1,
       m.access.ADMIN_2,
       m.access.FINANCE,
@@ -108,7 +108,7 @@ export const ModuleAccessMatrix: React.FC = () => {
           <div>
             <h3 className="text-sm font-bold text-slate-900">Module Access Control Matrix</h3>
             <p className="text-xs text-slate-500">
-              Defines Read/Write, Read Only, and No Access rules for Super Admin, Admin 1, Admin 2, Finance, HR, Accounts, and Auditors.
+              Defines Read/Write, Read Only, and No Access rules for Admin, Admin 1, Admin 2, Finance, HR, Accounts, and Auditors.
             </p>
           </div>
 
@@ -151,7 +151,7 @@ export const ModuleAccessMatrix: React.FC = () => {
               className="bg-slate-50 border border-slate-200 text-slate-900 text-xs font-bold rounded-xl px-3 py-1.5 focus:outline-none focus:ring-1 focus:ring-primary/25 cursor-pointer shadow-xs"
             >
               <option value="ALL">All Roles (Full Access Matrix)</option>
-              <option value="SUPER_ADMIN">Super Admin Access</option>
+              <option value="ADMIN">Admin Access</option>
               <option value="ADMIN_1">Admin 1 Access</option>
               <option value="ADMIN_2">Admin 2 Access</option>
               <option value="FINANCE">Finance Access</option>
@@ -181,7 +181,7 @@ export const ModuleAccessMatrix: React.FC = () => {
             <thead className="bg-primary text-white text-[11px] uppercase font-bold tracking-wider border-b border-slate-300">
               <tr>
                 <th className="py-3.5 px-4 font-bold min-w-[180px]">Modules</th>
-                <th className="py-3.5 px-3 text-center bg-navy">Super Admin</th>
+                <th className="py-3.5 px-3 text-center bg-navy">Admin</th>
                 <th className="py-3.5 px-3 text-center">Admin 1</th>
                 <th className="py-3.5 px-3 text-center">Admin 2</th>
                 <th className="py-3.5 px-3 text-center bg-navy">Finance</th>
@@ -207,7 +207,7 @@ export const ModuleAccessMatrix: React.FC = () => {
                       </span>
                     )}
                   </td>
-                  <td className="py-3 px-2 text-center bg-slate-50/50">{renderAccessBadge(item.access.SUPER_ADMIN)}</td>
+                  <td className="py-3 px-2 text-center bg-slate-50/50">{renderAccessBadge(item.access.ADMIN)}</td>
                   <td className="py-3 px-2 text-center">{renderAccessBadge(item.access.ADMIN_1)}</td>
                   <td className="py-3 px-2 text-center">{renderAccessBadge(item.access.ADMIN_2)}</td>
                   <td className="py-3 px-2 text-center bg-slate-50/50">{renderAccessBadge(item.access.FINANCE)}</td>

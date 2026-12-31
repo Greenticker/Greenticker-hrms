@@ -30,7 +30,7 @@ from app.utils.jsutil import js_str
 from app.utils.workflow import employee_name, is_in_team, my_employee_id
 
 router = APIRouter()
-OWNERS = ("SUPER_ADMIN", "ADMIN")
+OWNERS = ("ADMIN",)
 
 
 # ------------------------------------------------------------------ plumbing
@@ -900,15 +900,15 @@ def _roles():
         if not p:
             return None
         return item(emp_id=u.get("employeeId"), name=f"{u.get('firstName') or ''} {u.get('lastName') or ''}".strip() or u.get("email"),
-                    title="Role change", summary=f"{u.get('role')} -> {p.get('role')}", status="PENDING", pending=True, with_="Super Admin",
+                    title="Role change", summary=f"{u.get('role')} -> {p.get('role')}", status="PENDING", pending=True, with_="Admin",
                     details=[("Login", u.get("email")), ("Current role", u.get("role")), ("New role", p.get("role")), ("Requested by", p.get("requestedBy"))],
                     submitted=p.get("requestedAt"), requested_by_user=p.get("requestedByUserId"),
                     timeline=[tl(p.get("requestedBy"), "Asked for the role change", p.get("requestedAt"))])
 
     def can(user, u):
         p = u.get("pendingRoleChange")
-        ok = p and user.get("role") == "SUPER_ADMIN" and u["_id"] != user["_id"] and p.get("requestedByUserId") != user["_id"]
-        return "Super Admin" if ok else None
+        ok = p and user.get("role") == "ADMIN" and u["_id"] != user["_id"] and p.get("requestedByUserId") != user["_id"]
+        return "Admin" if ok else None
 
     async def act(user, uid, u, action, comment, extra):
         await ad.approve_role(uid, fake_request({"decision": decision(action)}), user)

@@ -64,12 +64,6 @@ interface DashboardShortcut {
 }
 
 const DASHBOARD_SHORTCUTS: Partial<Record<Role, DashboardShortcut[]>> = {
-  SUPER_ADMIN: [
-    { label: 'WORKFORCE', title: 'Organization & People', description: 'Review teams and organization structure.', tab: 'organization', icon: Users },
-    { label: 'INSIGHTS', title: 'Workforce Analytics', description: 'Explore company-wide workforce reports.', tab: 'analytics', icon: TrendingUp },
-    { label: 'SECURITY', title: 'Audit Logs', description: 'Review recent system activity.', tab: 'audit_logs', icon: ShieldCheck },
-    { label: 'HIRING', title: 'Onboarding Queue', description: 'Track new hire progress and submissions.', tab: 'onboarding', icon: FileText },
-  ],
   ADMIN: [
     { label: 'WORKFORCE', title: 'Organization & People', description: 'Review teams and organization structure.', tab: 'organization', icon: Users },
     { label: 'INSIGHTS', title: 'Workforce Analytics', description: 'Explore company-wide workforce reports.', tab: 'analytics', icon: TrendingUp },
@@ -115,7 +109,6 @@ const DASHBOARD_SHORTCUTS: Partial<Record<Role, DashboardShortcut[]>> = {
 };
 
 const ROLE_LABELS: Record<Role, string> = {
-  SUPER_ADMIN: 'Super Admin',
   ADMIN: 'Administrator',
   ADMIN_1: 'Admin 1',
   ADMIN_2: 'Admin 2',
@@ -230,7 +223,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
   const [isQueueLoading, setIsQueueLoading] = useState(false);
 
   useEffect(() => {
-    if (!['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'ADMIN', 'HR', 'FINANCE', 'ACCOUNTS', 'AUDITORS'].includes(role)) return;
+    if (!['ADMIN_1', 'ADMIN_2', 'ADMIN', 'HR', 'FINANCE', 'ACCOUNTS', 'AUDITORS'].includes(role)) return;
     let cancelled = false;
 
     const loadHRData = async () => {
@@ -536,7 +529,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigateTab }) =
       {/* ============================================================ */}
       {/* 1. SUPER ADMIN / GLOBAL ADMIN DASHBOARD                      */}
       {/* ============================================================ */}
-      {(role === 'SUPER_ADMIN' || role === 'ADMIN') && (
+      {role === 'ADMIN' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div

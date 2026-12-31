@@ -7,7 +7,7 @@ Payroll process (maker-checker)
                     payment release. Never the person who prepared the run, never for an
                     employee they created.
   Accounts        : department summary only.   Auditors: read-only everything.
-  Admin / Super Admin: no salary data.
+  Admin: no salary data.
 Unlocking an approved month needs a request (HR) and a different approver (Finance) and is
 logged; once payment is released corrections go into a later month.
 """

@@ -19,17 +19,18 @@ const day = (iso?: string | null) =>
   iso ? new Date(`${iso.slice(0, 10)}T00:00:00`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-').replace('Sept', 'Sep') : '-';
 const monthLabel = (m: string) => new Date(`${m}-01T00:00:00`).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }).replace('Sept', 'Sep');
 
-/** Salary TDS: section 392 / payment code 1002 under the Income-tax Act, 2025 (from FY 2026-27); section 192 before it. */
-const salarySection = (fy: string) =>
-  Number(fy.slice(0, 4)) >= 2026
-    ? { description: 'Payment of Employees other than Government Employees - 392', section: '392', code: '1002' }
-    : { description: 'Salary - 192', section: '192', code: '92B' };
+/** The section / payment code recorded on the challan (392 / 1002 from FY 2026-27, 192 / 92B before it). */
+const salarySection = (c: ChallanDetail['challan']) => ({
+  description: (c.sectionLabel || '').replace(/ \([0-9A-Z]+\)$/, '') || (c.section === '392' ? 'Payment of Employees other than Government Employees - 392' : 'Salary - 192'),
+  section: c.section || (Number(c.fy.slice(0, 4)) >= 2026 ? '392' : '192'),
+  code: c.sectionCode || (Number(c.fy.slice(0, 4)) >= 2026 ? '1002' : '92B'),
+});
 
 export function challanReceiptPdf(d: ChallanDetail): jsPDF {
   const c = d.challan;
   const org = d.deductor || { name: '', address: '', pan: '', tan: '', logoUrl: '' };
   const doc = new jsPDF();
-  const sec = salarySection(c.fy);
+  const sec = salarySection(c);
   const tax = c.tds;
   const total = c.totalAmount;
 
@@ -50,7 +51,7 @@ export function challanReceiptPdf(d: ChallanDetail): jsPDF {
       ['TAN', ':', org.tan || '-'],
       ['Name', ':', (org.name || '-').toUpperCase()],
       ['Tax Year', ':', c.fy],
-      ['Major Head', ':', 'Income Tax (Other than Companies) (0021)'],
+      ['Major Head', ':', c.majorHeadLabel || 'Income Tax (Other than Companies) (0021)'],
       ['Minor Head', ':', c.minorHeadLabel || c.minorHead],
       ['Amount (in Rs.)', ':', rs(total)],
       ['Amount (in words)', ':', `Rupees ${words} Only`],
@@ -61,7 +62,8 @@ export function challanReceiptPdf(d: ChallanDetail): jsPDF {
       ['Date of Deposit', ':', day(c.paymentDate)],
       ['BSR code', ':', c.bsrCode],
       ['Challan No', ':', c.challanSerialNo],
-      ['Tender Date', ':', day(c.voucherDate)],
+      ['Tender Date', ':', day(c.tenderDate || c.voucherDate)],
+      ['Voucher Date', ':', day(c.voucherDate)],
       ['Payroll Month', ':', monthLabel(c.month)],
       ['Date of Deduction', ':', day(c.deductionDate)],
       ['Cheque / DD No', ':', c.chequeDdNumber || '-'],
@@ -95,9 +97,10 @@ export function challanReceiptPdf(d: ChallanDetail): jsPDF {
       ['B', 'Surcharge', rs(c.surcharge)],
       ['C', 'Cess', rs(c.educationCess)],
       ['D', 'Interest', rs(c.interest)],
-      ['E', 'Penalty / Others', rs(c.others)],
+      ['E', 'Penalty', rs(c.penalty || 0)],
       ['F', 'Fee under section 234E (late filing fee)', rs(c.lateFee)],
-      [{ content: 'Total (A+B+C+D+E+F)', colSpan: 2, styles: { fontStyle: 'bold' } }, { content: rs(total), styles: { fontStyle: 'bold' } }],
+      ['G', 'Others', rs(c.others)],
+      [{ content: 'Total (A+B+C+D+E+F+G)', colSpan: 2, styles: { fontStyle: 'bold' } }, { content: rs(total), styles: { fontStyle: 'bold' } }],
     ],
   });
 

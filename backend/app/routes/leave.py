@@ -37,7 +37,7 @@ from app.auth.role_sets import module_roles
 router = APIRouter()
 require_role = module_guard("leave")  # role lists here follow the module's settings in Admin > Roles
 
-HR_ROLES = module_roles("leave", MASTER_WRITE_ROLES, mode="write")  # ADMIN, SUPER_ADMIN, ADMIN_1, HR
+HR_ROLES = module_roles("leave", MASTER_WRITE_ROLES, mode="write")  # ADMIN, ADMIN_1, HR
 LEAVE_READ_ALL = module_roles("leave", HR_ROLES + ("ADMIN_2", "AUDITORS"), mode="read")
 GENDERS = ("ANY", "FEMALE", "MALE")
 EMPLOYMENT_TYPES = ("FULL_TIME", "PART_TIME", "CONTRACT", "INTERN")
@@ -573,7 +573,7 @@ async def decide_leave(leave_id: str, request: Request, user: dict = Depends(req
         bal = _balance_doc(req["employeeId"])[_type(req["leaveType"])["balanceKey"]]
         if (bal.get("used") or 0) + req["paidDays"] > (bal.get("total") or 0) + 1e-9:
             raise ApiError(409, "Not enough balance left to approve this leave. Ask the employee to re-apply.")
-    # Two-level workflow (Admin > Workflows, Super Admin only): the manager's approval sends it on
+    # Two-level workflow (Admin > Workflows, Admin only): the manager's approval sends it on
     # to the next-level manager; only that second approval is final.
     from app.routes.admin import system_settings
     levels = int(system_settings()["workflows"]["leave"].get("levels") or 1)

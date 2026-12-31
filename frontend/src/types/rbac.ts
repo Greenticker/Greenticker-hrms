@@ -8,7 +8,7 @@ export interface ModuleAccessItem {
   category?: '18_MODULES' | 'PLATFORM_LEVEL';
   rationale: string;
   access: Record<
-    | 'SUPER_ADMIN'
+    | 'ADMIN'
     | 'ADMIN_1'
     | 'ADMIN_2'
     | 'FINANCE'
@@ -26,7 +26,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: '18_MODULES',
     rationale: 'Employee master owned by HR; Finance needs read for cost centres/bank details',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_WRITE',
       ADMIN_2: 'READ_ONLY',
       FINANCE: 'READ_ONLY',
@@ -41,7 +41,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: '18_MODULES',
     rationale: 'Admin 2 handles day-to-day issue/return; Accounts reads for asset register',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_WRITE',
       ADMIN_2: 'READ_WRITE',
       FINANCE: 'READ_ONLY',
@@ -56,7 +56,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: '18_MODULES',
     rationale: 'Finance approves/disburses; Accounts posts & recovers; HR views for F&F',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_WRITE',
       ADMIN_2: 'READ_ONLY',
       FINANCE: 'READ_WRITE',
@@ -71,7 +71,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: '18_MODULES',
     rationale: 'Write = build/schedule custom reports; others consume reports in their scope',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_WRITE',
       ADMIN_2: 'READ_WRITE',
       FINANCE: 'READ_ONLY',
@@ -84,9 +84,9 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     id: 'audit_log',
     name: 'Audit Log',
     category: '18_MODULES',
-    rationale: 'Logs should be immutable – Super Admin write limited to retention/config only',
+    rationale: 'Logs should be immutable – Admin write limited to retention/config only',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_ONLY',
       ADMIN_2: 'READ_ONLY',
       FINANCE: 'NO_ACCESS',
@@ -101,7 +101,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: '18_MODULES',
     rationale: 'All functional teams raise & resolve tickets in their own queue',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_WRITE',
       ADMIN_2: 'READ_WRITE',
       FINANCE: 'READ_WRITE',
@@ -116,7 +116,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: '18_MODULES',
     rationale: 'HR & Admins publish; others receive',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_WRITE',
       ADMIN_2: 'READ_WRITE',
       FINANCE: 'READ_ONLY',
@@ -131,7 +131,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: '18_MODULES',
     rationale: 'Finance reads LOP/encashment impact on payroll',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_WRITE',
       ADMIN_2: 'READ_WRITE',
       FINANCE: 'READ_ONLY',
@@ -146,7 +146,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: '18_MODULES',
     rationale: 'Finance reads for payroll inputs',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_WRITE',
       ADMIN_2: 'READ_WRITE',
       FINANCE: 'READ_ONLY',
@@ -161,7 +161,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: '18_MODULES',
     rationale: 'Contains personal docs – restrict to HR/Admins',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_WRITE',
       ADMIN_2: 'READ_WRITE',
       FINANCE: 'NO_ACCESS',
@@ -182,7 +182,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
       AUDITORS: 'READ_ONLY',
       ADMIN_1: 'NO_ACCESS',
       ADMIN_2: 'NO_ACCESS',
-      SUPER_ADMIN: 'NO_ACCESS',
+      ADMIN: 'NO_ACCESS',
     },
   },
   {
@@ -191,7 +191,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: '18_MODULES',
     rationale: 'Finance reads for budget/headcount approval',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_WRITE',
       ADMIN_2: 'READ_WRITE',
       FINANCE: 'READ_ONLY',
@@ -206,7 +206,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: '18_MODULES',
     rationale: 'Confidential – ratings restricted to HR/Admins',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_WRITE',
       ADMIN_2: 'READ_WRITE',
       FINANCE: 'NO_ACCESS',
@@ -221,7 +221,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: '18_MODULES',
     rationale: 'Finance reads training spend',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_WRITE',
       ADMIN_2: 'READ_WRITE',
       FINANCE: 'READ_ONLY',
@@ -236,7 +236,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: '18_MODULES',
     rationale: 'HR manages enrolment; Finance manages premiums/claims payment',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_WRITE',
       ADMIN_2: 'READ_WRITE',
       FINANCE: 'READ_WRITE',
@@ -251,7 +251,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: '18_MODULES',
     rationale: 'Used for project costing & billing by Finance/Accounts',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_WRITE',
       ADMIN_2: 'READ_WRITE',
       FINANCE: 'READ_ONLY',
@@ -266,7 +266,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: '18_MODULES',
     rationale: 'HR runs resignation/clearance; Finance does F&F settlement; Accounts reads for payout posting',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_WRITE',
       ADMIN_2: 'READ_WRITE',
       FINANCE: 'READ_WRITE',
@@ -281,7 +281,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: '18_MODULES',
     rationale: 'Ledger/GL owned by Finance & Accounts',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_ONLY',
       ADMIN_2: 'READ_ONLY',
       FINANCE: 'READ_ONLY',
@@ -296,7 +296,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: 'PLATFORM_LEVEL',
     rationale: 'Finance approves claims after the manager; Accounts and Auditors review them',
     access: {
-      SUPER_ADMIN: 'NO_ACCESS',
+      ADMIN: 'NO_ACCESS',
       ADMIN_1: 'NO_ACCESS',
       ADMIN_2: 'NO_ACCESS',
       FINANCE: 'READ_WRITE',
@@ -311,7 +311,7 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     category: 'PLATFORM_LEVEL',
     rationale: 'HR and admins author and approve company policies; Auditors review them',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'READ_WRITE',
       ADMIN_2: 'NO_ACCESS',
       FINANCE: 'NO_ACCESS',
@@ -324,9 +324,9 @@ export const HRMS_ACCESS_MATRIX: ModuleAccessItem[] = [
     id: 'system_config',
     name: 'System Config (Source Code, Tax Rules, Masters)',
     category: 'PLATFORM_LEVEL',
-    rationale: 'Only Super Admin can change code, statutory/tax rules & global masters',
+    rationale: 'Only the Admin can change code, statutory/tax rules & global masters',
     access: {
-      SUPER_ADMIN: 'READ_WRITE',
+      ADMIN: 'READ_WRITE',
       ADMIN_1: 'NO_ACCESS',
       ADMIN_2: 'NO_ACCESS',
       FINANCE: 'NO_ACCESS',
@@ -429,7 +429,7 @@ export function canAccess(userPermissions: string[] | undefined, permission: str
 export function getRoleModuleAccess(role: Role, moduleId: string): AccessType {
   // Normalize mapped roles
   let targetRole: keyof ModuleAccessItem['access'] = 'HR';
-  if (role === 'SUPER_ADMIN' || role === 'ADMIN') targetRole = 'SUPER_ADMIN';
+  if (role === 'ADMIN') targetRole = 'ADMIN';
   else if (role === 'ADMIN_1') targetRole = 'ADMIN_1';
   else if (role === 'ADMIN_2') targetRole = 'ADMIN_2';
   else if (role === 'FINANCE') targetRole = 'FINANCE';

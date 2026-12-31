@@ -100,7 +100,7 @@ interface NavGroup {
 }
 
 const ALL_ENTERPRISE_ROLES: Role[] = [
-  'SUPER_ADMIN',
+  'ADMIN',
   'ADMIN_1',
   'ADMIN_2',
   'FINANCE',
@@ -112,8 +112,8 @@ const ALL_ENTERPRISE_ROLES: Role[] = [
   'MANAGER',
   'EMPLOYEE',
 ];
-const STAFF_AND_EMPLOYEES: Role[] = ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'AUDITORS', 'IT', 'ADMIN', 'MANAGER', 'EMPLOYEE'];
-const REPORTING_ROLES: Role[] = ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'ADMIN'];
+const STAFF_AND_EMPLOYEES: Role[] = ['ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'AUDITORS', 'IT', 'ADMIN', 'MANAGER', 'EMPLOYEE'];
+const REPORTING_ROLES: Role[] = ['ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'ADMIN'];
 
 export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen = true, isDrawer = false, collapsed: collapsedProp = false, onToggleCollapsed }) => {
   const { user } = useAuth();
@@ -139,14 +139,14 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
             id: 'organization',
             label: 'Departments & Org',
             icon: Network,
-            roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'AUDITORS', 'ADMIN'],
+            roles: ['ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'AUDITORS', 'ADMIN'],
             module: 'core_hr',
           },
           {
             id: 'onboarding',
             label: 'Onboarding Queue',
             icon: UserPlus,
-            roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'HR', 'AUDITORS', 'ADMIN'],
+            roles: ['ADMIN_1', 'ADMIN_2', 'HR', 'AUDITORS', 'ADMIN'],
             module: 'self_onboarding',
           },
           { id: 'lifecycle', label: 'Employee Lifecycle', icon: GitBranch, roles: ALL_ENTERPRISE_ROLES },
@@ -172,7 +172,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
             id: 'salary_arrears',
             label: 'Salary Arrears',
             icon: CalendarClock,
-            roles: ['SUPER_ADMIN', 'ADMIN_1', 'FINANCE', 'HR', 'ACCOUNTS', 'ADMIN'],
+            roles: ['ADMIN_1', 'FINANCE', 'HR', 'ACCOUNTS', 'ADMIN'],
             module: 'payroll',
           },
           {
@@ -197,7 +197,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
             id: 'posh',
             label: 'POSH Committee',
             icon: ShieldAlert,
-            roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'HR', 'AUDITORS', 'ADMIN'],
+            roles: ['ADMIN_1', 'ADMIN_2', 'HR', 'AUDITORS', 'ADMIN'],
             module: 'policies',
             noGrant: true,
           },
@@ -215,7 +215,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
             id: 'audit_logs',
             label: 'Audit Logs',
             icon: ScrollText,
-            roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'HR', 'FINANCE', 'ACCOUNTS', 'AUDITORS', 'ADMIN'],
+            roles: ['ADMIN_1', 'ADMIN_2', 'HR', 'FINANCE', 'ACCOUNTS', 'AUDITORS', 'ADMIN'],
             module: 'audit_log',
           },
         ],
@@ -229,16 +229,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
             id: 'letter_templates',
             label: 'Letter Templates',
             icon: Mail,
-            roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'HR', 'ADMIN'],
+            roles: ['ADMIN_1', 'ADMIN_2', 'HR', 'ADMIN'],
             module: 'core_hr',
           },
           {
             id: 'autopilot',
-            label: ['SUPER_ADMIN', 'ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'FINANCE', 'AUDITORS'].includes(role || '') ? 'Autopilot' : 'My Tasks',
+            label: ['ADMIN', 'ADMIN_1', 'HR', 'ADMIN_2', 'FINANCE', 'AUDITORS'].includes(role || '') ? 'Autopilot' : 'My Tasks',
             icon: Bot,
             roles: ALL_ENTERPRISE_ROLES.filter((r) => r !== 'EMPLOYEE'),
           },
-          { id: 'settings', label: 'System Settings', icon: Settings, roles: ['SUPER_ADMIN', 'ADMIN', 'ADMIN_1', 'ADMIN_2', 'AUDITORS'] },
+          { id: 'settings', label: 'System Settings', icon: Settings, roles: ['ADMIN', 'ADMIN_1', 'ADMIN_2', 'AUDITORS'] },
           {
             // Admins reach this as a tab inside System Settings
             id: 'roles_permissions',
@@ -258,13 +258,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab, isOpen
     () => [
       {
         id: 'recruitment', page: 'recruitment', label: 'Hiring', icon: Briefcase, module: 'recruitment',
-        roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'AUDITORS', 'ADMIN', 'MANAGER', 'EMPLOYEE'],
+        roles: ['ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'AUDITORS', 'ADMIN', 'MANAGER', 'EMPLOYEE'],
       },
       { id: 'performance', page: 'performance', label: 'Performance', icon: Target, roles: ALL_ENTERPRISE_ROLES },
       { id: 'leave', page: 'leave', label: 'Leave', icon: CalendarDays, roles: ALL_ENTERPRISE_ROLES },
       {
         id: 'attendance', page: 'attendance', label: 'Attendance', icon: Clock, roles: ALL_ENTERPRISE_ROLES,
-        links: [{ target: 'shifts', label: 'Shifts', roles: ['SUPER_ADMIN', 'ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'ADMIN', 'MANAGER'], module: 'attendance' }],
+        links: [{ target: 'shifts', label: 'Shifts', roles: ['ADMIN_1', 'ADMIN_2', 'FINANCE', 'HR', 'ACCOUNTS', 'AUDITORS', 'ADMIN', 'MANAGER'], module: 'attendance' }],
       },
       { id: 'expenses', page: 'expenses', label: 'Expense Claims', icon: ReceiptIndianRupee, roles: ALL_ENTERPRISE_ROLES },
       { id: 'assets', page: 'assets', label: 'Assets', icon: Package, roles: ALL_ENTERPRISE_ROLES },

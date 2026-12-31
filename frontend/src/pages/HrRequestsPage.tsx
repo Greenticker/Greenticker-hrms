@@ -7,6 +7,7 @@ import {
 } from '../components/common/ui';
 import { Lock, Plus, Sparkles } from 'lucide-react';
 import { aiService, TicketAssist, TicketTriage } from '../services/aiService';
+import { useStickyState } from '../utils/useStickyState';
 
 const CATEGORIES: [string, string][] = [
   ['HR', 'HR general'], ['LEAVE', 'Leave'], ['DOCUMENTS', 'Letters & documents'], ['BENEFITS', 'Benefits'], ['POLICY', 'Policy'],
@@ -22,11 +23,12 @@ export const HrRequestsPage: React.FC = () => {
   const role = user?.role || '';
   const tabs = useMemo(() => {
     const t: { id: Tab; label: string }[] = [{ id: 'mine', label: 'My tickets' }, { id: 'queue', label: 'My team queue' }];
-    if (moduleRoles('ticketing', ['SUPER_ADMIN', 'AUDITORS']).includes(role)) t.push({ id: 'all', label: 'All tickets' });
-    if (role === 'SUPER_ADMIN') t.push({ id: 'settings', label: 'SLA & ICC' });
+    if (moduleRoles('ticketing', ['ADMIN', 'AUDITORS']).includes(role)) t.push({ id: 'all', label: 'All tickets' });
+    if (role === 'ADMIN') t.push({ id: 'settings', label: 'SLA & ICC' });
     return t;
   }, [role]);
-  const [tab, setTab] = useState<Tab>('mine');
+  const [savedTab, setTab] = useStickyState<Tab>('helpdesk.tab', 'mine');
+  const tab = tabs.some((t) => t.id === savedTab) ? savedTab : 'mine';
   const [rows, setRows] = useState<any[]>([]);
   const [msg, setMsg] = useState<MsgState>(null);
   const [open, setOpen] = useState<any>(null);

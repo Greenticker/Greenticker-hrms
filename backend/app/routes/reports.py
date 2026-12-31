@@ -60,7 +60,7 @@ REPORTS = {
 }
 WORKFLOW_REPORTS = ("workflow-summary", "workflow-register")
 BULK_SENSITIVE_EXPORT = module_roles("core_hr", ("HR", "FINANCE"), mode="read", grant=False)  # may export unmasked salary / PII in bulk
-LOG_READERS = module_roles("audit_log", ("SUPER_ADMIN", "AUDITORS", "ADMIN", "ADMIN_1", "ADMIN_2"), mode="read")
+LOG_READERS = module_roles("audit_log", ("ADMIN", "AUDITORS", "ADMIN_1", "ADMIN_2"), mode="read")
 # Each report follows the settings of its module: salary reports Payroll, the rest Reports & Analytics
 _SALARY_REPORTS = ("payroll-register", "payroll-cost", "ctc", "pf-monthly", "professional-tax", "income-tax-monthly", "income-tax-declaration")
 for _key, _conf in REPORTS.items():
@@ -518,7 +518,7 @@ def _user_can_receive(u: dict, key: str) -> bool:
 
 @router.get("/reports-schedules")
 async def list_schedules(user: dict = Depends(require_auth)):
-    rows = [s for s in modules_store.reportSchedules.values() if s["ownerUserId"] == user["_id"] or user.get("role") in ("SUPER_ADMIN", "AUDITORS")]
+    rows = [s for s in modules_store.reportSchedules.values() if s["ownerUserId"] == user["_id"] or user.get("role") in ("ADMIN", "AUDITORS")]
     return {"schedules": sorted(rows, key=lambda s: s["createdAt"], reverse=True)}
 
 
@@ -629,7 +629,7 @@ async def schedules_cron(request: Request):
 @router.delete("/reports-schedules/{sid}")
 async def stop_schedule(sid: str, user: dict = Depends(require_auth)):
     s = modules_store.reportSchedules.get(sid)
-    if not s or (s["ownerUserId"] != user["_id"] and user.get("role") != "SUPER_ADMIN"):
+    if not s or (s["ownerUserId"] != user["_id"] and user.get("role") != "ADMIN"):
         raise ApiError(404, "Schedule not found.")
     s.update(active=False, stoppedAt=now_iso(), stoppedBy=actor_name(user))
     audit(user, "REPORT_SCHEDULE_STOPPED", "REPORTS", "ReportSchedule", sid, {"report": s["reportKey"]})
@@ -639,7 +639,7 @@ async def stop_schedule(sid: str, user: dict = Depends(require_auth)):
 @router.post("/reports-schedules/{sid}/run")
 async def run_schedule(sid: str, user: dict = Depends(require_auth)):
     s = modules_store.reportSchedules.get(sid)
-    if not s or (s["ownerUserId"] != user["_id"] and user.get("role") != "SUPER_ADMIN"):
+    if not s or (s["ownerUserId"] != user["_id"] and user.get("role") != "ADMIN"):
         raise ApiError(404, "Schedule not found.")
     results = await _run_schedule(s)
     audit(user, "SCHEDULED_REPORT_SENT", "REPORTS", "ReportSchedule", sid, {"results": results})
@@ -649,8 +649,7 @@ async def run_schedule(sid: str, user: dict = Depends(require_auth)):
 # ------------------------------------------------------------------ audit trail
 
 AUDIT_SCOPES = {
-    "SUPER_ADMIN": None, "AUDITORS": None,                                   # all logs
-    "ADMIN": ("AUTH", "ADMIN", "SYSTEM", "ONBOARDING", "HELPDESK"),          # system logs
+    "ADMIN": None, "AUDITORS": None,                                         # all logs
     "ADMIN_1": ("AUTH", "ADMIN", "SYSTEM", "ONBOARDING", "HELPDESK"),
     "ADMIN_2": ("AUTH", "ADMIN", "SYSTEM", "ONBOARDING", "HELPDESK"),
     "HR": ("EMPLOYEE", "LEAVE", "ATTENDANCE", "ONBOARDING", "EXIT", "PERFORMANCE", "RECRUITMENT", "POLICIES", "BENEFITS", "DOCUMENTS"),
@@ -706,7 +705,7 @@ async def login_history(email: Optional[str] = None, success: Optional[bool] = N
 
 
 @router.get("/audit/reviews")
-async def list_reviews(user: dict = Depends(require_role(module_roles("audit_log", ("SUPER_ADMIN", "AUDITORS"), mode="read")))):
+async def list_reviews(user: dict = Depends(require_role(module_roles("audit_log", ("ADMIN", "AUDITORS"), mode="read")))):
     rows = [v for k, v in modules_store.systemSettings.items() if k.startswith("review_")]
     return {"reviews": sorted(rows, key=lambda r: r["at"], reverse=True)}
 

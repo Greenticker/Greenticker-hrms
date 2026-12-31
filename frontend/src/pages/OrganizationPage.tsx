@@ -23,6 +23,7 @@ import {
   Trash2,
   AlertTriangle,
 } from 'lucide-react';
+import { useStickyState } from '../utils/useStickyState';
 
 /** Bulk upload offered on each master tab. */
 const ORG_UPLOADS: Partial<Record<string, { kind: string; title: string; description: string }>> = {
@@ -35,7 +36,7 @@ const ORG_UPLOADS: Partial<Record<string, { kind: string; title: string; descrip
 
 export const OrganizationPage: React.FC = () => {
   const { user } = useAuth();
-  // Super Admin, Admin 1 (operations & HR), HR and the legacy Admin manage the org masters
+  // Admin, Admin 1 (operations & HR) and HR manage the org masters
   const canManage = canWriteMaster(user?.role);
   const [grades, setGrades] = useState<Grade[]>([]);
   const [gradeTracks, setGradeTracks] = useState<string[]>(['Individual Contributor', 'Management', 'Leadership']);
@@ -53,9 +54,9 @@ export const OrganizationPage: React.FC = () => {
   // People not reachable from the top of the tree (e.g. no reporting manager set yet)
   const [unassigned, setUnassigned] = useState<OrgTreeNode[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
-  const [subTab, setSubTab] = useState<
+  const [subTab, setSubTab] = useStickyState<
     'hierarchy' | 'departments' | 'subdepartments' | 'designations' | 'locations' | 'grades' | 'managers'
-  >('hierarchy');
+  >('organization.tab', 'hierarchy');
 
   // Managers Directory state
   const [expandedManagers, setExpandedManagers] = useState<Record<string, boolean>>({});

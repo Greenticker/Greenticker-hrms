@@ -108,7 +108,7 @@ def test_documents_are_verified_by_hr(client, as_role, people):
 
 
 def test_every_workflow_lists_without_errors(client, as_role):
-    sa = as_role("SUPER_ADMIN")
+    sa = as_role("ADMIN")
     types = client.get("/api/workflow/types", headers=sa).json()["types"]
     assert {t["id"] for t in types} == set(FLOWS) and len(FLOWS) >= 20
     for state in ("PENDING", "COMPLETED"):

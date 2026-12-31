@@ -46,7 +46,7 @@ export const PoshPage: React.FC = () => {
   const [stageNotes, setStageNotes] = useState('');
 
   // Enforce Rule 21: Highly confidential, not visible to managers or employees
-  if (!['ADMIN', 'SUPER_ADMIN', 'ADMIN_1', 'HR'].includes(user?.role || '')) {
+  if (!['ADMIN', 'ADMIN_1', 'HR'].includes(user?.role || '')) {
     return (
       <div className="min-h-[400px] flex flex-col items-center justify-center p-8 bg-white rounded-2xl border border-slate-200 text-center">
         <Lock className="w-12 h-12 text-rose-500 mb-3" />
