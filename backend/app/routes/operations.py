@@ -106,7 +106,6 @@ async def preview_letter_template(tmpl_id: str, request: Request, user: dict = D
 
 # ------------------------------------------------------------ AI assistant
 
-AI_MODELS = ("gemini-3.1-flash-lite", "gemini-3.8-flash")
 NO_POLICY_TOKEN = "[NO_POLICY_FOUND]"
 
 

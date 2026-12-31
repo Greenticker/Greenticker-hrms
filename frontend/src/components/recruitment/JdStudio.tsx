@@ -43,7 +43,7 @@ export const JdStudio: React.FC<{
           <p className="font-bold text-slate-900 text-sm">JD &amp; screening</p>
           <p>Build a job description from a designation, generate interview questions for each round, and score resumes against it.</p>
           <p className="text-[11px] text-slate-500 mt-1">
-            {aiEnabled ? 'AI drafting is on (Gemini). Every score also shows the skills found and missing in the resume.' : 'AI is not configured (GEMINI_API_KEY), so built-in rules draft and score. Results are tagged "Rules".'}
+            {aiEnabled ? 'AI drafting is on (OpenAI). Every score also shows the skills found and missing in the resume.' : 'AI is not configured (OPENAI_API_KEY), so built-in rules draft and score. Results are tagged "Rules".'}
           </p>
         </div>
         {canEdit && <button className={btn(PRIMARY)} onClick={() => setCreating(true)}><Sparkles className="w-3.5 h-3.5" /> New JD</button>}

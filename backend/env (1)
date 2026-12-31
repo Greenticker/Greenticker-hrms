@@ -16,7 +16,7 @@ MONGODB_DB_NAME="zenith_hrms"
 CORS_ORIGINS="http://localhost:3000"
 
 # ===== AI assistant =====
-GEMINI_API_KEY=""
+OPENAI_API_KEY=""
 
 # ===== Mail (Resend; optional SMTP fallback) =====
 RESEND_API_KEY="

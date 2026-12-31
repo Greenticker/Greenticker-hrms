@@ -1,6 +1,6 @@
 """Recruitment helpers: draft a job description, generate interview questions, score a resume against a JD.
 
-Each one asks Gemini (GEMINI_API_KEY, the same key the HR assistant uses) for structured JSON and falls back
+Each one asks OpenAI (OPENAI_API_KEY, the same key the HR assistant uses) for structured JSON and falls back
 to built-in rules when there is no key or the model fails, so the features always work. The result says which
 was used ("AI" or "RULES").
 
@@ -9,6 +9,7 @@ checked by the rule-based match (skills found / missing, experience), which is s
 """
 
 import asyncio
+import base64
 import html
 import io
 import json
@@ -17,7 +18,9 @@ import re
 import zipfile
 from typing import Optional
 
-AI_MODELS = ("gemini-3.1-flash-lite", "gemini-3.8-flash")  # as the HR assistant (routes/operations.py)
+# Tried in order; OPENAI_MODELS (comma-separated) overrides them without a code change.
+AI_MODELS = tuple(m.strip() for m in (os.environ.get("OPENAI_MODELS") or "gpt-4.1-mini,gpt-4o-mini").split(",") if m.strip())
+OPENAI_URL = (os.environ.get("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
 AI_TIMEOUT_SECONDS = 45
 MAX_RESUME_CHARS = 20000
 ROUNDS = {"TECHNICAL": "Technical", "HR": "HR"}
@@ -27,7 +30,7 @@ DIFFICULTIES = ("EASY", "MEDIUM", "HARD")
 # ------------------------------------------------------------------ model access
 
 def ai_available() -> bool:
-    return bool(os.environ.get("GEMINI_API_KEY"))
+    return bool(os.environ.get("OPENAI_API_KEY"))
 
 
 def _parse_json(text: str):
@@ -40,29 +43,55 @@ def _parse_json(text: str):
         return json.loads(m.group(0)) if m else None
 
 
-async def ask_json(prompt: str, attachments: Optional[list] = None, system: Optional[str] = None):
-    """The model's JSON answer, or None (no key, model error, timeout or unreadable answer)."""
-    key = os.environ.get("GEMINI_API_KEY")
+def _attachment_part(data: bytes, mime: str, n: int) -> Optional[dict]:
+    """An uploaded file as an OpenAI message part: images and PDFs as files, text files as text."""
+    b64 = base64.b64encode(data).decode()
+    if (mime or "").startswith("image/"):
+        return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}
+    if mime == "application/pdf":
+        return {"type": "file", "file": {"filename": f"document-{n}.pdf", "file_data": f"data:application/pdf;base64,{b64}"}}
+    if (mime or "").startswith("text/"):
+        return {"type": "text", "text": data.decode("utf-8", errors="replace")}
+    return None
+
+
+async def chat(prompt: str, attachments: Optional[list] = None, system: Optional[str] = None,
+               json_mode: bool = False, temperature: float = 0.4) -> Optional[str]:
+    """The model's answer text, or None (no key, every model failed or timed out)."""
+    key = os.environ.get("OPENAI_API_KEY")
     if not key:
         return None
-    try:
-        from google import genai
-        from google.genai import types
-    except ImportError:
-        return None
-    client = genai.Client(api_key=key)
-    contents = [types.Part.from_bytes(data=data, mime_type=mime) for data, mime in (attachments or [])] + [prompt]
-    config = types.GenerateContentConfig(response_mime_type="application/json", temperature=0.4, system_instruction=system)
-    for model in AI_MODELS:
-        try:
-            resp = await asyncio.wait_for(client.aio.models.generate_content(model=model, contents=contents, config=config),
-                                          AI_TIMEOUT_SECONDS)
-            data = _parse_json(resp.text or "")
-            if data is not None:
-                return data
-        except Exception as err:  # noqa: BLE001 - try the next model, then fall back to rules
-            print(f"[recruitment-ai] {model} failed:", err)
+    import httpx
+    parts = [p for p in (_attachment_part(d, m, i + 1) for i, (d, m) in enumerate(attachments or [])) if p]
+    user_content = parts + [{"type": "text", "text": prompt}] if parts else prompt
+    messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": user_content}]
+    if json_mode and "json" not in f"{system or ''} {prompt}".lower():
+        messages.insert(0, {"role": "system", "content": "Answer in JSON."})  # JSON mode needs the word in the messages
+    async with httpx.AsyncClient(timeout=AI_TIMEOUT_SECONDS) as client:
+        for model in AI_MODELS:
+            body = {"model": model, "messages": messages, "temperature": temperature}
+            if json_mode:
+                body["response_format"] = {"type": "json_object"}
+            try:
+                resp = await asyncio.wait_for(client.post(OPENAI_URL, json=body, headers={"Authorization": f"Bearer {key}"}), AI_TIMEOUT_SECONDS)
+                if resp.status_code != 200:
+                    print(f"[ai] {model} failed: HTTP {resp.status_code} {resp.text[:300]}")
+                    continue
+                text = ((resp.json().get("choices") or [{}])[0].get("message") or {}).get("content")
+                if text:
+                    return text
+            except Exception as err:  # noqa: BLE001 - try the next model, then fall back to rules
+                print(f"[ai] {model} failed:", err)
     return None
+
+
+async def ask_json(prompt: str, attachments: Optional[list] = None, system: Optional[str] = None):
+    """The model's JSON answer, or None (no key, model error, timeout or unreadable answer)."""
+    text = await chat(prompt, attachments, system=system, json_mode=True, temperature=0.4)
+    try:
+        return _parse_json(text) if text else None
+    except ValueError:
+        return None
 
 
 def _text(v, limit: int = 600) -> str:

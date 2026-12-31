@@ -1,5 +1,5 @@
 """Recruitment > JD & screening: JD from a designation, interview questions per round, resumes scored against the JD.
-No GEMINI_API_KEY in tests, so the built-in rules answer; one test stands in a model answer."""
+No OPENAI_API_KEY in tests, so the built-in rules answer; one test stands in a model answer."""
 import io
 import zipfile
 

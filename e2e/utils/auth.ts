@@ -3,7 +3,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { env, RoleKey, Credentials } from './env';
 
-export const AUTH_DIR = path.resolve(__dirname, '..', '.auth');
+/** Token cache folder; QA_AUTH_DIR lets a second backend run without overwriting it. */
+export const AUTH_DIR = process.env.QA_AUTH_DIR || path.resolve(__dirname, '..', '.auth');
 const TOKENS_FILE = path.join(AUTH_DIR, 'tokens.json');
 export const TOKEN_STORAGE_KEY = 'zenith_auth_token';
 
@@ -42,9 +43,18 @@ export function writeCachedSessions(sessions: Partial<Record<RoleKey, Session>>)
   fs.writeFileSync(TOKENS_FILE, JSON.stringify(sessions, null, 2));
 }
 
+/** Seconds until the token expires (JWT `exp`); 0 if it cannot be read. */
+function secondsLeft(token: string): number {
+  try {
+    const exp = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf-8')).exp as number;
+    return exp - Date.now() / 1000;
+  } catch { return 0; }
+}
+
 export async function sessionFor(role: RoleKey): Promise<Session> {
   const cached = readCachedSessions()[role];
-  if (cached) return cached;
+  // Tokens expire after the app's idle timeout (30 min by default); a long run signs in again in time.
+  if (cached && secondsLeft(cached.token) > 5 * 60) return cached;
   const ctx = await newApiContext();
   try {
     const s = await loginByApi(ctx, env.credentials(role));

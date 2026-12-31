@@ -1,5 +1,5 @@
 """
-Shared AI access for the HRMS (Gemini, GEMINI_API_KEY), with the guardrails every AI feature uses:
+Shared AI access for the HRMS (OpenAI, OPENAI_API_KEY), with the guardrails every AI feature uses:
 
   * only data the signed-in person may already see is ever put in a prompt (each feature checks that first)
   * PAN, Aadhaar, bank account and card numbers are masked before text leaves the server (`mask`)
@@ -10,8 +10,6 @@ Shared AI access for the HRMS (Gemini, GEMINI_API_KEY), with the guardrails ever
 Features: routes/ai_assist.py and the HR assistant in routes/operations.py.
 """
 
-import asyncio
-import os
 import re
 from typing import Optional
 
@@ -34,7 +32,7 @@ def available() -> bool:
 
 def require_available() -> None:
     if not available():
-        raise ApiError(503, "AI is not set up on this server yet (GEMINI_API_KEY is missing). Ask your administrator to add it.")
+        raise ApiError(503, "AI is not set up on this server yet (OPENAI_API_KEY is missing). Ask your administrator to add it.")
 
 
 def mask(text) -> str:
@@ -56,24 +54,7 @@ async def ask_json(prompt: str, attachments: Optional[list] = None, system: Opti
 
 async def ask_text(prompt: str, system: Optional[str] = None) -> Optional[str]:
     """The model's plain-text answer, or None when there is no key or the model fails."""
-    key = os.environ.get("GEMINI_API_KEY")
-    if not key:
-        return None
-    try:
-        from google import genai
-        from google.genai import types
-    except ImportError:
-        return None
-    client = genai.Client(api_key=key)
-    config = types.GenerateContentConfig(temperature=0.3, system_instruction=f"{system or ''}\n{DATA_RULES}".strip())
-    for model in AI_MODELS:
-        try:
-            resp = await asyncio.wait_for(client.aio.models.generate_content(model=model, contents=prompt, config=config), TIMEOUT_SECONDS)
-            if resp.text:
-                return resp.text
-        except Exception as err:  # noqa: BLE001 - try the next model
-            print(f"[ai] {model} failed:", err)
-    return None
+    return await recruitment_ai.chat(prompt, system=f"{system or ''}\n{DATA_RULES}".strip(), temperature=0.3)
 
 
 def log_use(user: dict, feature: str, entity: str, entity_id, source: str, **details) -> None:

@@ -52,8 +52,9 @@ test.describe('Core HR · E2E', () => {
     await new EmployeesPage(page).open();
     const form = new EmployeeFormPage(page);
     await form.openButton.click();
+    // The suggested code is filled in after the form opens (it is fetched from the server).
+    await expect(form.employeeCode).toHaveValue(/^[A-Z]+-\d+$/);
     const code = await form.employeeCode.inputValue();
-    expect(code).toMatch(/^[A-Z]+-\d+$/);
     const tag = uid();
     const lastName = `Ui${tag}`;
     await form.fill({ firstName: 'Qa', lastName, personalEmail: `ui.${tag.toLowerCase()}@example.test`, phone: `9${Date.now().toString().slice(-9)}`, joiningDate: isoDate(0), department, annualSalary: 450000 });

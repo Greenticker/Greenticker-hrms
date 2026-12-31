@@ -32,7 +32,7 @@ The root `package.json` only holds the launcher scripts that start both apps.
 npm install          # root helper (concurrently)
 npm run install:all  # backend/.venv + Python packages, frontend packages
 ```
-Copy `backend/.env.example` to `backend/.env` and fill in secrets (JWT, mail, Gemini).
+Copy `backend/.env.example` to `backend/.env` and fill in secrets (JWT, mail, OpenAI).
 Optionally copy `frontend/.env.example` to `frontend/.env`.
 
 ## Run (development)
